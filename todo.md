@@ -1,10 +1,10 @@
 # Current work
 
-**Completed:** P08 — Shared AGY and development baseline.
+**Active phase:** P09 — Browser and native desktop.
 
-- [x] Trusted administrator-local adoption, durable promotion/rollback, stopped-runtime and interrupted-operation exclusion.
-- [x] Box-only updater opt-out, npm and Python baseline, documented manual procedure and scoped workspace repair.
-- [x] Actual installed executable, real native package installations, lock, UID, PTY and interruption/rollback fixtures verified.
-- [x] F/L/U all four jobs passed on `e355924bbc5538d36f6e9b8ff53682017ddd6e1b`: [CI 61](https://github.com/Neb963/agy-box-cli/actions/runs/47328002221).
+- [x] Generate operator-owned fixed-ID XDG desktop entries, colored icons and named Konsole profiles; regenerate on metadata change without changing administrator default profile.
+- [ ] Qualify maintained restricted KWin/Wayland helper against sensitive globals and clipboard; safe per-box display binding, refresh after desktop restart and owned cleanup. If unsuitable, evaluate approved nested compositor.
+- [ ] Native private GCR prompt/activation environment; Chromium ordinary launch, private normal profile, secure backend without silent fallback, sandbox and local previews.
+- [ ] Add actual desktop/credential/AGY baseline guest suite and execute exact-SHA F/L/U/V. Inspect protocol, prompt, cookie, UID, network and Clone Tab behavior; fix failures and record evidence.
 
-**Next eligible phase:** P09 — Browser and native desktop (PENDING). Begin only on the next operator instruction. P09 must include the installed AGY baseline in the actual Fedora enforcing guest suite; real AGY/account/desktop acceptance remains P17.
+P08 verified complete at `e355924bbc5538d36f6e9b8ff53682017ddd6e1b` (CI 61). P09 active; desktop asset implementation not yet verified. Next: implement restricted native Wayland path and browser.

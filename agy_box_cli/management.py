@@ -230,6 +230,8 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
                 refresh()
             elif box.relay_endpoint:
                 raise StateError("A booted systemd host is required for assigned boxes")
+            from .desktop import publish
+            publish(config, box)
             _remove(STATE_DIR, _pending_name(box_id))
         except (OSError, ValueError, RuntimeError) as error:
             # No destructive rollback or reuse of partly allocated numeric IDs.
@@ -278,6 +280,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
             stop_locked(box)
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
+        from .desktop import publish
+        publish(config, updated)
         if relay is not None and updated.relay_endpoint:
             from .execution import activate_locked, units, verify_processes
             owned = units(updated)

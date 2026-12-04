@@ -321,6 +321,15 @@ def main():
     execute([LAUNCHER, "open", first.id], code=3, contains="not the designated operator")
     execute([LAUNCHER, "open", first.id, "extra"], code=3, contains="only open")
     command("open", first.id, code=3, contains="no changes made")
+    from agy_box_cli import desktop
+    for box in (updated, second):
+        for relative, content in desktop.render(box.id, box.name, box.color).items():
+            resource = Path(operator.pw_dir) / ".local/share" / relative
+            check(resource.read_text() == content and resource.stat().st_uid == operator.pw_uid,
+                  "Incorrect operator-owned desktop resource")
+    check(not (Path(operator.pw_dir) / ".config/konsolerc").exists(),
+          "Manager altered administrator default Konsole profile")
+    print("PASS: operator-owned fixed-ID launchers, profiles, colors and icons; default profile unchanged", flush=True)
     print("PASS: real sudo passwordless operator-only fixed action, malformed arguments denied, unassigned launch refused",
           flush=True)
     import runpy

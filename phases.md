@@ -86,8 +86,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P09 — Browser and native desktop
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P08 closure confirmed. Operator-owned launcher/profile/icon generation implemented; restricted display and browser, tests and required F/L/U/V still pending.
 
 - [ ] Restricted KWin/Wayland access or approved existing nested compositor, Chromium secure backend/profile/sandbox, prompt activation environment, Konsole profiles, XDG launchers, colored icons, Clone Tab, local previews.
 

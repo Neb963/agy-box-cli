@@ -242,7 +242,7 @@ def dispatch(cli, args):
                 print("HOST_COMPONENT\tSTATE\tACTION")
                 for row in host_checks():
                     print("\t".join(row))
-                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_METADATA\tGITHUB\tCREDENTIALS\tDETAIL\tACTION")
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIALS\tDETAIL\tACTION")
                 for box, status in management.diagnose(args.box, extra=True):
                     print("\t".join((box.id, box.relay, *status, action(status))))
                 return 0

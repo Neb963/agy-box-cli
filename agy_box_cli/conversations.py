@@ -397,11 +397,54 @@ def refusal_reason(value):
     ) or bool(re.fullmatch(r"Native AGY conversation list failed \(exit -?[0-9]{1,3}\)", value))
 
 
+VERSION = r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:[-+][A-Za-z0-9.-]{1,40})?"
+
+
+def native_version():
+    """Fixed version query under the same offline read-only identity boundary."""
+    try:
+        agy_binary.verify_installed()
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run([agy_binary.BIN_DIR + "/" + agy_binary.BINARY, "--version"],
+                                    stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.DEVNULL, close_fds=True,
+                                    cwd="/", timeout=10)
+            output.seek(0)
+            raw = output.read(257)
+        if not result.returncode and len(raw) <= 256:
+            match = re.fullmatch(r"(?:[Aa][Gg][Yy] )?(" + VERSION + r")\s*", raw.decode("ascii").strip())
+            if match:
+                return match.group(1)
+    except (StateError, OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return "UNKNOWN"
+
+
+def diagnose(home):
+    version = native_version()
+    try:
+        data = inspect(home)
+        metadata = "READABLE" if data["initialized"] else "UNINITIALIZED"
+    except (StateError, OSError, ValueError, sqlite3.Error):
+        metadata = "ERROR"
+    return {"version": version, "metadata": metadata}
+
+
+def validate_diagnostic(data):
+    if (not isinstance(data, dict) or set(data) != {"version", "metadata"}
+            or not isinstance(data["version"], str)
+            or not (data["version"] == "UNKNOWN" or re.fullmatch(VERSION, data["version"]))
+            or data["metadata"] not in ("READABLE", "UNINITIALIZED", "ERROR")):
+        raise StateError("Invalid AGY diagnostic response")
+    return data
+
+
 def main():
-    if len(sys.argv) != 1 or os.geteuid() == 0:
+    if sys.argv[1:] not in ([], ["diagnose"]) or os.geteuid() == 0:
         return 3
     try:
-        result = inspect(Path(os.environ["HOME"]))
+        home = Path(os.environ["HOME"])
+        result = diagnose(home) if sys.argv[1:] else inspect(home)
         payload = json.dumps(result, ensure_ascii=True, separators=(",", ":"))
         if len(payload) > MAX_OUTPUT:
             raise StateError("Conversation listing exceeds safe output bound")

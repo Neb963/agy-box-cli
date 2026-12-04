@@ -1,4 +1,4 @@
-"""Root-only, serialized network activation; no application execution in P04."""
+"""Serialized network activation and fail-closed on-demand diagnostics."""
 
 from dataclasses import dataclass, replace
 import json
@@ -9,7 +9,7 @@ from . import audit, gate, gateway, management, resolver, transport
 from .config import STATE_DIR, ConfigError, validate_box_id, validate_relay
 from .native import NativeError, Tool, run_tool
 from .network_probe import public_ipv4
-from .proxy_identity import reserve_worker
+from .proxy_identity import load_worker
 from .relay import Assignment
 from .state import StateError
 from .wireguard import load_tunnel
@@ -210,7 +210,7 @@ def activate(box, *, allow_rebuild=True):
     """Caller holds global mutation lock and excludes ordinary workload starts.
 
     Always use the persisted assignment; no live catalog or host DNS lookup.
-    Returns actual observation. Ordinary shell activation belongs to P05.
+    Returns the actual observation before the ordinary shell can start.
     """
     if os.geteuid() != 0:
         raise StateError("Network activation requires root")
@@ -262,6 +262,26 @@ def activate(box, *, allow_rebuild=True):
         raise
 
 
+def _failed_layer(record, owner):
+    if not transport.independent(owner):
+        return "DESKTOP_TRANSPORT"
+    try:
+        worker = load_worker(record.id)
+        if ((worker.uid, worker.gid) != (record.uid, record.gid)
+                or not gateway._owned_unit(record)
+                or gateway._unit_info(record.link).get("ActiveState") != "active"):
+            return "PROXY"
+    except (StateError, NativeError, OSError, ValueError):
+        return "PROXY"
+    try:
+        worker = load_worker(record.id, resolver=True)
+        if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
+            return "RESOLVER"
+    except (StateError, NativeError, OSError, ValueError):
+        return "RESOLVER"
+    return None
+
+
 def diagnose(box):
     """Check only an already enabled path; never enable a disabled one."""
     record = _runtime(box.id)
@@ -275,16 +295,10 @@ def diagnose(box):
         gate.verify(record)
         if not record.ready or record.gate_mode != "online":
             return observation(box)
-        if not transport.independent(owner):
+        failure = _failed_layer(record, owner)
+        if failure is not None:
             _block(record)
-            return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
-        if not gateway._owned_unit(record) or gateway._unit_info(record.link).get("ActiveState") != "active":
-            _block(record)
-            return _save(box, "OFFLINE", "PROXY")
-        worker = reserve_worker(box.id, resolver=True)
-        if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
-            _block(record)
-            return _save(box, "OFFLINE", "RESOLVER")
+            return _save(box, "OFFLINE", failure)
         try:
             from .execution import diagnostic_probe_locked
             result = diagnostic_probe_locked(box, record)
@@ -329,7 +343,10 @@ def status(box, *, fresh=None):
             gateway._verify_gateway(owner)
             gate.verify(record)
             enabled = record.gate_mode == "online"
-            if old is not None and old.state == "OFFLINE":
+            failure = _failed_layer(record, owner) if enabled else None
+            if failure is not None:
+                state, detail = "OFFLINE", failure
+            elif old is not None and old.state == "OFFLINE":
                 state = "OFFLINE"
             elif enabled and old is not None and fresh == old and old.state == "ONLINE":
                 state = "ONLINE"

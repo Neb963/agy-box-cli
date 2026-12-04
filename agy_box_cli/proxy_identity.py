@@ -62,6 +62,17 @@ def verify_worker(worker):
     return _verify_worker(worker)
 
 
+def load_worker(box_id, *, resolver=False):
+    """Read and verify an existing reservation without allocating or repairing it."""
+    kind = ResolverWorker if resolver else Worker
+    filename = ("resolver-" if resolver else "proxy-") + validate_box_id(box_id) + ".toml"
+    with open_trusted_directory(STATE_DIR) as directory:
+        record = parse_record(read_private_file(directory, filename, MAX_CONFIG_BYTES), kind)
+    if record.id != box_id:
+        raise StateError("Proxy identity reservation ID mismatch")
+    return verify_worker(record)
+
+
 def reserve_worker(box_id, *, resolver=False):
     """Caller holds global mutation lock; persist reservation before native changes."""
     kind = ResolverWorker if resolver else Worker

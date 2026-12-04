@@ -1,4 +1,4 @@
-"""Root-only P02 identity transactions, serialized by the global lock."""
+"""Root-only management transactions, serialized by the global lock."""
 
 from dataclasses import replace
 import grp
@@ -13,6 +13,7 @@ from .config import (BOX_DIR, CONFIG_DIR, CONFIG_NAME, MAX_CONFIG_BYTES, PROJECT
                      load_config, parse_record, validate_box_id, validate_operator)
 from .identity import (check_box_identity, lookup, operator_account,
                        provision_project_group, reserve_box_identity, verify_project_group)
+from .native import NativeError
 from .state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
                     read_private_file, remove_private_file)
 from .workspace import configure_workspace, preflight_workspace, verify_workdir
@@ -489,12 +490,12 @@ def diagnose(reference=None, *, extra=False):
                 detail = ("REPEAT_DELETE_" + entry.decision.upper() if entry.phase != "done"
                           else ("RETAINED" if entry.decision == "retain" else "PURGED") + "_IDS_RESERVED")
                 state = "ERROR" if entry.phase != "done" else "STOPPED"
-                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
+                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
                 result.append((entry.box, (state, *observed[1:-1], *extensions,
                                             "-", "UNAVAILABLE", detail)))
                 continue
             if box_id not in records:
-                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
+                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
                 result.append((pending[box_id], ("ERROR", "UNVERIFIED", "-", "-", "-", "no",
                                                 *extensions, "UNPROVISIONED", "STOPPED", "CREATE_PENDING")))
                 continue
@@ -506,6 +507,8 @@ def diagnose(reference=None, *, extra=False):
             except (StateError, OSError, RuntimeError, ValueError):
                 credential_state = "UNAVAILABLE"
             extensions = box_checks(box, config, blocked=bool(problem)) if extra else ()
+            if extra and not problem and execution.excluded(box_id):
+                problem = "RECOVERY_PENDING"
             state = "ERROR" if problem else observed[0]
             result.append((box, (state, *observed[1:-1], *extensions, github_status(box.id),
                                  credential_state, problem or observed[-1])))

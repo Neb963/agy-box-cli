@@ -50,9 +50,9 @@ def host_checks():
 def box_checks(box, config, *, blocked=False):
     """Report display ownership and actual read-only AGY metadata status."""
     if not host_guard.running_systemd():
-        return ("NOT_RUNNING", "NOT_CHECKED")
+        return ("NOT_RUNNING", "NOT_CHECKED", "NOT_CHECKED")
     if blocked:
-        return ("NOT_CHECKED", "NOT_CHECKED")
+        return ("NOT_CHECKED", "NOT_CHECKED", "NOT_CHECKED")
     try:
         operator = operator_account(config.operator, config.operator_uid)
         info = display._info(box, operator)
@@ -67,10 +67,10 @@ def box_checks(box, config, *, blocked=False):
     try:
         agy_binary.verify_installed()
         data = execution.inspect_locked(box, config, diagnostic=True)
-        metadata = "READABLE" if data["initialized"] else "UNINITIALIZED"
+        version, metadata = data["version"], data["metadata"]
     except ERRORS:
-        metadata = "ERROR"
-    return (desktop, metadata)
+        version, metadata = "UNKNOWN", "ERROR"
+    return (desktop, version, metadata)
 
 
 ACTIONS = {
@@ -101,7 +101,7 @@ ACTIONS = {
 
 
 def action(status):
-    state, _, _, _, _, enabled, desktop, metadata, github, credentials, detail = status
+    state, _, _, _, _, enabled, desktop, version, metadata, github, credentials, detail = status
     notes = []
     hint = ACTIONS.get(detail)
     if hint and hint != "-":
@@ -110,6 +110,8 @@ def action(status):
         notes.append("Inspect owned execution and credential services; stop BOX before retry")
     if desktop in ("ERROR", "STALE"):
         notes.append("Reopen shortcut after restoring KDE Wayland session")
+    if version == "UNKNOWN":
+        notes.append("Verify shared AGY executable and its native --version result")
     if metadata == "ERROR":
         notes.append("Inspect shared AGY version and run conversations BOX for redacted metadata errors")
     if credentials == "UNAVAILABLE" and state not in ("STOPPED",):

@@ -494,7 +494,7 @@ def diagnostic_probe_locked(box, record):
         raise
 
 
-def inspection_arguments(box, intent):
+def inspection_arguments(box, intent, *, diagnostic=False):
     """Fixed offline read-only service. Never activate a stopped runtime."""
     environment = clean_environment(box)
     # No credential service or display activation required for listing.
@@ -517,14 +517,15 @@ def inspection_arguments(box, intent):
             + intent.id + " " + intent.nonce,
             *runtime.mount_properties(box),
             "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
-            "/usr/bin/python3", "-I", "-m", "agy_box_cli.conversations")
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.conversations",
+            *(("diagnose",) if diagnostic else ()))
 
 
 def inspect_locked(box, config, *, diagnostic=False):
     """Read-only worker under the global lock, tracked until acknowledged exit."""
     import json
     from .agy_binary import require_clear
-    from .conversations import MAX_OUTPUT, refusal_reason, validate_result
+    from .conversations import MAX_OUTPUT, refusal_reason, validate_result, validate_diagnostic
     require_clear()
     if excluded(box.id):
         raise StateError("Interrupted execution operation; run stop or copy --recover before listing")
@@ -543,7 +544,7 @@ def inspect_locked(box, config, *, diagnostic=False):
     _save(intent, "inspect")
     try:
         runtime.prepare(box)
-        args = inspection_arguments(box, intent)
+        args = inspection_arguments(box, intent, diagnostic=diagnostic)
         result = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 close_fds=True, timeout=60,
@@ -555,6 +556,10 @@ def inspect_locked(box, config, *, diagnostic=False):
         verify_processes(box, units(box))
         if temporary:
             runtime.remove(box)
+        # At this point no owned inspection worker or temporary runtime remains.
+        # A diagnostic failure must not create a spurious recovery exclusion.
+        if diagnostic:
+            _clear(box.id, "inspect")
         if result.returncode == 3 and result.stdout.startswith(b"REFUSED\t"):
             reason = result.stdout[8:].decode("ascii", errors="replace").removesuffix("\n")
             if refusal_reason(reason):
@@ -563,11 +568,12 @@ def inspect_locked(box, config, *, diagnostic=False):
         if result.returncode or len(result.stdout) > MAX_OUTPUT + 1:
             raise StateError("Conversation worker failed; run stop before retrying")
         try:
-            data = validate_result(json.loads(result.stdout))
-        except (ValueError, TypeError):
+            data = (validate_diagnostic if diagnostic else validate_result)(json.loads(result.stdout))
+        except (StateError, ValueError, TypeError):
             raise StateError("Invalid conversation worker output; run stop before retrying") from None
-        _clear(box.id, "inspect")
-        _log("conversations", box, "OK", intent.nonce)
+        if not diagnostic:
+            _clear(box.id, "inspect")
+        _log("doctor" if diagnostic else "conversations", box, "OK", intent.nonce)
         return data
     except subprocess.TimeoutExpired:
         _log("conversations", box, "ERROR", intent.nonce)

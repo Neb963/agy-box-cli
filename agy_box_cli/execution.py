@@ -520,7 +520,7 @@ def inspection_arguments(box, intent):
             "/usr/bin/python3", "-I", "-m", "agy_box_cli.conversations")
 
 
-def inspect_locked(box, config):
+def inspect_locked(box, config, *, diagnostic=False):
     """Read-only worker under the global lock, tracked until acknowledged exit."""
     import json
     from .agy_binary import require_clear
@@ -532,7 +532,10 @@ def inspect_locked(box, config):
         raise StateError("Box identity differs from canonical configuration")
     if not host_guard.running_systemd():
         raise StateError("Booted systemd host required for conversation inspection")
-    host_guard.refresh()
+    if diagnostic:
+        host_guard.verify()
+    else:
+        host_guard.refresh()
     owned = units(box)
     verify_processes(box, owned)
     temporary = not os.path.lexists(runtime.path(box))

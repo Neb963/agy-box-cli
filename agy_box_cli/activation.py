@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import gate, gateway, management, resolver, transport
+from . import audit, gate, gateway, management, resolver, transport
 from .config import STATE_DIR, ConfigError, validate_box_id, validate_relay
 from .native import NativeError, Tool, run_tool
 from .network_probe import public_ipv4
@@ -16,7 +16,7 @@ from .wireguard import load_tunnel
 
 STATES = ("ONLINE", "OFFLINE", "UNVERIFIED")
 DETAILS = ("VERIFIED", "TRANSPORT", "RESOLVER", "CHECK_FAILED", "WRONG_EXIT", "DUPLICATE",
-           "STOPPED", "UNASSIGNED", "DESKTOP_TRANSPORT")
+           "STOPPED", "UNASSIGNED", "DESKTOP_TRANSPORT", "PROXY")
 
 
 @dataclass(frozen=True)
@@ -191,12 +191,14 @@ def _finish(box, record, result, *, previously_online, enable):
             collisions.append((other, active))
     if wrong or collisions:
         _block(record)
+        audit.blocked(box.id, "WRONG_EXIT" if wrong else "DUPLICATE")
         # New activation cannot evict an existing verified correct exit. A
         # later detected mismatch/collision on an already enabled path can.
         if previously_online:
             for other, active in collisions:
                 _block(active)
                 _save(other, "UNVERIFIED", "DUPLICATE")
+                audit.blocked(other.id, "DUPLICATE")
         return _save(box, "UNVERIFIED", "WRONG_EXIT" if wrong else "DUPLICATE", result)
     saved = _save(box, "ONLINE", "VERIFIED", result)
     if enable:
@@ -276,6 +278,9 @@ def diagnose(box):
         if not transport.independent(owner):
             _block(record)
             return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
+        if not gateway._owned_unit(record) or gateway._unit_info(record.link).get("ActiveState") != "active":
+            _block(record)
+            return _save(box, "OFFLINE", "PROXY")
         worker = reserve_worker(box.id, resolver=True)
         if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
             _block(record)

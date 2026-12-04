@@ -115,6 +115,8 @@ def _resolve(reference):
     # a name that another active box may now use.
     retired = records()
     if reference in retired:
+        from .audit import identify
+        identify(reference)
         return retired[reference].box, retired[reference]
     box_id = management._resolve(reference, active, creating)
     if box_id not in active:

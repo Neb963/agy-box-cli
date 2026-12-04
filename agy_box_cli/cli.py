@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+import subprocess
 
 from . import __version__
 from .config import ConfigError
@@ -86,6 +87,14 @@ def main(argv=None):
     if args.command is None:
         from .menu import run
         return run()
+    from . import audit
+    with audit.operation(args.command) as event:
+        result = dispatch(cli, args)
+        event.success = result == 0
+        return result
+
+
+def dispatch(cli, args):
     if args.command == "copy":
         if args.recover:
             if any((args.src, args.dst, args.id, args.overwrite, args.allow_incomplete)):
@@ -229,9 +238,13 @@ def main(argv=None):
                 print("Owned execution and network runtime stopped.")
                 return 0
             if args.command == "doctor":
-                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tGITHUB\tCREDENTIALS\tDETAIL")
-                for box, status in management.diagnose(args.box):
-                    print("\t".join((box.id, box.relay, *status)))
+                from .diagnostics import host_checks, action
+                print("HOST_COMPONENT\tSTATE\tACTION")
+                for row in host_checks():
+                    print("\t".join(row))
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_METADATA\tGITHUB\tCREDENTIALS\tDETAIL\tACTION")
+                for box, status in management.diagnose(args.box, extra=True):
+                    print("\t".join((box.id, box.relay, *status, action(status))))
                 return 0
             print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDETAIL\tPROVISIONING")
             for box, state, status in management.list_boxes(network=True):
@@ -241,6 +254,9 @@ def main(argv=None):
         print("agy-box-cli: " + (str(error) if not isinstance(error, OSError)
                                   else "Protected state or native account resources unavailable"),
               file=sys.stderr)
+        return 3
+    except subprocess.TimeoutExpired:
+        print("agy-box-cli: native operation timed out; inspect doctor before retrying", file=sys.stderr)
         return 3
     except (EOFError, KeyboardInterrupt):
         print("agy-box-cli: interrupted; no usable box was launched", file=sys.stderr)

@@ -69,6 +69,15 @@ def validate_launch(argv, environ, config, euid):
 
 
 def main(argv=None):
+    from . import audit
+    with audit.operation("launcher") as event:
+        result = _main(argv)
+        event.success = result == 0
+        return result
+
+
+def _main(argv=None):
+    from . import audit
     argv = sys.argv[1:] if argv is None else argv
     try:
         if os.geteuid() != 0:
@@ -80,6 +89,7 @@ def main(argv=None):
             from .management import load_box, pending_create, ensure_initialized
             config = ensure_initialized()
             box_id = validate_launch(argv, os.environ, config, os.geteuid())
+            audit.identify(box_id)
             from .lifecycle import require_available
             require_available(box_id)
             if pending_create(box_id) is not None:

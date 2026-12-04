@@ -6,6 +6,7 @@ import os
 import pwd
 import secrets
 
+from . import audit
 from .authorization import SUDO_DIR, SUDO_NAME, install_authorization, sudoers_rule
 from .config import (BOX_DIR, CONFIG_DIR, CONFIG_NAME, MAX_CONFIG_BYTES, PROJECT_GROUP,
                      STATE_DIR, Box, BoxRequest, Config, ConfigError, InitRequest, encode_record,
@@ -180,12 +181,15 @@ def _unique(request, records, pending):
 
 def _resolve(reference, records, pending):
     if reference in records or reference in pending:
+        audit.identify(reference)
         return reference
     matches = {box.id for box in (*records.values(), *pending.values())
                if box.name.casefold() == reference.casefold()}
     if len(matches) != 1:
         raise StateError("Unknown or ambiguous box name/ID")
-    return matches.pop()
+    box_id = matches.pop()
+    audit.identify(box_id)
+    return box_id
 
 
 def _assign(request, *, require_tunnel=False):
@@ -231,6 +235,7 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
                 or lookup(grp.getgrnam, request.account) is not None
                 or os.path.lexists(request.home)):
             raise StateError("Identity collision; retry creation")
+    audit.identify(box_id)
     verify_workdir(config, request.workdir)
     _unique(request, records, pending)
     if resume is not None and require_tunnel and not request.relay_endpoint:
@@ -379,92 +384,131 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         return updated
 
 
+def _network_status(box, *, fresh=None):
+    from .activation import status
+    from .execution import lifecycle
+    try:
+        observed = status(box, fresh=fresh)
+        state = lifecycle(box) if isinstance(box, Box) else "STOPPED"
+        if state == "TRANSFER_PENDING":
+            return ("ERROR", *observed[1:-1], "TRANSFER_PENDING")
+        if observed[0] == "ERROR" or state == "RUNNING" and observed[0] == "STOPPED":
+            state = "ERROR"
+        return (state, *observed[1:])
+    except (StateError, ConfigError, NativeError, OSError):
+        return ("ERROR", "UNVERIFIED", "-", "-", "-", "no", "ENFORCEMENT")
+
+
+def _identity_status(box, config):
+    try:
+        if check_box_identity(box, config.project_gid) != box:
+            return "IDENTITY_ERROR"
+    except (OSError, ValueError, RuntimeError):
+        return "IDENTITY_ERROR"
+    try:
+        verify_workdir(config, box.workdir)
+    except (OSError, ValueError, RuntimeError):
+        return "WORKSPACE_ERROR"
+    return "OK"
+
+
 def list_boxes(*, network=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
         records, pending = _all_records()
         from . import lifecycle as retirement
+        from .github import status as github_status
         retiring = {key: entry for key, entry in retirement.records().items() if entry.phase != "done"}
         result = []
         for box_id in sorted(records.keys() | pending.keys() | retiring.keys()):
+            box = records.get(box_id) or pending.get(box_id)
             if box_id in retiring:
                 box = retiring[box_id].box
-                if network:
-                    from .activation import status
-                    result.append((box, "DELETE_PENDING", ("DELETE_PENDING", *status(box)[1:])))
-                else:
-                    result.append((box, "DELETE_PENDING"))
-                continue
-            if box_id in pending:
-                from .github import status as github_status
-                creating = "GITHUB_INCOMPLETE" if box_id in records and github_status(box_id) == "INCOMPLETE" else "CREATING"
-                if network and box_id in records:
-                    from .activation import status
-                    from .execution import lifecycle
-                    result.append((records[box_id], creating, (lifecycle(records[box_id]), *status(records[box_id])[1:])))
-                else:
-                    result.append((pending[box_id], creating, ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", creating))
-                                  if network else (pending[box_id], creating))
-                continue
-            box = records[box_id]
-            try:
-                verify_workdir(config, box.workdir)
-                verified = check_box_identity(box, config.project_gid) == box
-            except (OSError, ValueError, RuntimeError):
-                verified = False
-            from .github import status as github_status
-            auth = github_status(box.id)
-            provisioning = ({"UNPROVISIONED": "IDENTITY_READY",
-                             "PROVISIONED_UNVERIFIED": "READY",
-                             "INCOMPLETE": "GITHUB_INCOMPLETE"}[auth]
-                            if verified else "IDENTITY_ERROR")
+                provisioning = "DELETE_PENDING"
+            elif box_id in pending:
+                provisioning = ("GITHUB_INCOMPLETE" if box_id in records
+                                and github_status(box_id) == "INCOMPLETE" else "CREATING")
+            else:
+                verified = _identity_status(box, config)
+                provisioning = ({"UNPROVISIONED": "IDENTITY_READY",
+                                 "PROVISIONED_UNVERIFIED": "READY",
+                                 "INCOMPLETE": "GITHUB_INCOMPLETE"}[github_status(box_id)]
+                                if verified == "OK" else verified)
             if network:
-                from .activation import status
-                from .execution import lifecycle
-                network_status = status(box)
-                result.append((box, provisioning, (lifecycle(box), *network_status[1:])))
+                observed = _network_status(box)
+                if provisioning in ("DELETE_PENDING", "IDENTITY_ERROR", "WORKSPACE_ERROR"):
+                    observed = ("ERROR", *observed[1:])
+                result.append((box, provisioning, observed))
             else:
                 result.append((box, provisioning))
         return result
 
 
-def diagnose(reference=None):
+def diagnose(reference=None, *, extra=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
         records, pending = _all_records()
         from . import lifecycle as retirement
+        from . import activation, credentials, execution, agy_binary
+        from .github import status as github_status
+        from .diagnostics import box_checks
         retired = retirement.records()
-        ids = (sorted(records.keys() | {key for key, entry in retired.items() if entry.phase != "done"})
+        ids = (sorted(records.keys() | pending.keys() |
+                      {key for key, entry in retired.items() if entry.phase != "done"})
                if reference is None else [reference if reference in retired else _resolve(reference, records, pending)])
-        from .activation import diagnose as check, status
+        fresh = {}
+        problems = {}
+        # Re-read all observations after probing: a later collision can block
+        # a box whose earlier observation in this command was successful.
+        for box_id in ids:
+            audit.identify(box_id)
+            if box_id in retired or box_id not in records:
+                continue
+            box = records[box_id]
+            identity = _identity_status(box, config)
+            if identity != "OK":
+                problems[box_id] = identity
+            elif box_id in pending:
+                problems[box_id] = "GITHUB_INCOMPLETE"
+            elif agy_binary.pending() is not None:
+                problems[box_id] = "AGY_UPDATE_PENDING"
+            elif execution.excluded(box_id):
+                problems[box_id] = "TRANSFER_PENDING" if execution.lifecycle(box) == "TRANSFER_PENDING" else "RECOVERY_PENDING"
+            else:
+                try:
+                    fresh[box_id] = activation.diagnose(box)
+                except (StateError, ConfigError, NativeError, OSError):
+                    problems[box_id] = "DIAGNOSTIC_ERROR"
         result = []
         for box_id in ids:
             if box_id in retired:
                 entry = retired[box_id]
-                state = "DELETE_PENDING" if entry.phase != "done" else ("RETAINED" if entry.decision == "retain" else "PURGED")
-                observed = status(entry.box)
-                result.append((entry.box, (state, *observed[1:-1], "-", "UNAVAILABLE",
-                                            "REPEAT_DELETE_" + entry.decision.upper()
-                                            if entry.phase != "done" else "IDS_RESERVED")))
+                observed = _network_status(entry.box)
+                detail = ("REPEAT_DELETE_" + entry.decision.upper() if entry.phase != "done"
+                          else ("RETAINED" if entry.decision == "retain" else "PURGED") + "_IDS_RESERVED")
+                state = "ERROR" if entry.phase != "done" else "STOPPED"
+                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
+                result.append((entry.box, (state, *observed[1:-1], *extensions,
+                                            "-", "UNAVAILABLE", detail)))
                 continue
             if box_id not in records:
-                raise StateError("Identity creation is incomplete; run create --resume " + box_id)
+                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
+                result.append((pending[box_id], ("ERROR", "UNVERIFIED", "-", "-", "-", "no",
+                                                *extensions, "UNPROVISIONED", "STOPPED", "CREATE_PENDING")))
+                continue
             box = records[box_id]
-            if check_box_identity(box, config.project_gid) != box:
-                raise StateError("Box identity differs from canonical configuration")
-            from .execution import lifecycle, excluded
-            state = lifecycle(box)
-            observed = status(box, fresh=None if excluded(box.id) or box_id in pending else check(box))
-            from . import credentials, execution
+            observed = _network_status(box, fresh=fresh.get(box_id))
+            problem = problems.get(box_id)
             try:
                 credential_state = credentials.status(box, execution.units(box)) if execution.host_guard.running_systemd() else "STOPPED"
             except (StateError, OSError, RuntimeError, ValueError):
                 credential_state = "UNAVAILABLE"
-            from .github import status as github_status
-            result.append((box, (state, *observed[1:-1], github_status(box.id),
-                                 credential_state, observed[-1])))
+            extensions = box_checks(box, config, blocked=bool(problem)) if extra else ()
+            state = "ERROR" if problem else observed[0]
+            result.append((box, (state, *observed[1:-1], *extensions, github_status(box.id),
+                                 credential_state, problem or observed[-1])))
         return result
 
 

@@ -1,11 +1,5 @@
 name: Fedora guest
 on:
-  # One-shot explicit P04 checkpoint: the repository connector supports push
-  # but not workflow_dispatch POST. Retry with prepopulated resolver directory bind.
-  # Remove this trigger after qualification.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/fedora.yml']
   workflow_dispatch:
     inputs:
       suite:
@@ -27,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
-      SUITE: ${{ inputs.suite || 'network' }}
+      SUITE: ${{ inputs.suite }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

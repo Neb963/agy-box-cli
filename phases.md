@@ -17,13 +17,13 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P02 — Persistent identities and workspace
 
-**Status:** ACTIVE  
-**Evidence:** Pending F/L/U.
+**Status:** COMPLETE  
+**Evidence:** Tested code `5ce0b1f72791a6936ec8986df3499b4a4b782a8e`; [CI run 16](https://github.com/Neb963/agy-box-cli/actions/runs/47247972906) F/L/U all completed successfully. 24 deterministic tests on Ubuntu and installed Fedora userspace. Actual Ubuntu host L and installed Fedora 43 RPM U created locked/expired non-login accounts, distinct dedicated UID/GID and native non-overlapping 65536-ID ranges, clean private 0700 homes, real shared setgid/ACL inheritance and two-box/operator edit/rename, cross-home/config denial, real visudo and passwordless fixed-action operator sudo, unauthorized/malformed calls rejected. Durable init recovery, partial group allocation and post-user/home pre-publication interruption resumed with stable identities. Existing-root permission approval, scoped repair without symlink traversal, preservation of masked unrelated ACL, new workspace, workdir validation and unexpected group membership tested. Launch refused in every path. [Run 12](https://github.com/Neb963/agy-box-cli/actions/runs/47247109760) exposed old P01 schema fixture; updated and [run 13](https://github.com/Neb963/agy-box-cli/actions/runs/47247357722) passed. [Runs 14](https://github.com/Neb963/agy-box-cli/actions/runs/47247609433) and [15](https://github.com/Neb963/agy-box-cli/actions/runs/47247861002) F/U passed but L failed on hosted runner's unrelated sudoers file mode 0644. Disposable-only harness tightened it to 0440 without changing contents, preserving full validation; final run all green.
 
-- [ ] Provision dedicated UID/GID and subordinate ranges, private home, shared workspace permissions, clean state, rollback/incomplete creation.
-- [ ] validate privileged entry arguments and install fixed authorization. Implement relevant `init`, `create`, `list`, config and ownership helpers.
+- [x] Provision dedicated UID/GID and subordinate ranges, private home, shared workspace permissions, clean state, rollback/incomplete creation.
+- [x] validate privileged entry arguments and install fixed authorization. Implement relevant `init`, `create`, `list`, config and ownership helpers.
 
-**Required checks:** F/L/U; real ACL/UID tests, actual sudoers validation on disposable runner. No launch outside boundary. EXEC-02, DEV-01, LIFE-02 portions.
+**Required checks:** F/L/U all passed; real ACL/UID tests, actual sudoers validation on disposable runner. No launch outside boundary. EXEC-02, DEV-01, LIFE-02 portions. P02 accounts are deliberately expired, locked and non-login; creation reports incomplete (exit 3) until later phases finish provisioning. P03/P04 VPN/relay validation, P05/P06 actual execution and alternate launch denial, P13 rootless mapping/devtools, P14 retained ownership/lifecycle and P17 actual workstation acceptance remain assigned to those phases. V not required at P02; Fedora enforcing-host evidence for these paths remains pending at later checkpoints. No P02 operator action required.
 
 ## P03 — Gateway and transparent TCP
 

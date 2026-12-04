@@ -139,15 +139,25 @@ class Session:
                   + "    print(" + repr(marker + "-FAIL") + ", flush=True)\n"
                   + "else:\n    print(" + repr(marker + "-OK") + ", flush=True)\n")
         payload = base64.b64encode(script.encode()).decode()
-        command = f"/usr/bin/python3 -I -c 'import base64; exec(base64.b64decode(\"{payload}\"))'\n"
-        pending = memoryview(command.encode())
-        while pending:
-            pending = pending[os.write(self.fd, pending):]
+        def send(command):
+            pending = memoryview((command + "\n").encode())
+            while pending:
+                pending = pending[os.write(self.fd, pending):]
         try:
+            # Stay well below the canonical TTY line limit, and wait for
+            # each assignment before sending another. Real stdin remains a
+            # PTY for the Python fixture, including its interactive tests.
+            for offset in range(0, len(payload), 768):
+                previous = "$__agy_ci_payload" if offset else ""
+                send("__agy_ci_payload=" + previous + "'" + payload[offset:offset+768] + "'")
+                self.read_until(b"$ ", timeout=timeout)
+            send("/usr/bin/python3 -I -c 'import base64,sys; exec(base64.b64decode(sys.argv[1]))' "
+                 '"$__agy_ci_payload"; unset __agy_ci_payload')
             output = self.read_until((marker + "-").encode(), timeout)
             outcome = self.read_until(b"\n", timeout)
             check(outcome.strip() == b"OK",
                   "Shell assertion failed: " + output[-3500:].decode(errors="replace"))
+            self.read_until(b"$ ", timeout=timeout)
             return output
         except BaseException:
             self.diagnostics()
@@ -497,6 +507,9 @@ def exercise(directory, fixture):
             listeners.append(listener)
         first = Session(a, cfg)
         sessions.append(first)
+        output = first.run("assert len(" + repr("x" * 12000) + ") == 12000\nprint('bounded PTY payload passed')")
+        check(b"bounded PTY payload passed" in output, "Long fixture did not execute completely")
+        print("PASS: real PTY command payload exceeds canonical line limit with synchronized bounded input", flush=True)
         check_shell(first, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT)
         first.run("""
 import os

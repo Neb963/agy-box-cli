@@ -383,12 +383,12 @@ def legacy_fixture(cfg):
     # Exact paths from the separate legacy install.py (revision 8722524).
     # Inert synthetic files only; the rule grants no sudo authorization.
     paths = {
-        Path("/opt/agy-box/agy-box"): ("#!/bin/sh\\nexit 77\\n", 0o755),
-        Path("/opt/agy-box/owner.uid"): ("synthetic legacy owner\\n", 0o600),
+        Path("/opt/agy-box/agy-box"): ("#!/bin/sh\nexit 77\n", 0o755),
+        Path("/opt/agy-box/owner.uid"): ("synthetic legacy owner\n", 0o600),
         Path("/var/lib/agy-box/p14-fixture"): ("synthetic untouched legacy data", 0o600),
-        Path("/etc/sudoers.d/90-agy-box"): ("# synthetic legacy policy\\n", 0o440),
+        Path("/etc/sudoers.d/90-agy-box"): ("# synthetic legacy policy\n", 0o440),
         Path("/usr/share/applications/io.agybox.Manager.desktop"): (
-            "[Desktop Entry]\\nType=Application\\nName=Legacy fixture\\nExec=/opt/agy-box/agy-box\\n", 0o644),
+            "[Desktop Entry]\nType=Application\nName=Legacy fixture\nExec=/opt/agy-box/agy-box\n", 0o644),
     }
     for path, (content, mode) in paths.items():
         check(not os.path.lexists(path), "Unexpected preexisting legacy fixture")

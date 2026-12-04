@@ -1,0 +1,20 @@
+name: P15 diagnostics checkpoint (temporary)
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/p15-dispatch.yml
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the exact main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/Neb963/agy-box-cli/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          gh workflow run fedora.yml --repo Neb963/agy-box-cli --ref main -f suite=diagnostics

@@ -14,6 +14,7 @@ on:
           - desktop
           - devtools
           - lifecycle
+          - diagnostics
 permissions:
   contents: read
 concurrency:
@@ -24,8 +25,12 @@ jobs:
     name: Fedora 43 boot, installed RPM and selected enforcing suite (V)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || format('["{0}"]', inputs.suite)) }}
     env:
-      SUITE: ${{ inputs.suite }}
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -46,7 +51,7 @@ jobs:
         run: bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: guest-tested-development-rpm-${{ github.sha }}
+          name: guest-tested-development-rpm-${{ github.sha }}-${{ matrix.suite }}
           path: ${{ runner.temp }}/agy-box-candidate/*
           if-no-files-found: error
           retention-days: 2

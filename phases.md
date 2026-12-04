@@ -7,10 +7,10 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P01 — Foundation and package
 
 **Status:** ACTIVE  
-**Evidence:** Initialization CI passed ([run 1](https://github.com/Neb963/agy-box-cli/actions/runs/47243041624), [run 2](https://github.com/Neb963/agy-box-cli/actions/runs/47243203499)); [F: 14 tests passed](https://github.com/Neb963/agy-box-cli/actions/runs/47244468600) on `184f89429780ab939898d57888aad2d6ec40d591`; RPM/U/V pending.
+**Evidence:** Initialization CI passed ([run 1](https://github.com/Neb963/agy-box-cli/actions/runs/47243041624), [run 2](https://github.com/Neb963/agy-box-cli/actions/runs/47243203499)); [F: 14 tests passed](https://github.com/Neb963/agy-box-cli/actions/runs/47244468600) on `184f89429780ab939898d57888aad2d6ec40d591`; [F/U run 6](https://github.com/Neb963/agy-box-cli/actions/runs/47244895050) on `a52d57c55d6026d9fffe99f387cf8a7ba9819f47`: 14 installed-unit tests and installed RPM smoke passed; V pending.
 
 - [x] CLI entry, config validation, safe subprocess boundary, atomic writes and global mutation lock.
-- [ ] minimal native RPM.
+- [x] minimal native RPM.
 - [ ] first CI workflow and reusable Fedora guest harness.
 
 **Required checks:** F/U; V bootstrap, install and platform evidence. SPEC §§2, 3, 9.3; HOST-01 baseline.

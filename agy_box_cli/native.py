@@ -1,0 +1,46 @@
+"""Narrow internal subprocess boundary; no public arbitrary-command interface."""
+
+from enum import Enum
+import subprocess
+
+
+class NativeError(RuntimeError):
+    """Native operation failed without disclosing command arguments or output."""
+
+
+class Tool(Enum):
+    ID = "/usr/bin/id"
+    GETENT = "/usr/bin/getent"
+
+
+def run_tool(tool: Tool, args=(), *, timeout=10):
+    """Run a trusted native executable; callers validate action-specific arguments."""
+    if not isinstance(tool, Tool):
+        raise TypeError("Untrusted executable")
+    if not isinstance(args, (tuple, list)) or any(
+        not isinstance(arg, str) or "\x00" in arg for arg in args
+    ):
+        raise ValueError("Invalid native arguments")
+    if not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
+        raise ValueError("Invalid native timeout")
+    try:
+        result = subprocess.run(
+            [tool.value, *args],
+            shell=False,
+            cwd="/",
+            env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+                 "HOME": "/"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise NativeError(f"{tool.name}: timed out") from None
+    except OSError:
+        raise NativeError(f"{tool.name}: could not execute") from None
+    if result.returncode:
+        raise NativeError(f"{tool.name}: failed (exit {result.returncode})")
+    return result.stdout

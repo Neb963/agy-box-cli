@@ -11,4 +11,4 @@ Initialization verified: [bootstrap CI](https://github.com/Neb963/agy-box-cli/ac
 - [ ] Fast checks, actual Fedora userspace package test and reusable verified Fedora Cloud guest harness.
 - [ ] Run F/U/V on the exact candidate, record measurements and evidence; close P01 only on success.
 
-Next: implement the foundation. The current connector can write Git objects and inspect Actions but cannot dispatch workflows; local container has no GitHub DNS. Use CI for exact remote verification; if V cannot be dispatched, keep P01 active and record the precise action required.
+Core CLI, config parsing, durable writes, lock and native subprocess boundary implemented; deterministic tests added, not yet verified. Next: inspect F, implement RPM and Fedora harness. The current connector can write Git objects and inspect Actions but cannot dispatch workflows; local container has no GitHub DNS. Use CI for exact remote verification; if V cannot be dispatched, keep P01 active and record the precise action required.

@@ -1,0 +1,156 @@
+"""Root-owned file primitives. Callers must hold the mutation lock for writes."""
+
+from contextlib import contextmanager
+import errno
+import fcntl
+import os
+import secrets
+import stat
+import time
+
+from .config import RUNTIME_DIR
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+LOCK_NAME = "mutation.lock"
+
+
+class StateError(RuntimeError):
+    """Unsafe or unavailable state."""
+
+
+def _check_directory(fd, owner):
+    info = os.fstat(fd)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+        raise StateError("Untrusted management directory")
+
+
+@contextmanager
+def open_trusted_directory(path):
+    """Open an absolute path without following any symlink or writable ancestor."""
+    if not isinstance(path, str) or not path.startswith("/") or os.path.normpath(path) != path:
+        raise StateError("Invalid management directory path")
+    fd = os.open("/", _DIR_FLAGS)
+    try:
+        _check_directory(fd, 0)
+        for part in path.split("/")[1:]:
+            if not part:
+                raise StateError("Invalid management directory component")
+            child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            _check_directory(fd, 0)
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
+            raise StateError("Management directory must have mode 0700")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _check_name(name):
+    if (not isinstance(name, str) or name in {"", ".", ".."}
+            or "/" in name or "\x00" in name):
+        raise StateError("Invalid management file name")
+
+
+def _check_file(fd, owner):
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600):
+        raise StateError("Management file must be private, regular and singly linked")
+
+
+def _open_existing(directory, name, owner, access=os.O_RDONLY):
+    fd = os.open(name, access | _FILE_FLAGS, dir_fd=directory)
+    try:
+        _check_file(fd, owner)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_private_file(directory, name, limit, *, owner=0):
+    _check_directory(directory, owner)
+    _check_name(name)
+    if type(limit) is not int or limit <= 0:
+        raise ValueError("Invalid read limit")
+    fd = _open_existing(directory, name, owner)
+    with os.fdopen(fd, "rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise StateError("Management file exceeds size limit")
+    return data
+
+
+def atomic_write(directory, name, data, *, owner=0):
+    """Flush file, atomically replace, then flush directory; never follow links."""
+    _check_directory(directory, owner)
+    _check_name(name)
+    if not isinstance(data, bytes):
+        raise TypeError("Management file content must be bytes")
+    try:
+        existing = _open_existing(directory, name, owner)
+    except FileNotFoundError:
+        pass
+    else:
+        os.close(existing)
+    temporary = ".new-" + secrets.token_hex(16)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _FILE_FLAGS,
+                 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            _check_file(stream.fileno(), owner)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+
+
+@contextmanager
+def _lock(directory, *, owner=0, timeout=30):
+    _check_directory(directory, owner)
+    if not isinstance(timeout, (int, float)) or not 0 <= timeout <= 300:
+        raise ValueError("Invalid mutation lock timeout")
+    try:
+        fd = os.open(LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_EXCL | _FILE_FLAGS,
+                     0o600, dir_fd=directory)
+        try:
+            os.fchmod(fd, 0o600)
+        except BaseException:
+            os.close(fd)
+            raise
+    except FileExistsError:
+        fd = _open_existing(directory, LOCK_NAME, owner, os.O_RDWR)
+    try:
+        _check_file(fd, owner)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise StateError("Management operation already in progress") from None
+                time.sleep(min(0.05, remaining))
+        yield
+    finally:
+        # Closing releases flock. Never unlink the shared lock inode.
+        os.close(fd)
+
+
+@contextmanager
+def mutation_lock(*, timeout=30):
+    with open_trusted_directory(RUNTIME_DIR) as directory:
+        with _lock(directory, timeout=timeout):
+            yield

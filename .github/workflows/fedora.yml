@@ -1,5 +1,5 @@
 name: Fedora guest
-# P06 exact candidate: kernel-reserved transport port and immediate capture.
+# P06 exact candidate: wait for actual daemon management-RPC readiness.
 on:
   push:
     branches: [main]

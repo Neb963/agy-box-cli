@@ -278,8 +278,26 @@ def actual_daemon(directory, fixture, cfg, a, b, Session, check_shell, sessions)
     fixture.cmd("/usr/bin/systemctl", "start", "mullvad-daemon.service", timeout=40)
     def mullvad(*args):
         return fixture.cmd(cli, *args, timeout=30).stdout.decode(errors="replace")
-    fixture.wait_for(lambda: "Disconnected" in mullvad("status"),
-                     "Actual credential-free daemon did not disconnect", timeout=30)
+    # Type=simple service startup is not management-RPC readiness. Only the
+    # readiness probe permits a failed status call; every later CLI command
+    # is strict, and the actual disconnected state remains mandatory.
+    def disconnected():
+        status = fixture.cmd(cli, "status", timeout=5, success=False)
+        return status.returncode == 0 and "Disconnected" in status.stdout.decode(errors="replace")
+    try:
+        fixture.wait_for(disconnected, "Actual credential-free daemon did not disconnect", timeout=40)
+    except BaseException:
+        info = fixture.cmd("/usr/bin/systemctl", "show", "mullvad-daemon.service",
+                           "--property=ActiveState,SubState,Result,ExecMainStatus",
+                           success=False).stdout.decode(errors="replace")
+        print("Credential-free daemon readiness: " + info.strip(), flush=True)
+        # Disposable guest, no account ever configured. Bound diagnostics.
+        journal = fixture.cmd("/usr/bin/journalctl", "-u", "mullvad-daemon.service",
+                              "-n", "25", "--no-pager", success=False)
+        print(journal.stdout.decode(errors="replace")[-4000:], flush=True)
+        fixture.cmd("/usr/bin/systemctl", "stop", "mullvad-daemon.service", timeout=30)
+        raise
+    print("PASS: actual official Mullvad management RPC ready and disconnected", flush=True)
     # The disposable guest's SSH management link is private RFC1918. The
     # fixture explicitly allows LAN here; production never changes this setting.
     mullvad("lan", "set", "allow")

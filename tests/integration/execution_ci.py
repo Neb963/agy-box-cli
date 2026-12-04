@@ -1,6 +1,7 @@
 """P05: real authorized PTYs, namespace/cgroup, native maps and lifecycle."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -272,29 +273,85 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
 def native_namespaces(session):
     box = session.box
     parent_net = os.stat("/run/netns/" + activation._runtime(box.id).link.namespace).st_ino
+    host_net = os.stat("/proc/self/ns/net").st_ino
+    root = Path(runtime.path(box)) / "run/user" / str(box.uid)
+    nested = """
+import os, socket, time
+from pathlib import Path
+runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+(runtime / 'p05-nested.pid').write_text(str(os.getpid()))
+deadline = time.monotonic() + 10
+while not (runtime / 'p05-nested.release').exists():
+    assert time.monotonic() < deadline, 'Host did not verify nested namespace'
+    time.sleep(.05)
+# New child netns starts without host routes. It cannot reach the synthetic
+# initial-host interface or its existing WireGuard/transit sockets.
+for address in ('192.0.2.1', '44.55.66.1'):
+    try:
+        with socket.create_connection((address, 18080), timeout=1): pass
+    except OSError: pass
+    else: raise AssertionError('Nested netns reached initial host')
+assert not Path('/run/netns').exists()
+"""
     child = f"""
-import os, socket, subprocess
+import os, socket, subprocess, time
 from pathlib import Path
 assert os.getuid() == os.getgid() == 0
 uids = [tuple(map(int,line.split())) for line in Path('/proc/self/uid_map').read_text().splitlines()]
 gids = [tuple(map(int,line.split())) for line in Path('/proc/self/gid_map').read_text().splitlines()]
 assert (0,{box.uid},1) in uids and (1,{box.subuid},65536) in uids, uids
 assert (0,{box.gid},1) in gids and (1,{box.subgid},65536) in gids, gids
-assert os.stat('/proc/self/ns/net').st_ino == {parent_net}
+runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+(runtime / 'p05-mapped.pid').write_text(str(os.getpid()))
+deadline = time.monotonic() + 10
+while not (runtime / 'p05-mapped.release').exists():
+    assert time.monotonic() < deadline, 'Host did not verify mapped namespace'
+    time.sleep(.05)
 assert subprocess.run(['/usr/sbin/ip','link','add','agy-escape','type','dummy'],capture_output=True).returncode != 0
 assert subprocess.run(['/usr/sbin/nft','list','tables'],capture_output=True).returncode != 0
 assert subprocess.run(['/usr/bin/nsenter','--net=/proc/1/ns/net','/usr/bin/true'],capture_output=True).returncode != 0
 assert not Path('/run/netns').exists()
+p = subprocess.run(['/usr/bin/unshare','--net','/usr/bin/python3','-I','-c',{nested!r}],
+                   capture_output=True, timeout=15)
+assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
 """
     # Real util-linux and set-ID shadow helpers, not simulated UID mapping.
-    session.run(f"""
+    # A mapped process may not inspect /proc/self/ns/net in a parent-owned
+    # network namespace. An independent initial-host observer verifies both
+    # actual namespace inodes and cgroup membership while the processes wait.
+    code = f"""
 import subprocess
 args = ['/usr/bin/unshare','--user','--map-root-user',
         '--map-users=1:{box.subuid}:65536','--map-groups=1:{box.subgid}:65536',
         '/usr/bin/python3','-I','-c',{child!r}]
-p = subprocess.run(args,capture_output=True,timeout=12)
-assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
-""", timeout=40)
+p = subprocess.run(args,capture_output=True,timeout=30)
+assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
+"""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(session.run, code, 40)
+        try:
+            def observe(name):
+                marker = root / (name + ".pid")
+                wait_for(lambda: marker.is_file() or future.done(), "Mapped child did not reach observer")
+                if future.done():
+                    future.result()
+                    raise AssertionError("Mapped child exited before independent verification")
+                pid = int(marker.read_text())
+                check(execution.cgroup(box.id) in Path(f"/proc/{pid}/cgroup").read_text(),
+                      "Mapped process escaped owned cgroup")
+                return os.stat(f"/proc/{pid}/ns/net").st_ino
+
+            check(observe("p05-mapped") == parent_net != host_net,
+                  "Mapped user entered incorrect network namespace")
+            (root / "p05-mapped.release").touch()
+            check(observe("p05-nested") not in (parent_net, host_net),
+                  "Nested child reused parent or host network namespace")
+            (root / "p05-nested.release").touch()
+            future.result(timeout=40)
+        finally:
+            # Release bounded synthetic rendezvous even on assertion failure.
+            for name in ("p05-mapped", "p05-nested"):
+                (root / (name + ".release")).touch()
 
 
 def exercise(directory, fixture):
@@ -359,7 +416,7 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
         native_namespaces(second)
-        print("PASS: stock user namespace and subordinate UID/GID mapping; parent routes/firewall and host namespace denied", flush=True)
+        print("PASS: stock subordinate UID/GID maps, independent parent/child namespace and cgroup observations, parent routes/firewall and host network denied", flush=True)
         first.run("""
 import os, subprocess
 from pathlib import Path

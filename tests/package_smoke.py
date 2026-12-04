@@ -83,7 +83,7 @@ def main():
                 proc = subprocess.run([CLI, *args], env=env, cwd=temporary,
                                       text=True, capture_output=True, timeout=10, **identity)
                 require(proc.returncode == code and marker in proc.stdout + proc.stderr,
-                        f"Unexpected installed CLI result for {args[0]}")
+                        f"Unexpected installed CLI result for {args!r}")
             master, slave = pty.openpty()
             process = subprocess.Popen([CLI], stdin=slave, stdout=slave, stderr=slave,
                                        env=env, cwd=temporary, **identity)

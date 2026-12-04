@@ -1,4 +1,4 @@
-name: P15 diagnostics checkpoint (temporary)
+name: P15 diagnostics smoke-test correction (temporary)
 on:
   push:
     branches: [main]

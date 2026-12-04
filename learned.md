@@ -24,3 +24,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - Run 29: Unbound's interface discovery uses getifaddrs, which needs AF_NETLINK even with an explicit IPv4 listener. Permit that socket family in the namespace while retaining no network administration capability and default-deny nftables; do not broaden TCP/UDP egress.
 
 - Run 30: renaming a synthetic DNS query in a workload requires updating the exact independent upstream log assertion too; JS string replace changes only the first occurrence. Assert exact per-exit observations, not merely successful client lookups.
+
+- V run 4: cloud-init's unnecessary hostname update intermittently returns a recoverable warning (exit 2), preventing verification. Use `preserve_hostname: true` and no local-hostname metadata for disposable guests; keep cloud-init status a strict prerequisite and report detailed status.

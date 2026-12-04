@@ -84,10 +84,10 @@ chmod 0444 "$image"
 qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 12G
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
 {
-  printf '#cloud-config\nusers:\n  - default\nssh_pwauth: false\nssh_authorized_keys:\n'
+  printf '#cloud-config\npreserve_hostname: true\nusers:\n  - default\nssh_pwauth: false\nssh_authorized_keys:\n'
   printf '  - %s\n' "$(cat "$tmp/guest-key.pub")"
 } > user-data
-printf 'instance-id: agy-box-cli-ci\nlocal-hostname: agy-box-cli-ci\n' > meta-data
+printf 'instance-id: agy-box-cli-ci\n' > meta-data
 cloud-localds seed.iso user-data meta-data
 
 launch_guest() {
@@ -139,7 +139,7 @@ while ! ssh_guest 8 true; do
   fi
   sleep 2
 done
-ssh_guest 300 'sudo -n cloud-init status --wait'
+ssh_guest 300 'sudo -n cloud-init status --wait --long'
 echo "guest_boot_seconds=$((SECONDS-start))"
 
 ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/agy-box-cli-ci/candidate.rpm' \

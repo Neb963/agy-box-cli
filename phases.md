@@ -38,7 +38,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P04 — Relay selection, DNS and activation
 
 **Status:** ACTIVE  
-**Evidence:** P03 F/L/U green; P04 F/L/V pending.
+**Evidence:** [CI run 31](https://github.com/Neb963/agy-box-cli/actions/runs/47255402542) on `5612208b02e384c3ee452393209a38aa4182abc5`: F 35, U and both L jobs passed, including real TLS/NSS and transparent path/exit, collision, fault and recovery assertions. [V run 4](https://github.com/Neb963/agy-box-cli/actions/runs/47255402527) stopped at cloud-init hostname warning before installed guest tests; V remains required.
 
 - [ ] Relay selection/catalog and numeric endpoint persistence.
 - [ ] per-box Unbound/DoT, NSS/mount configuration, trusted transparent-path checks, duplicate observation handling, offline activation, exit reassignment and status.

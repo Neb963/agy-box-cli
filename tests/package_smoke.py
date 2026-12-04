@@ -33,12 +33,15 @@ def main():
             "Only run in a disposable CI environment as root")
     require(sys.flags.isolated, "Use isolated Python for installed-package checks")
     commit = sys.argv[1]
+    release_number = sys.argv[2] if len(sys.argv) == 3 else "2"
+    require(len(sys.argv) in (2, 3) and release_number in ("1", "2"),
+            "Invalid expected RPM release number")
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit),
             "Invalid candidate commit")
     release = subprocess.check_output(
         ["/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli"], text=True
     )
-    require(release == f"1.{commit}.fc43", "Installed RPM does not match candidate commit")
+    require(release == f"{release_number}.{commit}.fc43", "Installed RPM does not match candidate commit")
     subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
     for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):

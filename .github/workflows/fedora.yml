@@ -15,43 +15,96 @@ on:
           - devtools
           - lifecycle
           - diagnostics
+          - full
 permissions:
   contents: read
 concurrency:
   group: fedora-guest-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  ci:
+    name: Exact candidate F/L/U
+    uses: ./.github/workflows/ci.yml
+    with:
+      guest_only: ${{ inputs.suite != 'full' }}
   package:
     name: Fedora 43 boot, installed RPM and selected enforcing suite (V)
+    needs: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || format('["{0}"]', inputs.suite)) }}
     env:
       SUITE: ${{ matrix.suite }}
+      RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE"
-          python3 -m scripts.fast_checks
-      - name: Build and verify exact RPM in Fedora userspace
-        run: bash scripts/fedora_userspace.sh "$RUNNER_TEMP/agy-box-candidate"
+          [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: development-rpm-${{ github.sha }}
+          path: ${{ runner.temp }}/agy-box-candidate
+      - name: Verify the shared userspace-tested RPM
+        run: |
+          cd "$RUNNER_TEMP/agy-box-candidate"
+          sha256sum -c agy-box-cli.rpm.sha256
+          printf '%s  %s\n' "$RPM_SHA256" agy-box-cli.rpm | sha256sum -c
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: matrix.suite == 'upgrade'
+        with:
+          ref: f132070a8280a06d0da605b75edfc0b3b73d086b
+          path: .p15-baseline
+          persist-credentials: false
+      - name: Build verified previous P15 RPM for the upgrade fixture
+        if: matrix.suite == 'upgrade'
+        working-directory: .p15-baseline
+        env:
+          GITHUB_SHA: f132070a8280a06d0da605b75edfc0b3b73d086b
+        run: bash scripts/fedora_userspace.sh "$RUNNER_TEMP/agy-box-baseline"
       - name: Install disposable guest harness tools
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl gnupg curl openssh-client
       - name: Verify signed image, boot disposable guest and test installed RPM
-        run: bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
+        run: |
+          if [[ $SUITE == upgrade ]]; then
+            bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE" "$RUNNER_TEMP/agy-box-baseline"
+          else
+            bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
+          fi
+  acceptance:
+    name: Publish exact qualified RPM for operator acceptance only
+    if: inputs.suite == 'full'
+    needs: [ci, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: development-rpm-${{ github.sha }}
+          path: ${{ runner.temp }}/agy-box-candidate
+      - name: Verify bytes and record qualification provenance
+        run: |
+          [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/agy-box-candidate"
+          sha256sum -c agy-box-cli.rpm.sha256
+          printf '%s  %s\n' "$RPM_SHA256" agy-box-cli.rpm | sha256sum -c
+          printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade)\nstatus=operator-acceptance-only\n' \
+            "$GITHUB_SHA" "$RPM_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > qualification.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: guest-tested-development-rpm-${{ github.sha }}-${{ matrix.suite }}
+          name: acceptance-candidate-${{ github.sha }}
           path: ${{ runner.temp }}/agy-box-candidate/*
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 90

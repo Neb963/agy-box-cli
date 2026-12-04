@@ -16,6 +16,16 @@ on:
       - '!memory.md'
       - '!learned.md'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      guest_only:
+        description: Skip separate Linux jobs for focused guest checkpoints
+        type: boolean
+        default: false
+    outputs:
+      rpm_sha256:
+        description: SHA-256 of the single userspace-tested RPM
+        value: ${{ jobs.userspace.outputs.rpm_sha256 }}
 permissions:
   contents: read
 concurrency:
@@ -38,11 +48,20 @@ jobs:
     needs: fast
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      rpm_sha256: ${{ steps.build.outputs.rpm_sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: bash scripts/fedora_userspace.sh "$RUNNER_TEMP/agy-box-candidate"
+      - name: Build and verify exact candidate RPM
+        id: build
+        run: |
+          bash scripts/fedora_userspace.sh "$RUNNER_TEMP/agy-box-candidate"
+          digest=$(sha256sum "$RUNNER_TEMP/agy-box-candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          echo "rpm_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "Userspace-tested RPM: commit=$GITHUB_SHA rpm_sha256=$digest"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: development-rpm-${{ github.sha }}
@@ -50,6 +69,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   identity-linux:
+    if: ${{ !inputs.guest_only }}
     name: Real Linux identities, ACLs and sudo (L)
     needs: fast
     runs-on: ubuntu-24.04
@@ -60,6 +80,7 @@ jobs:
           persist-credentials: false
       - run: bash scripts/identity_linux.sh
   network-linux:
+    if: ${{ !inputs.guest_only }}
     name: Real Linux network, DNS and PTY execution (L)
     needs: fast
     runs-on: ubuntu-24.04

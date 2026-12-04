@@ -2,9 +2,10 @@
 
 **Active phase:** P08 — Shared AGY and development baseline.
 
-- [x] Implement digest-checked operator-local adoption, retained binary, durable promotion/rollback intent and serialized recovery; exclude active and interrupted box runtimes and activation.
-- [x] Configure box-only updater opt-out, user-local npm prefix/cache and Python virtual-environment policy.
-- [x] Document manual provenance/version validation, protected data backup, compatible rollback and scoped workspace repair.
-- [ ] Add and run installed candidate, real UID/package installs, active and interrupted update exclusion and recovery in F/L/U. P09 enforcing guest and P17 real AGY remain pending.
+- [x] Digest-checked operator-local adoption, retained binary, durable promotion/rollback intent and serialized recovery; exclude active and interrupted box runtimes and activation.
+- [x] Box-only updater opt-out, user-local npm prefix/cache and Python virtual-environment policy.
+- [x] Manual provenance/version validation, protected data backup, compatible rollback and scoped workspace repair.
+- [x] Add real UID, installed binary, package and interrupted update fixtures to F/L/U; wire same suite into future Fedora guest checkpoint.
+- [ ] Inspect exact-SHA F/L/U runs, fix failures, record evidence and operator residuals. P09 enforcing guest and P17 real AGY remain pending.
 
-Next: finish P08 integration fixtures and inspect exact-SHA CI. Implementation not yet qualified.
+Next: inspect CI for this candidate; do not close P08 until all mandatory checks execute and pass.

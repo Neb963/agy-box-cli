@@ -44,7 +44,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     install -m 0644 "$1" /output/agy-box-cli.rpm
     (cd /output && sha256sum agy-box-cli.rpm > agy-box-cli.rpm.sha256)
     start=$SECONDS
-    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /output/agy-box-cli.rpm gnome-keyring-pam
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /output/agy-box-cli.rpm gnome-keyring-pam nodejs npm python3-pip python3-pip-wheel
     echo "rpm_install_seconds=$((SECONDS-start))"
     rpm -q agy-box-cli python3 systemd
     start=$SECONDS

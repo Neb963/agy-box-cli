@@ -4,8 +4,10 @@ from dataclasses import dataclass
 import hashlib
 import os
 import re
+import selectors
 import stat
 import subprocess
+import time
 
 from . import management
 from .config import STATE_DIR, ConfigError
@@ -22,9 +24,9 @@ INTENT = "agy-update.toml"
 MAX_BINARY = 1024 * 1024 * 1024
 FLAGS = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
 
-# The source is opened only after subprocess has dropped root and all
-# supplementary groups. A symlink in the operator's installation is harmless
-# at this boundary; the exact copied bytes must match the approved digest.
+# Open the source only after dropping root and all supplementary groups.
+# Only bytes cross the pipe; the operator process never receives the
+# privileged staging descriptor. The approved digest authenticates the copy.
 _COPY_OPERATOR = """
 import os, stat, sys
 limit = int(sys.argv[2])
@@ -145,6 +147,41 @@ def _label(fd):
             raise StateError("Cannot verify staged AGY SELinux context")
 
 
+def _read_operator(operator, output):
+    args = ["/usr/bin/python3", "-I", "-c", _COPY_OPERATOR,
+            operator.pw_dir + "/.local/bin/agy", str(MAX_BINARY)]
+    deadline = time.monotonic() + 120
+    with subprocess.Popen(
+        args, user=operator.pw_uid, group=operator.pw_gid, extra_groups=[],
+        cwd="/", env={"PATH": "/usr/bin:/usr/sbin", "HOME": operator.pw_dir,
+                      "LANG": "C.UTF-8"},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        close_fds=True,
+    ) as child:
+        try:
+            total = 0
+            with selectors.DefaultSelector() as selector, \
+                    os.fdopen(os.dup(output), "wb") as target:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise StateError("Administrator-local AGY staging timed out")
+                    data = os.read(child.stdout.fileno(), 1024 * 1024)
+                    if not data:
+                        break
+                    total += len(data)
+                    if total > MAX_BINARY:
+                        raise StateError("Administrator-local AGY exceeds size limit")
+                    target.write(data)
+            if child.wait(timeout=max(0.1, deadline - time.monotonic())):
+                raise StateError("Cannot read administrator-local AGY as the operator")
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
 def _stage(directory, state, operator, expected, rollback):
     _discard(directory, STAGE, (0o600, 0o755))
     fd = _new(directory, STAGE)
@@ -156,21 +193,11 @@ def _stage(directory, state, operator, expected, rollback):
             finally:
                 os.close(source)
         else:
-            result = subprocess.run(
-                ["/usr/bin/python3", "-I", "-c", _COPY_OPERATOR,
-                 operator.pw_dir + "/.local/bin/agy", str(MAX_BINARY)],
-                user=operator.pw_uid, group=operator.pw_gid, extra_groups=[],
-                cwd="/", env={"PATH": "/usr/bin:/usr/sbin", "HOME": operator.pw_dir,
-                              "LANG": "C.UTF-8"},
-                stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.DEVNULL,
-                close_fds=True, timeout=120, check=False,
-            )
-            if result.returncode:
-                raise StateError("Cannot read administrator-local AGY as the operator")
+            _read_operator(operator, fd)
         if not 0 < os.fstat(fd).st_size <= MAX_BINARY or _digest(fd) != expected:
             raise StateError("Candidate bytes do not match approved SHA-256")
-        os.fchmod(fd, 0o755)
         _label(fd)
+        os.fchmod(fd, 0o755)
         os.fsync(fd)
         os.fsync(directory)
     except BaseException:
@@ -278,6 +305,8 @@ def update(action, expected=None, *, compatible=False):
             if action == "rollback" and (not previous or backup != expected):
                 raise StateError("Protected rollback binary does not match approved SHA-256")
             if previous == expected:
+                _discard(directory, STAGE, (0o600, 0o755))
+                _discard(state, BACKUP_STAGE, (0o600,))
                 return expected
             if not previous and backup:
                 raise StateError("Previous AGY binary exists without an installed executable")

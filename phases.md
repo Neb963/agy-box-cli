@@ -77,7 +77,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P08 — Shared AGY and development baseline
 
 **Status:** ACTIVE  
-**Evidence:** P07 closure and final regression verified. Shared binary transaction and launch/environment integration implemented; P08 checks not yet run.
+**Evidence:** P07 closure and final regression verified. Shared binary transaction and launch/environment integration implemented. Initial F passed; production-path P08 fixtures now wired into F/L/U and the future V checkpoint. Exact candidate verification pending.
 
 - [ ] Adopt administrator-local AGY into trusted shared path, box-only update opt-out, user-local package configuration, safe manual central upgrade/rollback procedure.
 - [ ] verify installed shared executable and clean state.

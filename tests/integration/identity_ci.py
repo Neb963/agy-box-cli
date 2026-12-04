@@ -323,6 +323,8 @@ def main():
     command("open", first.id, code=3, contains="no changes made")
     print("PASS: real sudo passwordless operator-only fixed action, malformed arguments denied, unassigned launch refused",
           flush=True)
+    import runpy
+    runpy.run_path(str(Path(__file__).with_name("baseline_ci.py")))["identity_suite"](cfg, updated, second)
 
 
 if __name__ == "__main__":

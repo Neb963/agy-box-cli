@@ -4,7 +4,10 @@ set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip
+if ! command -v npm >/dev/null || ! command -v node >/dev/null; then
+  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends nodejs npm
+fi
 sudo modprobe wireguard
 # Match the identity fixture's narrowly scoped hosted sudoers mode correction.
 if sudo test -e /etc/sudoers.d/runner; then

@@ -435,6 +435,9 @@ def exercise(directory, fixture):
     os.chown(operator.pw_dir, operator.pw_uid, operator.pw_gid)
     cfg = management.initialize(OPERATOR, WORKSPACE, False, False)
     print("P05: synthetic operator and approved workspace provisioned", flush=True)
+    import runpy
+    baseline = runpy.run_path(str(Path(__file__).with_name("baseline_ci.py")))
+    baseline["adopt"](cfg)
     def assigned(name, tunnel):
         endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B,
                     "se-got-wg-003": fixture.EP_C}[name]
@@ -484,6 +487,8 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
         with mutation_lock(timeout=1):
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
+        baseline["rejected_update"](cfg)
+        baseline["packages"](cfg, a, b, first=first, other=other)
         native_namespaces(second)
         import runpy
         first, second = runpy.run_path(str(Path(__file__).with_name("credential_ci.py")))["exercise"](
@@ -577,6 +582,12 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         import runpy
         runpy.run_path(str(Path(__file__).with_name("coexistence_ci.py")))["exercise"](
             directory, fixture, cfg, a, b, Session, check_shell, sessions)
+        for box in (a, b):
+            management.stop(box.id)
+        def reject_launch(box):
+            rejected = Session(box, cfg, reject="Interrupted AGY update")
+            sessions.append(rejected)
+        baseline["recovery"](cfg, a, b, reject_launch=reject_launch)
     finally:
         for box in (a, b):
             management.stop(box.id)

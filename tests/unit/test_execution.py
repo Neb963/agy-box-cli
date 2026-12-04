@@ -15,6 +15,10 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(env["HOME"], self.box.home)
         self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
         self.assertTrue(env["PATH"].startswith("/usr/local/bin:"))
+        self.assertEqual(env["NPM_CONFIG_PREFIX"], self.box.home + "/.local")
+        self.assertEqual(env["NPM_CONFIG_CACHE"], self.box.home + "/.cache/npm")
+        self.assertEqual(env["PIP_CACHE_DIR"], self.box.home + "/.cache/pip")
+        self.assertEqual(env["PIP_REQUIRE_VIRTUALENV"], "true")
         self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/1001/bus")
         self.assertEqual(env["GNOME_KEYRING_CONTROL"], "/run/user/1001/keyring")
         for key in ("SSH_AUTH_SOCK", "GITHUB_TOKEN",

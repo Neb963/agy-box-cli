@@ -87,6 +87,9 @@ class Session:
         except Exception as error:
             print("Synthetic shell ownership diagnostics unavailable:", type(error).__name__, str(error), flush=True)
             return
+        intent = execution._intent(self.box.id, "start")
+        if intent is not None and not any(unit == execution.unit_name(intent) for unit, _ in owned):
+            owned.append((execution.unit_name(intent), {}))
         for unit, info in owned:
             print("Synthetic shell unit:", unit, info.get("ActiveState"), flush=True)
             out = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-n", "25", "-u", unit],
@@ -281,7 +284,10 @@ def exercise(directory, fixture):
         network.stop()
         for box_id in (fixture.BOX_A, fixture.BOX_B):
             management._remove(BOX_DIR, box_id + ".toml")
-    fixture.cmd("/usr/sbin/useradd", "--create-home", "--user-group", "--shell", "/bin/bash", "--", OPERATOR, timeout=90)
+    fixture.cmd("/usr/sbin/useradd", "--no-create-home", "--no-log-init", "--user-group", "--shell", "/bin/bash", "--", OPERATOR, timeout=90)
+    operator = pwd.getpwnam(OPERATOR)
+    Path(operator.pw_dir).mkdir(mode=0o700)
+    os.chown(operator.pw_dir, operator.pw_uid, operator.pw_gid)
     cfg = management.initialize(OPERATOR, WORKSPACE, False, False)
     print("P05: synthetic operator and approved workspace provisioned", flush=True)
     def assigned(name, tunnel):

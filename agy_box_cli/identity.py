@@ -171,7 +171,7 @@ def reserve_box_identity(request, project_gid):
             raise StateError("Reserved box group is not dedicated")
         verify_real_id(read_subids("/etc/subgid"), group.gr_gid)
         run_tool(Tool.USERADD, (
-            "--no-create-home", "--no-user-group", "--gid", str(group.gr_gid),
+            "--no-create-home", "--no-log-init", "--no-user-group", "--gid", str(group.gr_gid),
             "--groups", PROJECT_GROUP, "--home-dir", request.home,
             "--shell", NOLOGIN, "--expiredate", "1970-01-02", "--password", "!",
             "--key", "SUB_UID_COUNT=65536", "--key", "SUB_GID_COUNT=65536",

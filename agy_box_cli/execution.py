@@ -183,7 +183,7 @@ def clean_environment(box, term="xterm-256color"):
 
 def shell_arguments(box, record, intent, term):
     environment = clean_environment(box, term)
-    return (Tool.SYSTEMD_RUN.value, "--quiet", "--pty", "--wait", "--collect",
+    return (Tool.SYSTEMD_RUN.value, "--pty", "--wait", "--collect",
             "--unit=" + unit_name(intent), "--description=" + description(intent),
             "--slice=" + slice_name(box.id), "--service-type=exec",
             "--uid=" + str(box.uid), "--gid=" + str(box.gid),
@@ -263,6 +263,11 @@ def launch_locked(box, config, term):
             raise StateError("Unsafe network; refusing shell")
         runtime.prepare(box)
         host_guard.verify()
+        owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+        if owner is None:
+            raise StateError("Missing owned gateway")
+        gateway._verify_gateway(owner)
+        gate.verify(record)
         print(f"{box.name}: {observation.state} ({observation.detail})", flush=True)
         args = shell_arguments(box, record, intent, term)
         proc = subprocess.Popen(args, cwd="/", close_fds=True,
@@ -281,7 +286,7 @@ def launch_locked(box, config, term):
                     # An immediately exited, successfully started PTY is legal.
                     _clear(box.id, "start")
                     return proc
-                raise StateError("Interactive systemd service failed to start")
+                raise StateError(f"Interactive systemd service failed to start (exit {proc.returncode}, unit {unit})")
             time.sleep(0.1)
         raise StateError("Interactive systemd service start timed out")
     except BaseException:
@@ -347,7 +352,8 @@ def main():
         raise SystemExit(3)
     try:
         check_start(Intent(sys.argv[2], sys.argv[3]))
-    except (StateError, NativeError, OSError, ValueError):
+    except (StateError, NativeError, OSError, ValueError) as error:
+        print(f"Execution pre-start refused: {error}", file=sys.stderr)
         raise SystemExit(3) from None
 
 

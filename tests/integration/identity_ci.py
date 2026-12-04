@@ -56,8 +56,11 @@ def as_python(account, group, code, *args, status=0):
 
 
 def make_fixture_user(name):
-    execute(["/usr/sbin/useradd", "--create-home", "--user-group", "--shell", "/bin/sh", "--", name])
-    return pwd.getpwnam(name)
+    execute(["/usr/sbin/useradd", "--no-create-home", "--no-log-init", "--user-group", "--shell", "/bin/sh", "--", name])
+    account = pwd.getpwnam(name)
+    Path(account.pw_dir).mkdir(mode=0o700)
+    os.chown(account.pw_dir, account.pw_uid, account.pw_gid)
+    return account
 
 
 def read_box(result):

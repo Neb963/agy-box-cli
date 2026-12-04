@@ -1,11 +1,15 @@
 # Current work
 
-**Active phase:** P12 — Conversation transfer.
+P12 is COMPLETE. Exact tested implementation: `11b7d1448c441d7ac0ee822c934ee59102926ee0`.
+[CI 94](https://github.com/Neb963/agy-box-cli/actions/runs/47371462429): F (72 tests), L identities/ACLs/sudo, L real systemd/network/PTY and Btrfs recovery, U Fedora 43 installed RPM all passed.
 
-- [x] Implement descriptor-relative source/destination worker; SQLite backup including committed WAL, validated brain/annotation, identifiable children, source preserved.
-- [x] Add root-owned transaction marker and fixed offline box-UID workers; refuse active/unmanaged processes, exclude both identities and late starts, explicit incomplete acknowledgement.
-- [x] Stage all artifacts and collisions; retain private overwrite backup; durable pre/post-commit recovery; document restore/cleanup and CLI.
-- [x] Add real F/L/U tests for malformed IDs, unsafe links/mounts, corrupt DB, WAL, collisions, source/unrelated preservation, actual interruption/recovery/exclusion; Btrfs on supported L runner or P14 V.
-- [ ] Verify exact SHA, record evidence, close P12. Operator ordinary resume remains O; Fedora guest recovery assigned P14.
+- [x] Explicit UUID transfer with stopped-runtime exclusion.
+- [x] Source/destination UID workers, descriptor-relative path validation and SQLite backup of committed WAL.
+- [x] Brain, annotations and identified child artifacts; explicit unresolved-dependency acknowledgement.
+- [x] Collision refusal, protected overwrite backup, durable publication and idempotent recovery.
+- [x] Actual interruption, exclusion, Btrfs, preservation and installed-package verification.
+- [x] Record exact-SHA evidence and close phase.
 
-Next: inspect actual CI. Initial F failed obsolete unavailable-command assertion and pre-start state-directory assumption (corrected); L/U skipped. No completion claim.
+Deferred as specified: P14 booted Fedora recovery confirmation (V); operator native AGY resumption (O). No active blocker.
+
+Next eligible phase: P13 — Rootless development tooling (PENDING). Begin only on the next user instruction; consult SPEC.md, phases.md and ci-guidelines.md.

@@ -17,15 +17,12 @@ jobs:
           set -euo pipefail
           temp=$(mktemp -d)
           trap 'rm -rf -- "$temp"' EXIT
-          curl --fail --silent --show-error --proto '=https' --max-time 30 \
-            https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json \
-            -o "$temp/manifest.json"
           python3 - "$temp" <<'PY'
           import hashlib, json, os, re, sys, tarfile, urllib.request
           from pathlib import Path
           t = Path(sys.argv[1])
-          manifest = json.loads((t/"manifest.json").read_text())
-          url, digest = manifest["url"], manifest["sha512"].lower()
+          url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz"
+          digest = "00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4"
           assert re.fullmatch(r"https://storage\.googleapis\.com/antigravity-public/antigravity-cli/[0-9.]+-[0-9]+/linux-x64/cli_linux_x64\.tar\.gz", url)
           assert re.fullmatch(r"[a-f0-9]{128}", digest)
           print("PUBLIC AGY PIN", url, digest, flush=True)
@@ -61,3 +58,5 @@ jobs:
           sha256sum ./agy
           find "$HOME" -type f -print0 | sort -z | xargs -0 sha256sum > "$temp/after"
           diff -u "$temp/before" "$temp/after"
+          test "$(sha256sum ./agy | cut -d' ' -f1)" = 4ac9bb6eb4814e0e9ecaa24b0b053214274cf17913e0395b288ed787f7fb29b9
+          sudo unshare --net /bin/bash -euc 'ip link set lo up; exec setpriv --reuid "$1" --regid "$2" --clear-groups /usr/bin/python3 "$3" "$4"' _ "$(id -u)" "$(id -g)" "$GITHUB_WORKSPACE/tests/integration/conversation_native_probe.py" "$temp"

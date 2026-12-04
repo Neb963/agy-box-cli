@@ -7,4 +7,4 @@
 - [x] Add real UID/SQLite, pinned vendor executable, installed service, isolation, unknown metadata and recovery regression.
 - [ ] Run F/L/U, resolve failures, remove temporary observation workflow and close phase.
 
-Next: inspect exact-SHA CI; CI 88 F/U passed, both L initialized worker paths refused; added redacted diagnosis. No phase completion claim.
+Next: inspect exact-SHA CI and current native-writer observation. CI 89 F/U passed; Ubuntu direct AGY succeeded but worker refused internal directory mode. Kept private home and owner/type/link checks; added actual inherited-mode and active-runtime regression. No phase completion claim.

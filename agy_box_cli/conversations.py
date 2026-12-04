@@ -73,16 +73,20 @@ def parse_list(raw):
     return rows
 
 
-def _directory(path):
+def _directory(path, *, private=False):
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+    # The canonical private home is the traversal boundary. Native AGY
+    # subdirectories may inherit collaboration/default ACL mode bits; those
+    # do not grant access through a 0700 home. Keep owner and no-link checks.
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or (private and stat.S_IMODE(info.st_mode) != 0o700)):
         raise StateError("Unsafe conversation directory")
 
 
 def _regular(path):
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-            or info.st_nlink != 1 or info.st_mode & 0o022):
+            or info.st_nlink != 1):
         raise StateError("Unsafe conversation metadata file")
 
 
@@ -299,7 +303,7 @@ def inspect(home):
     gemini = home / ".gemini"
     root = gemini / "antigravity-cli"
     try:
-        _directory(home)
+        _directory(home, private=True)
         _directory(gemini)
         _directory(root)
     except FileNotFoundError:

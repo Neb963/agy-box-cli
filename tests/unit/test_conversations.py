@@ -72,6 +72,28 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(conv.conversation_workspace(path, A), ["/srv/projects/a"])
             self.assertIsNone(conv.conversation_workspace(path, B))
 
+    def test_private_home_and_inherited_internal_modes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            conv._directory(home, private=True)
+            directory = home / "nested"
+            directory.mkdir()
+            directory.chmod(0o775)
+            conv._directory(directory)
+            with self.assertRaises(StateError):
+                conv._directory(directory, private=True)
+            file = directory / "fixture.db"
+            file.touch()
+            file.chmod(0o664)
+            conv._regular(file)
+            (directory / "link.db").symlink_to(file)
+            with self.assertRaises(StateError):
+                conv._regular(directory / "link.db")
+            import os
+            os.link(file, directory / "hardlink.db")
+            with self.assertRaises(StateError):
+                conv._regular(file)
+
     def test_worker_boundary_contract(self):
         box = config.Box("0123456789abcdef", "test", "#abcdef", "se-got-wg-001",
                          "/srv/projects", 1001, 1002, 100000, 100000)

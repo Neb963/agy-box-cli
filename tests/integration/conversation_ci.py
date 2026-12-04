@@ -98,7 +98,7 @@ def cli(box, expected=0):
     return result.stdout
 
 
-def exercise(cfg, a, b, *, service=False):
+def exercise(cfg, a, b, *, service=False, session_factory=None):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
     for box in (a, b):
         check(not (Path(box.home) / ".gemini").exists(), "Unexpected existing AGY fixture data")
@@ -111,6 +111,16 @@ def exercise(cfg, a, b, *, service=False):
               "Uninitialized worker result missing")
     check(not (Path(a.home) / ".gemini").exists(), "Inspection initialized AGY")
     root = make_fixture(cfg, a)
+    print("Synthetic private and inherited directory modes:",
+          [oct(stat.S_IMODE(path.stat().st_mode)) for path in
+           (Path(a.home), root.parent, root, root / "conversations")], flush=True)
+    # Exercise ordinary inherited collaboration modes below a verified private
+    # home without relaxing owner, symlink or hardlink checks.
+    mode_probe = as_box(cfg, a, [sys.executable, "-I", "-c",
+        "from pathlib import Path; p=Path.home()/'.gemini/antigravity-cli'; "
+        "p.chmod(0o775); (p/'conversations').chmod(0o775); "
+        "next((p/'conversations').glob('*.db')).chmod(0o664)"])
+    check(mode_probe.returncode == 0, "Synthetic inherited-mode fixture failed")
     ids = runpy.run_path(str(FIXTURE))
     first, second, child, other = (ids[key] for key in ("A", "B", "C", "D"))
     expected = {first, second, child, other}
@@ -197,6 +207,16 @@ print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
                 os.rename(index.with_suffix(".hidden"), index)
             check(snapshot(root) == before, "Fallback inspection modified native state")
             if service:
+                check(session_factory is not None, "Missing real active-runtime fixture")
+                session = session_factory(a)
+                try:
+                    check(first in cli(a) and execution.lifecycle(a) == "RUNNING",
+                          "Listing disturbed an already-running box")
+                    session.run("assert True")
+                    check(snapshot(root) == before, "Active-runtime listing changed AGY bytes")
+                finally:
+                    management.stop(a.id)
+                    session.close()
                 intent = execution.Intent(a.id, "0123456789abcdef")
                 with mutation_lock():
                     execution._save(intent, "inspect")

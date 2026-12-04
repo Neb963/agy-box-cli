@@ -103,7 +103,7 @@ def _trusted_probe(record, worker):
         "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
         "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
         "--property=ProtectSystem=strict", "--property=ProtectHome=yes",
-        "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX",
+        "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
         "--property=RuntimeMaxSec=18s", "--property=TimeoutStopSec=3s",
         *resolver.mount_properties(record),
         "/usr/bin/python3", "-I", "-m", "agy_box_cli.network_probe",

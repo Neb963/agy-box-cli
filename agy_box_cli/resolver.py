@@ -160,7 +160,7 @@ def start(record, upstream):
         "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
         "--property=AmbientCapabilities=CAP_NET_BIND_SERVICE",
         "--property=ProtectSystem=strict", "--property=ProtectHome=yes",
-        "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX",
+        "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
         "--property=Restart=no", "--property=KillMode=control-group", "--property=TimeoutStopSec=5s",
         *mount_properties(record, unbound=True),
         Tool.UNBOUND.value, "-d", "-c", "/etc/unbound/unbound.conf",

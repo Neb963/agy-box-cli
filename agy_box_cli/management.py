@@ -351,6 +351,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         changes = {key: value for key, value in
                    (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
                    if value is not None}
+        if not changes:
+            return box
         if relay is not None:
             changes.update(relay_hostname="", relay_endpoint="")
         updated = replace(box, **changes)

@@ -84,7 +84,8 @@ def main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
     if args.command is None:
-        cli.print_help()
+        from .menu import run
+        return run()
     if args.command == "copy":
         if args.recover:
             if any((args.src, args.dst, args.id, args.overwrite, args.allow_incomplete)):
@@ -95,6 +96,7 @@ def main(argv=None):
         if args.command == "desktop-open":
             from .display import open_desktop
             open_desktop(args.box)
+            return 0
         if args.command == "open":
             from .authorization import LAUNCHER
             from .config import validate_box_id
@@ -190,7 +192,7 @@ def main(argv=None):
                     print("Identity foundation initialized; select/import network configuration before opening.")
                 return 0
             if args.command == "create":
-                if args.resume is None and sys.stdin.isatty():
+                if args.resume is None and sys.stdin.isatty() and sys.stdout.isatty():
                     for field in ("name", "color", "relay"):
                         if getattr(args, field) is None:
                             setattr(args, field, input(field + ": ").strip())
@@ -243,6 +245,4 @@ def main(argv=None):
     except (EOFError, KeyboardInterrupt):
         print("agy-box-cli: interrupted; no usable box was launched", file=sys.stderr)
         return 3
-    print("agy-box-cli: operation unavailable in this development checkpoint; no changes made.",
-          file=sys.stderr)
-    return 3
+    raise AssertionError("Unhandled parsed CLI command")

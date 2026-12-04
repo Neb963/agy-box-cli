@@ -165,13 +165,23 @@ Earlier [V31](https://github.com/Neb963/agy-box-cli/actions/runs/47392866593) an
 
 ## P15 — Complete CLI and diagnostics
 
-**Status:** ACTIVE  
-**Evidence:** Implementation committed. Candidate `f132070a8280a06d0da605b75edfc0b3b73d086b`: [CI](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563) F (87 tests), L identity, U passed; L network/execution running. [Fedora diagnostics matrix](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476) (coexistence, desktop, lifecycle) running; no V pass claimed yet. Prior V [47404993651](https://github.com/Neb963/agy-box-cli/actions/runs/47404993651) failed on new smoke-test assertion-message formatting, corrected at the candidate SHA.
+**Status:** COMPLETE  
+**Evidence:** Exact implementation SHA `f132070a8280a06d0da605b75edfc0b3b73d086b`. [CI](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563) passed [F: 87 tests](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563/job/145294158590), [L: identity, ACLs and sudo](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563/job/145294244430), [L: network, DNS and PTY execution](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563/job/145294244397), and [U: installed Fedora RPM](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563/job/145294244507). [V diagnostics matrix](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476) passed all three suites on the same implementation SHA, in booted Fedora 43 guests (kernel 6.17.1-300.fc43.x86_64, SELinux enforcing, KVM):
 
-- [ ] Finish argument-driven and menu parity, `doctor` and status accuracy, error messages, journal redaction, manual and one-command installation instructions. Integrate every command.
-- [ ] remove temporary scaffolding and unsupported alternate paths.
+- [Coexistence](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476/job/145294118833), installed RPM SHA-256 `7fa30f734b23d1108adf41fff4f980d235c66a1724d22d4a25948adc2135de17`: official Mullvad disconnected/lockdown/disconnected, independent encrypted transport, preserved vendor policy.
+- [Desktop](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476/job/145294118780), installed RPM SHA-256 `72557cdca757898c60139bea14ca2170f155f94e8fd491637007af7d2c665199`: native XDG/KDE/Konsole and Wayland security-context boundaries, two private Chromium instances, sandbox and libsecret/GCR, real guest reboot and cookie decryption.
+- [Lifecycle](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476/job/145294118266), installed RPM SHA-256 `c2c0b88021406ca7ea6c97971ea6524c40422fdb18013345027dd0400367b314`: actual rootless Podman pull/build/run and nested network namespaces, cross-tab and offline/reopen behavior, retirement, real reboot, native credential recovery, interrupted uninstall, final erase and same-RPM reinstall, protected ownership and legacy-data preservation.
 
-**Required checks:** F/L/U; run affected suites including V for changed runtime/package behavior. All command contract and diagnostics coverage; no placeholders.
+Implemented TTY-only menu using the public command parser and established authorization boundary, with explicit destructive decisions; all commands remain available directly. Installed menu and non-TTY refusal tested. Runtime status distinguishes live/current and historical exit, and offline metadata inspection is read-only. Diagnostic layer checks include a bounded, ownership-checked transient application-UID probe in the actual namespace/mount boundary, with no residual worker. The actual UID-specific rejection regression proves that a healthy resolver does not establish application connectivity. Incorrect/duplicate exits fail closed without re-enabling paths, and recovery requires explicit retry. Fixed-field correlated journal entries and diagnostic parsing/redaction were tested. README, installed manual and one-command verified-RPM installation instructions include migration, recovery and release/qualification distinctions.
+
+Earlier [failed V run](https://github.com/Neb963/agy-box-cli/actions/runs/47404993651) failed in test-only assertion-message formatting for empty argv; corrected without weakening assertions. Only the successful exact-SHA runs above count as evidence. The Ubuntu AppArmor host limitation on nested rootless networking is covered by the actual enforcing Fedora guest results. Temporary dispatch workflow removed at closure; no runtime or package implementation changed by the closure commit.
+
+**DEFERRED — operator-only:** actual target workstation/KDE session and existing legacy installation, real subscribed relay exits and authorized live account credentials, and operator-specific data/ownership compatibility remain for final qualification and acceptance. These tests used real native software, disposable guests, controlled endpoints and synthetic accounts/data, not real operator accounts or production data. P16 must qualify one exact candidate RPM against the complete specification; these independently built development RPMs are phase evidence, not release artifacts.
+
+- [x] Finish argument-driven and menu parity, `doctor` and status accuracy, error messages, journal redaction, manual and one-command installation instructions. Integrate every command.
+- [x] remove temporary scaffolding and unsupported alternate paths.
+
+**Required checks:** F/L/U/V passed at the exact implementation SHA above; no P15 coding or automated verification blocker remains.
 
 ## P16 — Candidate qualification
 

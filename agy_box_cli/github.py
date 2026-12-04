@@ -36,7 +36,7 @@ STAGES = ("INPUT", "PROVIDER", "CONFIG", "LOGIN", "STORAGE", "ACCOUNT",
           "GIT", "REMOVE", "VERIFY_REMOVAL")
 REASONS = ("BUS_LIMIT", "LOCKED", "DENIED", "TIMEOUT", "UNAVAILABLE", "NETWORK",
            "REFUSED", "UNSAFE_STORAGE", "INVALID", "NATIVE_ERROR", "NATIVE_SIGNAL",
-           "OBJECT_MISSING", "CRYPTO", "NO_DIAGNOSTIC")
+           "OBJECT_MISSING", "CRYPTO", "NO_DIAGNOSTIC", "UNINITIALIZED")
 
 
 class NativeCredentialError(StateError):
@@ -444,8 +444,7 @@ def native_provider(env, provider, *, prompt=True):
             raise StateError("Private credential provider changed during unlock")
         state = native_collection_state(provider)
     if state != "UNLOCKED":
-        raise StateError("Persistent private credential collection is " + state.lower()
-                         + "; initialize or unlock it with the native provider")
+        raise NativeCredentialError(state)
 
 
 def permanent_dir(env):
@@ -514,8 +513,9 @@ def provision_local(account, token, provider, *, runner=quiet, prompt=True):
             raise StateError("Invalid credential metadata")
     with stage("PROVIDER"):
         native_provider(env, provider, prompt=prompt)
-        if credentials.settled_collection(provider) != "UNLOCKED":
-            raise NativeCredentialError("UNAVAILABLE")
+        state = credentials.settled_collection(provider)
+        if state != "UNLOCKED":
+            raise NativeCredentialError(state)
     with stage("CONFIG"):
         target = permanent_dir(env)
         check_existing(target, account.login)
@@ -560,8 +560,9 @@ def remove_local(login, provider, *, runner=quiet, prompt=False):
         env = clean_env(environment())
     with stage("PROVIDER"):
         native_provider(env, provider, prompt=prompt)
-        if credentials.settled_collection(provider) != "UNLOCKED":
-            raise NativeCredentialError("UNAVAILABLE")
+        state = credentials.settled_collection(provider)
+        if state != "UNLOCKED":
+            raise NativeCredentialError(state)
     with stage("CONFIG"):
         target = permanent_dir(env)
         check_existing(target, login)
@@ -573,7 +574,7 @@ def remove_local(login, provider, *, runner=quiet, prompt=False):
         for user in (login, ""):
             credentials.verify_local(*provider)
             unlocked, locked = keyring_items(user)
-            if locked or any("/collection/session/" in item for item in unlocked):
+            if len(unlocked) > 1 or locked or any("/collection/session/" in item for item in unlocked):
                 raise NativeCredentialError("UNSAFE_STORAGE")
             if unlocked:
                 runner([Tool.SECRET_TOOL.value, "clear", "service", SERVICE, "username", user],

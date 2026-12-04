@@ -60,7 +60,9 @@ def local_reference(name):
 def pick_box(read=input, *, local=False, pending=False, optional=False, label="Box"):
     rows = (local_rows() if local and os.geteuid() != 0 else box_rows())
     if pending:
-        rows = [row for row in rows if row.get("provisioning") in ("CREATING", "GITHUB_INCOMPLETE")]
+        rows = [row for row in rows if row.get("creation_pending")]
+    if not rows and not optional:
+        raise StateError("No matching boxes; use Create or Refresh GitHub as appropriate")
     for index, row in enumerate(rows, 1):
         print(f" {index:2}  {row['name']}  {row.get('provisioning', '')}")
     value = _ask(label + " (number or name" + (", blank: all" if optional else "") + ")",

@@ -5,38 +5,49 @@ agy-box-cli \- native isolated Antigravity CLI development identities
 .B agy-box-cli
 .RI [ COMMAND " [" ARGUMENTS "]]"
 .SH INSTALLATION
-Install only a release-qualified RPM with an independently verified published
-checksum:
-.B sudo dnf install ./agy-box-cli.rpm
+Extract the complete official qualified acceptance or owner-approved release
+bundle and, from the ordinary Fedora 43 KDE Wayland administrator session with
+SELinux enforcing, run
+.B bash ./install.sh
 .PP
-On Fedora 43 with KDE Wayland and SELinux enforcing, run
+Choose Install, Update, Uninstall (retain all data) or Installation doctor.
+The installer verifies the pinned RPM and qualification record before using
+native DNF. Paste one complete dedicated Mullvad WireGuard configuration;
+input is hidden. End with END or cancel with CANCEL or Ctrl-C.
+Select the shared workspace and approve scoped permissions as needed.
+Use the administrator's native GitHub account and approve the exact
+administrator-local AGY version and digest for shared use.
+Repeat Install to resume interrupted setup without repasting saved keys.
+Installation doctor exits nonzero when required readiness checks fail.
+.PP
+Advanced recovery uses
 .B sudo agy-box-cli init --operator USER --workspace PATH --wireguard FILE
-with a dedicated private WireGuard configuration owned by the administrator.
+with a private configuration. Omit the workspace to reuse the saved path.
 Existing workspace permission changes require --approve-workspace; scoped
 recursive repair additionally requires --repair-existing. Alternative authenticated
 DoT requires both repeatable --dns-address IPv4 and --dns-name HOSTNAME.
-Initialize without the import only for staged setup. A valid imported tunnel
-is required for activation. The administrator must have an existing authorized
-GitHub CLI login and a verified local AGY installation. Promote the latter
-with the approved SHA-256 using agy-binary promote.
 .SH COMMANDS
 No arguments opens the interactive menu; a noninteractive invocation refuses.
 Run management commands with ordinary sudo. Passwordless open and desktop-open
-require the designated operator and immutable ID, not arbitrary commands.
+require the designated operator; displayed names resolve to the existing
+fixed-ID launcher authorization, not arbitrary commands.
 .TP
-.B create --name NAME --color COLOR --relay RELAY [--workdir PATH]
-Provision a locked dedicated identity and shortcut. Missing fields are prompted
-only on a terminal. Recover interrupted creation with create --resume ID.
+.B create --name NAME [--color COLOR] --relay RELAY [--workdir PATH]
+Provision a locked dedicated identity and shortcut. Use the named or numbered
+palette or the automatic default; custom RGB is supported. Filter unused
+relays by location or ID. Recover interrupted creation with create --resume ID;
+explicit relay correction requires --relay RELAY --confirm.
 .TP
-.B list
+.B list [--json]
 Display configured identities and separate runtime, network, last-observation
 IPv4, timestamps, enforcement-enabled and provisioning fields.
 .TP
 .B relays
 Show supported Mullvad exit relay IDs. Does not require sudo.
 .TP
-.B open ID
-Open an isolated terminal; desktop-open ID opens the native shortcut.
+.B open BOX
+Open an isolated terminal by name or immutable ID; desktop-open BOX opens the
+native shortcut.
 .TP
 .B config BOX [--name NAME] [--color COLOR] [--relay RELAY] [--workdir PATH]
 Display or change metadata. Changing relay requires --confirm and stops the
@@ -60,6 +71,10 @@ the flags described below.
 .TP
 .B doctor [BOX]
 Check host and selected/all box layers. No automatic administrative repairs.
+.TP
+.B setup-status [--check]
+Protected installation state for the installer; --check adds native readiness
+checks and exits nonzero for failed required checks.
 .TP
 .B agy-binary promote --sha256 DIGEST
 Promote the verified administrator-local AGY. Rollback requires
@@ -184,8 +199,10 @@ permanently deletes only the verified private home. Both modes preserve shared
 projects, the shared GitHub credential, and primary/subordinate UID and GID
 reservations. Retired IDs cannot launch. Repeat the saved decision to recover
 an interrupted deletion. A retained box may later be purged by immutable ID.
-Install a newer verified RPM with sudo dnf upgrade ./agy-box-cli.rpm after saving work and stopping boxes. An upgrade does not perform retirement.
+Use Update in bash ./install.sh after saving work; it obtains approval to stop
+owned workloads before the exact qualified native package upgrade. An upgrade
+does not perform retirement.
 Final RPM erase preserves homes, configuration, numeric reservations and legacy
 resources, but removes owned runtime and launch authorization. After reinstall,
-run init with the original operator and workspace, without repair flags, before
-opening any box. No box starts automatically.
+choose Install to resume the preserved setup with its original operator and
+workspace. No box starts automatically.

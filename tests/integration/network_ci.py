@@ -404,18 +404,18 @@ def p04(directory, a_user, b_user):
     marker = directory / "p17-dns-delay"
     marker.write_text("5.5")
     try:
-        # Synthetic-only daemon trace. Production never logs DNS names.
-        original_configuration = resolver.configuration
-        def verbose_configuration(*args, **kwargs):
-            return original_configuration(*args, **kwargs).replace(b"verbosity: 0", b"verbosity: 3")
-        with patch.object(resolver, "configuration", side_effect=verbose_configuration):
-            a = activate_box(a_box)
+        a = activate_box(a_box)
         check(activation._runtime(BOX_B).gate_mode == "online", "Slow exit affected healthy box")
     finally:
         marker.unlink()
         trace = directory / "delay-observed"
         print("Synthetic delay receive/send observations:",
               trace.read_text().splitlines()[-30:] if trace.exists() else [], flush=True)
+    records = [line.split() for line in (directory / "delay-observed").read_text().splitlines()]
+    received = [float(row[0]) for row in records if row[1:] == ["receive", "ipv4.am.i.mullvad.net", "1"]]
+    returned = [float(row[0]) for row in records if row[1:] == ["sent", "ipv4.am.i.mullvad.net", "1"]]
+    check(received and returned and any(5.4 <= end-start <= 8 for start in received for end in returned),
+          "Delayed provider response was not actually exercised")
     print("PASS: delayed authenticated DoT verified without relaxing gate or changing other exit", flush=True)
     # A fixture-only UID-specific rejection distinguishes an actual application
     # path probe from a resolver-identity-only false positive. No manager rule

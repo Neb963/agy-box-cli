@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from agy_box_cli import config, execution, github
+from agy_box_cli import config, credentials, execution, github
 from agy_box_cli.state import StateError
 
 
@@ -45,6 +45,24 @@ class GitHubTests(unittest.TestCase):
                 raise StateError(self.token.decode())
         self.assertEqual(str(error.exception), "LOGIN REFUSED")
         self.assertNotIn(self.token.decode(), str(error.exception))
+
+    def test_native_reason_is_fixed_and_preserved(self):
+        for message, code, reason in (
+                (b"", 1, "NO_DIAGNOSTIC"), (b"", -11, "NATIVE_SIGNAL"),
+                (b"org.freedesktop.DBus.Error.LimitsExceeded", 1, "BUS_LIMIT"),
+                (b"Object does not exist at path /synthetic", 1, "OBJECT_MISSING"),
+                (b"encryption failure", 1, "CRYPTO"),
+                (self.token, 1, "REFUSED")):
+            self.assertEqual(credentials.native_failure(message, code), reason)
+        with self.assertRaises(github.StageError) as error:
+            with github.stage("PROVIDER"):
+                raise credentials.ProviderError("TIMEOUT")
+        self.assertEqual(str(error.exception), "PROVIDER TIMEOUT")
+        with patch("agy_box_cli.credentials.verify_local"), \
+             patch("agy_box_cli.credentials.collection_status", return_value="LOCKED"):
+            with self.assertRaises(github.NativeCredentialError) as error:
+                github.native_provider({}, (1, 2), prompt=False)
+        self.assertEqual(error.exception.reason, "LOCKED")
 
     def test_account_and_expiry_metadata(self):
         raw = (b"HTTP/2 200 OK\r\nGitHub-Authentication-Token-Expiration: "

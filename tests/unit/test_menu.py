@@ -14,7 +14,7 @@ class MenuTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             colors.normalize("unknown")
         rows = [{"id": "0123456789abcdef", "name": "Test", "color": colors.PALETTE[0][1],
-                 "relay": "se-got-wg-001", "provisioning": "GITHUB_INCOMPLETE"}]
+                 "relay": "se-got-wg-001", "provisioning": "GITHUB_INCOMPLETE", "creation_pending": True}]
         available = "se-got-wg-002"
         catalog = {key: Relay(key, socks_hostname(key), location="Gothenburg")
                    for key in ("se-got-wg-001", available)}
@@ -38,6 +38,9 @@ class MenuTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 action("2", ["New", "1", "q"])
             self.assertEqual(menu.local_reference("test"), rows[0]["id"])
+            with patch.object(menu, "box_rows", return_value=[dict(rows[0], creation_pending=False)]):
+                with self.assertRaises(menu.StateError):
+                    action("15", ["1"])
 
     def test_dispatch_preserves_existing_authorization(self):
         with patch("agy_box_cli.menu.os.geteuid", return_value=1000), \

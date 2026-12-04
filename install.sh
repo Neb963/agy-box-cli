@@ -225,7 +225,7 @@ def stop_before_upgrade():
         fields = line.split("\t")
         if len(fields) < 10 or not re.fullmatch(r"[0-9a-f]{16}", fields[0]):
             raise Refused("Cannot verify old box listing")
-        if fields[3] not in ("STOPPED",) and fields[-1] != "CREATING":
+        if fields[3] != "STOPPED":
             root_cli("stop", fields[0])
 
 
@@ -288,6 +288,7 @@ def read_wireguard():
     after = before.copy()
     after[3] &= ~(termios.ECHO | termios.ECHONL)
     buf = bytearray()
+    overflow = False
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, after)
         print("Paste now (input is hidden). End with a line containing END; CANCEL or Ctrl-C cancels.", flush=True)
@@ -296,14 +297,19 @@ def read_wireguard():
             if not line or line.strip() == b"CANCEL":
                 raise Refused("WireGuard import canceled; no configuration changed")
             if line.strip() == b"END":
+                if overflow:
+                    raise Refused("WireGuard configuration exceeds the 64 KiB limit")
                 if not buf:
                     raise Refused("Empty WireGuard configuration")
                 return bytes(buf)
-            if len(buf) + len(line) > WG_LIMIT:
-                # Flush any pasted remainder while echo is still disabled.
-                termios.tcflush(fd, termios.TCIFLUSH)
-                raise Refused("WireGuard configuration exceeds the 64 KiB limit")
-            buf.extend(line)
+            if not overflow and len(buf) + len(line) > WG_LIMIT:
+                overflow = True
+                buf[:] = b"\0" * len(buf)
+                buf.clear()
+                # Do not restore echo while a large paste can still be in flight.
+                print("Input too long; discarding remaining hidden input until END or CANCEL.", flush=True)
+            if not overflow:
+                buf.extend(line)
     finally:
         buf[:] = b"\0" * len(buf)
         # Discard pending terminal input rather than echoing leftover secret

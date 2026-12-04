@@ -15,7 +15,20 @@ base=registry.fedoraproject.org/fedora@sha256:2599a9f8cf9ab948461c9606e1a2e630c1
 git archive --format=tar.gz --prefix=agy-box-cli-0.1.0/ "$GITHUB_SHA" > "$tmp/source.tar.gz"
 echo "Fedora userspace commit=$GITHUB_SHA base=$base"
 start=$SECONDS
-timeout 300 docker pull --platform linux/amd64 "$base"
+for attempt in 1 2 3; do
+  if timeout 300 docker pull --platform linux/amd64 "$base" >"$tmp/image-pull.log" 2>&1; then
+    cat "$tmp/image-pull.log"
+    break
+  else
+    rc=$?
+    cat "$tmp/image-pull.log" >&2
+    if (( attempt == 3 )) || ! { (( rc == 124 )) || grep -Eiq 'connection reset by peer|TLS handshake timeout|i/o timeout|connection timed out|unexpected EOF' "$tmp/image-pull.log"; }; then
+      exit "$rc"
+    fi
+    echo "Transient pinned registry transport failure; retry $attempt/2" >&2
+    sleep "$((attempt * 3))"
+  fi
+done
 echo "userspace_image_seconds=$((SECONDS-start))"
 timeout 1200 docker run --rm --platform linux/amd64 \
   --mount "type=bind,src=$tmp/source.tar.gz,dst=/input.tar.gz,readonly" \

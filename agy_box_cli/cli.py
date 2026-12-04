@@ -280,10 +280,7 @@ def dispatch(cli, args):
                 return 0
             if args.command == "list" and args.json:
                 import json
-                print(json.dumps([dict(id=box.id, name=box.name, color=box.color,
-                                       relay=box.relay, provisioning=state, runtime=observed[0])
-                                  for box, state, observed in management.list_boxes(network=True)],
-                                 ensure_ascii=True))
+                print(json.dumps(management.list_boxes(selection=True), ensure_ascii=True))
                 return 0
             print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDETAIL\tPROVISIONING")
             for box, state, status in management.list_boxes(network=True):

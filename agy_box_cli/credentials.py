@@ -29,6 +29,14 @@ PROMPTERS = ("org.gnome.keyring.PrivatePrompter", "org.gnome.keyring.SystemPromp
 KINDS = ("bus", "keyring")
 
 
+class ProviderError(StateError):
+    """Fixed nonsecret native failure category preserved across worker stages."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__("Private credential service: " + reason)
+
+
 def address(uid):
     return f"unix:path=/run/user/{positive_id(uid)}/bus"
 
@@ -118,12 +126,14 @@ def _bus(*args):
             cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, timeout=4, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        raise StateError("Private credential bus unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise ProviderError("TIMEOUT") from None
+    except OSError:
+        raise ProviderError("UNAVAILABLE") from None
     if result.returncode:
         # Never forward native output. Classify only known transport errors
         # so a failed read is distinguishable from a policy refusal.
-        raise StateError("Private credential service: " + native_failure(result.stderr, result.returncode))
+        raise ProviderError(native_failure(result.stderr, result.returncode))
     return result.stdout.strip()
 
 

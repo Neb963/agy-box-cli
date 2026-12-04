@@ -101,7 +101,9 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                             raw = Path(f"/proc/{pid}/{filename}").read_bytes()
                             check(not any(item in raw for item in hidden),
                                   "Secret appeared in installer process arguments/environment")
-                    os.write(master, answer)
+                    remaining = memoryview(answer)
+                    while remaining:
+                        remaining = remaining[os.write(master, remaining):]
                     sent += 1
                     position = index + len(marker)
             if poll() is not None and not select.select([master], [], [], 0)[0]:
@@ -254,13 +256,25 @@ def main(bundle, previous=None):
         drive(bundle, ["install"], [*setup_prompts, (b"Paste now", b"[Interface]\ninvalid\nEND\n")],
               user, expected=3)
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Invalid import initialized identities")
+        oversize = (b"# " + b"synthetic-private-excess"*30 + b"\n") * 100
+        drive(bundle, ["install"], [*setup_prompts, (b"Paste now", oversize+b"END\n")],
+              user, expected=3, hidden=(b"synthetic-private-excess",),
+              required=(b"exceeds the 64 KiB limit",))
+        check(not Path("/etc/agy-box-cli/config.toml").exists(), "Oversize import initialized identities")
         wireguard, private = setup_wg()
         drive(bundle, ["install"], [*setup_prompts, (b"Paste now", wireguard+b"END\n"),
-                                  (b"Approve this exact executable", b"y\n"),
+                                  (b"Approve this exact executable", b"n\n")],
+              user, expected=3, hidden=(private,), required=(b"AGY promotion not approved",))
+        before_resume = Path("/etc/agy-box-cli/wireguard.conf").read_bytes()
+        drive(bundle, ["install"], [(b"Approve this exact executable", b"y\n"),
                                   (b"Open gh's native browser login now", b"n\n")],
-              user, expected=3, hidden=(private,), required=(b"GITHUB_SOURCE: ERROR", b"NOT READY"))
+              user, expected=3, hidden=(private,), required=(b"GITHUB_SOURCE: ERROR", b"NOT READY"),
+              forbidden=(b"Paste now", b"Shared workspace"))
+        check(Path("/etc/agy-box-cli/wireguard.conf").read_bytes() == before_resume,
+              "Resumed setup changed an approved WireGuard configuration")
         print("PASS: actual fresh Bash install, native dependencies, cancel/invalid private paste, "
-              "hidden valid multiline paste, custom workspace, AGY promotion, missing account diagnosis", flush=True)
+              "oversize hidden paste, custom workspace, interrupted promotion/resume without reimport, "
+              "AGY promotion, missing account diagnosis", flush=True)
     else:
         # Exact historical P16 RPM, not a reconstruction; exercise its
         # actual protected state and the new installer upgrade action.

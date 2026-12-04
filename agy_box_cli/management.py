@@ -446,7 +446,7 @@ def _identity_status(box, config):
     return "OK"
 
 
-def list_boxes(*, network=False):
+def list_boxes(*, network=False, selection=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
@@ -469,7 +469,11 @@ def list_boxes(*, network=False):
                                  "PROVISIONED_UNVERIFIED": "READY",
                                  "INCOMPLETE": "GITHUB_INCOMPLETE"}[github_status(box_id)]
                                 if verified == "OK" else verified)
-            if network:
+            if selection:
+                result.append(dict(id=box.id, name=box.name, color=box.color, relay=box.relay,
+                                   provisioning=provisioning, creation_pending=box_id in pending,
+                                   runtime=_network_status(box)[0]))
+            elif network:
                 observed = _network_status(box)
                 if provisioning in ("DELETE_PENDING", "IDENTITY_ERROR", "WORKSPACE_ERROR"):
                     observed = ("ERROR", *observed[1:])

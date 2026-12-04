@@ -113,7 +113,7 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 ## P11 — Conversation listing
 
 **Status:** ACTIVE  
-**Evidence:** Native format observation initiated; no qualification claimed.
+**Evidence:** [Observation 1](https://github.com/Neb963/agy-box-cli/actions/runs/47364296072) verified vendor 1.5.24 archive SHA-512 and native list format (four synthetic UUID rows, rounded KB, minute timestamp, idle, untitled); positional flags after ID are interpreted as IDs. Probe failed, not qualification. Inspect the flag-first dry-run and state invariance next.
 
 - [ ] Read-only native listing and minimal validated metadata adapter if needed.
 - [ ] ID/title/workspace/time/status/size, uninitialized box behavior, identifiable subagent dependencies.

@@ -51,7 +51,13 @@ jobs:
           python3 tests/integration/conversation_fixture.py "$temp/home"
           export HOME="$temp/home" AGY_CLI_DISABLE_AUTO_UPDATE=true LC_ALL=C.UTF-8
           cd "$temp"
+          find "$HOME" -type f -print0 | sort -z | xargs -0 sha256sum > "$temp/before"
           timeout 15 ./agy --version
           timeout 15 ./agy conversations list --help
           timeout 15 ./agy conversations list --limit 0
-          timeout 15 ./agy conversations clean 11111111-1111-4111-8111-111111111111 --dry-run
+          timeout 15 ./agy conversations clean --help
+          timeout 15 ./agy conversations clean --dry-run 11111111-1111-4111-8111-111111111111
+          test -f "$HOME/.gemini/antigravity-cli/conversations/11111111-1111-4111-8111-111111111111.db"
+          sha256sum ./agy
+          find "$HOME" -type f -print0 | sort -z | xargs -0 sha256sum > "$temp/after"
+          diff -u "$temp/before" "$temp/after"

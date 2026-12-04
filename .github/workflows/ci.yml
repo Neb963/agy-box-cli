@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - run: |
           echo "Commit: $GITHUB_SHA"
-          python3 scripts/fast_checks.py
+          python3 -m scripts.fast_checks
   userspace:
     name: Fedora 43 RPM build and installed checks (U)
     needs: fast

@@ -1,0 +1,172 @@
+#!/bin/bash
+# Real Fedora 43 host qualification. No operator data, host sockets, or tokens.
+set -euo pipefail
+[[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
+[[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+test "$(id -u)" != 0
+test "$2" = package
+repo=$(pwd)
+candidate=$(realpath "$1")
+(cd "$candidate" && sha256sum -c agy-box-cli.rpm.sha256)
+rpm_digest=$(sha256sum "$candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
+[[ $rpm_digest =~ ^[0-9a-f]{64}$ ]]
+tmp=$(mktemp -d)
+pid=
+acl_changed=
+cleanup() {
+  rc=$?
+  trap - EXIT
+  set +e
+  if [[ $rc != 0 ]]; then
+    echo "Fedora guest failed (exit=$rc); bounded synthetic boot diagnostics" >&2
+    if [[ -f $tmp/qemu.log ]]; then tail -n 25 "$tmp/qemu.log" >&2; fi
+    if [[ -f $tmp/serial.log ]]; then
+      grep -Ei 'panic|error|failed|timed out|emergency' "$tmp/serial.log" | tail -n 25 >&2
+    fi
+  fi
+  if [[ -n $pid ]]; then
+    kill "$pid" 2>/dev/null
+    for attempt in 1 2 3 4 5; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+  fi
+  if [[ -n $acl_changed ]]; then
+    sudo setfacl -x "u:$(id -u)" /dev/kvm || echo "Runner KVM ACL cleanup failed" >&2
+  fi
+  rm -rf -- "$tmp"
+  exit "$rc"
+}
+trap cleanup EXIT
+umask 077
+cd "$tmp"
+image=Fedora-Cloud-Base-Generic-43-1.6.x86_64.qcow2
+checks=Fedora-Cloud-43-1.6-x86_64-CHECKSUM
+digest=846574c8a97cd2d8dc1f231062d73107cc85cbbbda56335e264a46e3a6c8ab2f
+fingerprint=C6E7F081CF80E13146676E88829B606631645531
+# These pins were exercised by the legacy repo's successful 2026-12-02
+# Fedora run 46919224302. Verify the signed official checksum AND this digest.
+curl_secure() {
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 300 --retry 1 "$@"
+}
+start=$SECONDS
+for origin in \
+  https://download.fedoraproject.org/pub/fedora/linux/releases/43/Cloud/x86_64/images \
+  https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/43/Cloud/x86_64/images; do
+  if curl_secure "$origin/$checks" -o "$checks" &&
+     curl_secure "$origin/$image" -o "$image"; then
+    break
+  fi
+  rm -f -- "$checks" "$image"
+done
+test -s "$checks" && test -s "$image"
+echo "guest_image_download_seconds=$((SECONDS-start))"
+start=$SECONDS
+curl_secure https://fedoraproject.org/fedora.gpg -o fedora.gpg
+mkdir -m 0700 gnupg
+gpg --batch --homedir "$tmp/gnupg" --import fedora.gpg >/dev/null 2>&1
+gpg --batch --homedir "$tmp/gnupg" --export "$fingerprint" > fedora43.gpg
+test -s fedora43.gpg
+gpg --batch --homedir "$tmp/gnupg" --show-keys --with-colons fedora43.gpg |
+  grep -F "$fingerprint" >/dev/null
+gpgv --keyring "$tmp/fedora43.gpg" --output verified-checksums "$checks"
+# sha256sum accepts both GNU and Fedora's BSD checksum syntax.
+sha256sum --check --ignore-missing verified-checksums
+printf '%s  %s\n' "$digest" "$image" | sha256sum --check
+echo "Fedora image=$image sha256=$digest signing_key=$fingerprint"
+echo "guest_image_verification_seconds=$((SECONDS-start))"
+chmod 0444 "$image"
+qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 12G
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
+{
+  printf '#cloud-config\nusers:\n  - default\nssh_pwauth: false\nssh_authorized_keys:\n'
+  printf '  - %s\n' "$(cat "$tmp/guest-key.pub")"
+} > user-data
+printf 'instance-id: agy-box-cli-ci\nlocal-hostname: agy-box-cli-ci\n' > meta-data
+cloud-localds seed.iso user-data meta-data
+
+launch_guest() {
+  qemu-system-x86_64 "$@" -machine q35 -m 3072 -smp 2 \
+    -drive file=overlay.qcow2,if=virtio,format=qcow2 \
+    -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+    -netdev user,id=net,hostfwd=tcp:127.0.0.1:22222-:22 \
+    -device virtio-net-pci,netdev=net -display none -monitor none \
+    -serial file:serial.log -no-reboot >qemu.log 2>&1 &
+  pid=$!
+}
+ssh_guest() {
+  local limit=$1
+  shift
+  timeout --kill-after=5 "$limit" ssh -F /dev/null -q -T \
+    -i "$tmp/guest-key" -p 22222 -o BatchMode=yes -o IdentitiesOnly=yes \
+    -o IdentityAgent=none -o StrictHostKeyChecking=accept-new \
+    -o UserKnownHostsFile="$tmp/known-hosts" -o ConnectTimeout=4 \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=3 fedora@127.0.0.1 "$@"
+}
+
+if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+  if sudo setfacl -m "u:$(id -u):rw" /dev/kvm; then acl_changed=1; fi
+fi
+start=$SECONDS
+accelerator=tcg
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+  accelerator=kvm
+  launch_guest -accel kvm -cpu host
+  sleep 3
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid" || :
+    pid=
+    grep -Ei 'failed to initialize kvm|KVM_CREATE_VM|KVM acceleration not available|failed to initialize vcpu|Could not access KVM' qemu.log
+    echo "KVM rejected real QEMU startup; using actual TCG emulation"
+    accelerator=tcg
+  fi
+fi
+if [[ $accelerator == tcg ]]; then
+  launch_guest -accel tcg,thread=multi -cpu max
+fi
+echo "guest_accelerator=$accelerator"
+deadline=$((SECONDS+600))
+while ! ssh_guest 8 true; do
+  kill -0 "$pid" 2>/dev/null
+  if (( SECONDS >= deadline )); then
+    echo "Fedora guest SSH readiness timeout" >&2
+    exit 1
+  fi
+  sleep 2
+done
+ssh_guest 300 'sudo -n cloud-init status --wait'
+echo "guest_boot_seconds=$((SECONDS-start))"
+
+ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/agy-box-cli-ci/candidate.rpm' \
+  < "$candidate/agy-box-cli.rpm"
+ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
+  < "$repo/tests/package_smoke.py"
+
+ssh_guest 900 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest'" <<'GUEST'
+set -euo pipefail
+. /etc/os-release
+test "$ID" = fedora && test "$VERSION_ID" = 43
+test "$(uname -m)" = x86_64
+test "$(getenforce)" = Enforcing
+printf 'Fedora=%s kernel=%s SELinux=%s\n' "$VERSION_ID" "$(uname -r)" "$(getenforce)"
+systemctl --version | sed -n '1p'
+python3 --version
+rpm -q kernel-core systemd python3 selinux-policy-targeted
+rpm=/home/fedora/agy-box-cli-ci/candidate.rpm
+printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
+start=$SECONDS
+timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install "$rpm"
+echo "guest_package_install_seconds=$((SECONDS-start))"
+rpm -q agy-box-cli python3 systemd
+start=$SECONDS
+AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
+ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
+test "$(getenforce)" = Enforcing
+echo "guest_package_tests_seconds=$((SECONDS-start))"
+echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enforcing"
+GUEST
+echo "PASS: P01 package guest checkpoint commit=$GITHUB_SHA rpm_sha256=$rpm_digest accelerator=$accelerator"

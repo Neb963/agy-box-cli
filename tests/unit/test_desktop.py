@@ -52,3 +52,16 @@ class DesktopTests(unittest.TestCase):
                     "ext_foreign_toplevel_list_v1", "zwlr_output_manager_v1"):
             with self.subTest(bad=bad), self.assertRaises(StateError):
                 display.globals_from_info(info(native + (bad,)), nested=True)
+
+
+    def test_read_only_output_is_not_output_control(self):
+        from agy_box_cli import display
+        names = {"wl_compositor", "xdg_wm_base", "wl_data_device_manager",
+                 "zxdg_output_manager_v1"}
+        info = "\n".join(f"interface: '{name}', version: 1, name: {i}"
+                         for i, name in enumerate(sorted(names), 1))
+        self.assertEqual(display.globals_from_info(info), names)
+        self.assertEqual(display.globals_from_info(info, nested=True), names)
+        self.assertEqual(display.sensitive_globals(names | {"zwlr_output_manager_v1",
+                         "kde_output_management_v2"}), ["kde_output_management_v2",
+                                                       "zwlr_output_manager_v1"])

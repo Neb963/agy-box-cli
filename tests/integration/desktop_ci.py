@@ -183,7 +183,7 @@ def verify_direct(root, who):
         names = set(re.findall(r"(?m)^\s*interface: '([A-Za-z0-9_]+)',",
                                result.stdout.decode(errors="replace")))
         check("wl_compositor" in names, "Waypipe did not establish a real compositor connection")
-        sensitive = sorted(n for n in names if any(fragment in n for fragment in display.SENSITIVE))
+        sensitive = display.sensitive_globals(names)
         check(sensitive, "Direct helper passed restriction probe; reassess nested fallback")
         print("Direct KWin/Waypipe not suitable: exposed", ", ".join(sensitive), flush=True)
     finally:

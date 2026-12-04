@@ -49,6 +49,16 @@ SENSITIVE = ("capture", "screencast", "screencopy", "screenshooter",
              "weston_debug", "weston_test", "export_dmabuf")
 WESTON_LOCAL = frozenset(("weston_desktop_shell", "zwp_input_method_v1",
                           "zwp_input_panel_v1", "weston_capture_v1"))
+# xdg-output only reports logical position, size, name and description.
+# It cannot reconfigure outputs, unlike the wlr/KDE management protocols.
+READ_ONLY = frozenset(("zxdg_output_manager_v1",))
+
+
+def sensitive_globals(interfaces, *, nested=False):
+    return sorted(interface for interface in interfaces
+                  if interface not in READ_ONLY
+                  and any(fragment in interface for fragment in SENSITIVE)
+                  and not (nested and interface in WESTON_LOCAL))
 
 
 @dataclass(frozen=True)
@@ -239,9 +249,7 @@ def globals_from_info(output, *, nested=False):
     interfaces = set(re.findall(r"(?m)^\s*interface: '([A-Za-z0-9_]+)',", output))
     if not {"wl_compositor", "xdg_wm_base", "wl_data_device_manager"} <= interfaces:
         raise StateError("Display lacks required Wayland globals")
-    prohibited = sorted(interface for interface in interfaces
-                        if any(fragment in interface for fragment in SENSITIVE)
-                        and not (nested and interface in WESTON_LOCAL))
+    prohibited = sensitive_globals(interfaces, nested=nested)
     if prohibited:
         raise StateError("Display exposes prohibited Wayland globals: " + ", ".join(prohibited))
     return interfaces

@@ -1,12 +1,11 @@
 # Current work
 
-**Active phase:** none — P11 complete.
+**Active phase:** P12 — Conversation transfer.
 
-- [x] Actual AGY 1.5.24 native inventory and observed SQLite metadata; no shadow index.
-- [x] Read-only fixed isolated worker, initialized/uninitialized behavior, metadata fallback and identifiable dependencies.
-- [x] Real native writer, UID/ACL isolation, unchanged source bytes, active-runtime preservation, interrupted inspection recovery and installed Fedora RPM.
-- [x] Final exact-SHA F/L/U passed; phase evidence recorded and temporary observation workflow removed.
+- [ ] Implement descriptor-relative source/destination worker; SQLite backup including committed WAL, validated brain/annotation, identifiable children, source preserved.
+- [ ] Add root-owned transaction marker and fixed offline box-UID workers; refuse active/unmanaged processes, exclude both identities and late starts, explicit incomplete acknowledgement.
+- [ ] Stage all artifacts and collisions; retain private overwrite backup; durable pre/post-commit recovery; document restore/cleanup and CLI.
+- [ ] Real F/L/U tests for malformed IDs, unsafe links/mounts, corrupt DB, WAL, collisions, source/unrelated preservation, actual interruption/recovery/exclusion; Btrfs on supported L runner or P14 V.
+- [ ] Verify exact SHA, record evidence, close P12. Operator ordinary resume remains O; Fedora guest recovery assigned P14.
 
-**Evidence:** [CI 91](https://github.com/Neb963/agy-box-cli/actions/runs/47368264633), all four jobs successful (67 fast tests), implementation SHA `6cab76438350bfb8be525f2268d10a5b0bc80aec`. See P11 in `phases.md`.
-
-**Next:** P12 — Conversation transfer, on operator instruction. P12 must preserve source/unrelated state, verify dependencies and WAL, and implement explicit overwrite and durable recovery; normal resumption remains operator acceptance.
+Next: implement fixed user-context worker and durable coordinator.

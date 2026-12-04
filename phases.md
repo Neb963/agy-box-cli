@@ -123,8 +123,8 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 
 ## P12 — Conversation transfer
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P11 exact implementation CI 91 passed all four F/L/U jobs. P12 implementation started; no transfer verification claimed.
 
 - [ ] Explicit ID, quiescent runtime exclusion, staged SQLite backup/WAL, brain/annotation/dependency copy, safe user-context I/O, explicit overwrite, durable recovery and source preservation.
 

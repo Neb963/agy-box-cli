@@ -251,9 +251,12 @@ def main(bundle, previous=None):
         # A separate native process runs the baseline implementation.
         script = """from agy_box_cli import management
 from agy_box_cli.state import mutation_lock
-with mutation_lock():
+from agy_box_cli.relay import Assignment, socks_hostname
+from unittest.mock import patch
+name="se-got-wg-001"
+with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=Assignment(name,socks_hostname(name),"10.64.0.2")):
     cfg=management.ensure_initialized()
-    box=management._create_identity_locked(cfg,"Upgrade retained","#123456","se-got-wg-001")
+    box=management._create_identity_locked(cfg,"Upgrade retained","#123456",name)
     print(box.id)
 """
         old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
@@ -286,8 +289,11 @@ with mutation_lock():
             if previous is None:
                 drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
                       required=(b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"READY for box creation"))
-                with mutation_lock():
-                    box = management._create_identity_locked(cfg, "Pending setup", None, "se-got-wg-001")
+                from agy_box_cli.relay import Assignment, socks_hostname
+                name = "se-got-wg-001"
+                with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",
+                                            return_value=Assignment(name, socks_hostname(name), "10.64.0.2")):
+                    box = management._create_identity_locked(cfg, "Pending setup", None, name)
             else:
                 box = management.load_box(old_id)
             marker = Path(box.home) / "retained-setup.txt"

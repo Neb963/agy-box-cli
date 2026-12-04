@@ -15,6 +15,9 @@ on:
           - devtools
           - lifecycle
           - diagnostics
+          - setup
+          - setup-upgrade
+          - p17
           - full
   workflow_call:
     inputs:
@@ -23,6 +26,7 @@ on:
         required: true
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: fedora-guest-${{ github.ref }}
   cancel-in-progress: false
@@ -40,19 +44,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || inputs.suite == 'network' && '["network","network-updated"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated","setup","setup-upgrade"]' || inputs.suite == 'p17' && '["network","network-updated","setup","setup-upgrade"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || inputs.suite == 'network' && '["network","network-updated"]' || format('["{0}"]', inputs.suite)) }}
     env:
       SUITE: ${{ matrix.suite }}
       RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
+      INSTALLER_SHA256: ${{ needs.ci.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade || $SUITE == setup || $SUITE == setup-upgrade ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ && $INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]]
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -63,23 +68,34 @@ jobs:
           cd "$RUNNER_TEMP/agy-box-candidate"
           sha256sum -c agy-box-cli.rpm.sha256
           printf '%s  %s\n' "$RPM_SHA256" agy-box-cli.rpm | sha256sum -c
+          sha256sum -c install.sh.sha256
+          printf '%s  %s\n' "$INSTALLER_SHA256" install.sh | sha256sum -c
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: matrix.suite == 'upgrade'
         with:
-          ref: f132070a8280a06d0da605b75edfc0b3b73d086b
-          path: .p15-baseline
+          ref: d113ba01aded22fadbf253f8e8c74f193064546c
+          path: .p16-baseline
           persist-credentials: false
-      - name: Build verified previous P15 RPM for the upgrade fixture
-        if: matrix.suite == 'upgrade'
-        working-directory: .p15-baseline
-        run: GITHUB_SHA=f132070a8280a06d0da605b75edfc0b3b73d086b bash scripts/fedora_userspace.sh "$RUNNER_TEMP/agy-box-baseline"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: matrix.suite == 'upgrade' || matrix.suite == 'setup-upgrade'
+        with:
+          name: acceptance-candidate-d113ba01aded22fadbf253f8e8c74f193064546c
+          run-id: 47408351965
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/agy-box-baseline
+      - name: Verify original P16 acceptance RPM (never rebuild)
+        if: matrix.suite == 'upgrade' || matrix.suite == 'setup-upgrade'
+        run: |
+          cd "$RUNNER_TEMP/agy-box-baseline"
+          printf '%s  %s\n' c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905 agy-box-cli.rpm | sha256sum -c
+          sha256sum -c agy-box-cli.rpm.sha256
       - name: Install disposable guest harness tools
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl gnupg curl openssh-client
       - name: Verify signed image, boot disposable guest and test installed RPM
         run: |
-          if [[ $SUITE == upgrade ]]; then
+          if [[ $SUITE == upgrade || $SUITE == setup-upgrade ]]; then
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE" "$RUNNER_TEMP/agy-box-baseline"
           else
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
@@ -92,6 +108,7 @@ jobs:
     timeout-minutes: 5
     env:
       RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
+      INSTALLER_SHA256: ${{ needs.ci.outputs.installer_sha256 }}
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -103,8 +120,10 @@ jobs:
           cd "$RUNNER_TEMP/agy-box-candidate"
           sha256sum -c agy-box-cli.rpm.sha256
           printf '%s  %s\n' "$RPM_SHA256" agy-box-cli.rpm | sha256sum -c
-          printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade)\nstatus=operator-acceptance-only\n' \
-            "$GITHUB_SHA" "$RPM_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > qualification.txt
+          sha256sum -c install.sh.sha256
+          printf '%s  %s\n' "$INSTALLER_SHA256" install.sh | sha256sum -c
+          printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade)\nstatus=operator-acceptance-only\n' \
+            "$GITHUB_SHA" "$RPM_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$INSTALLER_SHA256" > qualification.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: acceptance-candidate-${{ github.sha }}

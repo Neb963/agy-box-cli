@@ -1,4 +1,4 @@
-name: P17 native correction checkpoint
+name: P17 native correction and installer checkpoint
 on:
   push:
     branches: [main]
@@ -6,8 +6,9 @@ on:
       - '.github/workflows/p17-checkpoint.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: network
+      suite: p17

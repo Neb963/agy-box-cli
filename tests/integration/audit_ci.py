@@ -28,6 +28,9 @@ for attempt in range(10):
         break
     time.sleep(1)
 assert "agy_box_cli_audit_probe" in raw, "Audit sentinel absent from actual log"
+# Qualification starts at the most recent validated sentinel (the
+# previous-package upgrade fixture may have earlier known denials).
+raw = raw.rsplit("agy_box_cli_audit_probe", 1)[1]
 records = Counter()
 resolver_denials = 0
 for line in raw.splitlines():

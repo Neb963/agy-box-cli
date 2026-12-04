@@ -298,8 +298,8 @@ def verify_fingerprints(expected):
               "Protected synthetic data or numeric ownership changed: " + name)
 
 
-def fixture_modules():
-    root = Path(__file__).parent
+def fixture_modules(root=None):
+    root = Path(__file__).parent if root is None else root
     network = SimpleNamespace(**runpy.run_path(str(root / "network_ci.py")))
     Session = runpy.run_path(str(root / "execution_ci.py"))["Session"]
     credential = runpy.run_path(str(root / "credential_ci.py"))
@@ -560,20 +560,20 @@ lifecycle.uninstall()
 
 
 def upgrade(rpm_path, candidate_sha, candidate_digest):
-    """Actual upgrade from the P15 RPM with protected data and live workloads.
+    """Actual upgrade from the original P16 acceptance RPM with protected data and live workloads.
 
-    The baseline is built from the independently verified P15 source revision.
+    The baseline is the identical previously qualified P16 artifact.
     The target is the exact same RPM as the full candidate's other V jobs.
     """
     from agy_box_cli import gateway, host_guard
-    baseline_sha = "f132070a8280a06d0da605b75edfc0b3b73d086b"
+    baseline_sha = "d113ba01aded22fadbf253f8e8c74f193064546c"
     check(len(candidate_sha) == 40 and all(c in "0123456789abcdef" for c in candidate_sha)
           and len(candidate_digest) == 64 and digest(rpm_path) == candidate_digest,
           "Upgrade candidate identity or bytes mismatch")
-    old_release = "1." + baseline_sha + ".fc43"
+    old_release = "2." + baseline_sha + ".fc43"
     new_release = "3." + candidate_sha + ".fc43"
     check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == old_release,
-          "Upgrade did not start with the actual P15 RPM")
+          "Upgrade did not start with the actual P16 RPM")
     check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,
           "Upgrade input has wrong RPM release")
     cfg = management.ensure_initialized()
@@ -585,7 +585,7 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
     retired = list(lifecycle.records().values())
     check({entry.decision for entry in retired} == {"retain", "purge"},
           "Missing retired identity upgrade fixtures")
-    fixture, Session, credential, github = fixture_modules()
+    fixture, Session, credential, github = fixture_modules(Path(__file__).parent / "baseline")
     REBOOT_DIR.mkdir(mode=0o700)
     peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=True)
     credential["pam_fixture"]()
@@ -619,6 +619,9 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == new_release,
               "Native RPM upgrade did not install the candidate")
         command(RPM, "-V", "agy-box-cli")
+        # From this point audit only the corrected package. The old domain
+        # mismatch is already independently documented by the P17 audit.
+        command("/usr/sbin/auditctl", "-m", "agy_box_cli_audit_probe")
         check(digest(rpm_path) == candidate_digest and lifecycle.uninstall_state() is None,
               "Upgrade modified candidate or executed retirement")
         check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity and digest(SUDO_RULE) == authorization,
@@ -641,10 +644,11 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
             session.run(github["CLIENT"] + "\nverify(1)", timeout=35)
             output = cli("doctor", box.id).stdout
             row = next(line.split("\t") for line in output.splitlines() if line.startswith(box.id + "\t"))
-            check(row[2:5] == ["RUNNING", "ONLINE", exits[box.id]] and row[7] == "yes",
-                  "Installed candidate doctor misreported upgraded runtime")
-        print("PASS: actual P15-to-candidate RPM upgrade, live services and detached workloads, "
-              "distinct exits, protected state/ownership, authorization, legacy and numeric reservations unchanged",
+            check(row[2:5] == ["RUNNING", "OFFLINE", exits[box.id]] and row[7] == "no"
+                  and "RESOLVER_DOMAIN" in row,
+                  "Candidate doctor failed to close the old incorrectly confined resolver path")
+        print("PASS: actual P16-to-candidate RPM upgrade, live services and detached workloads, "
+              "old resolver paths closed by doctor, protected state/ownership, authorization, legacy and numeric reservations unchanged",
               flush=True)
         for box, session in zip(boxes, sessions):
             cli("stop", box.id)

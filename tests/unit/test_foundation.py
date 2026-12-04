@@ -196,7 +196,7 @@ class CliTests(unittest.TestCase):
     def test_all_operations_refuse_without_mutation(self):
         commands = [[], ["open", "box"],
                     ["conversations", "box"], ["copy", "a", "b", "id"],
-                    ["auth", "refresh", "box"], ["stop", "box"], ["delete", "box"], ["doctor"]]
+                    ["auth", "refresh", "box"], ["delete", "box"]]
         for argv in commands:
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:
                 with contextlib.redirect_stdout(io.StringIO()):

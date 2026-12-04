@@ -171,14 +171,15 @@ def _resolve(reference, records, pending):
     return matches.pop()
 
 
-def _assign(request):
+def _assign(request, *, require_tunnel=False):
     from .wireguard import load_tunnel
     from .relay import resolve_assignment
     try:
         tunnel = load_tunnel()
     except FileNotFoundError:
-        # Preserve the identity-only development checkpoint. Such records are
-        # explicitly unassigned and cannot activate. Final creation requires VPN.
+        if require_tunnel:
+            raise StateError("Import WireGuard configuration before changing an assigned relay") from None
+        # P02/P03 identity-only development checkpoint: no network activation.
         return request
     selected = resolve_assignment(request.relay, tunnel)
     return replace(request, relay_hostname=selected.hostname, relay_endpoint=selected.endpoint)
@@ -248,23 +249,29 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
             changes.update(relay_hostname="", relay_endpoint="")
         updated = replace(box, **changes)
         if relay is not None:
-            updated = _assign(updated)
-            if (box.relay, box.relay_hostname, box.relay_endpoint) != (
-                    updated.relay, updated.relay_hostname, updated.relay_endpoint):
-                if box.relay_endpoint and not confirm:
-                    raise StateError("Relay change requires --confirm")
-                from .gateway import _read as read_runtime, BoxNetwork
-                if read_runtime("net-box-" + box.id + ".toml", BoxNetwork) is not None:
-                    from .activation import stop_box
-                    stop_box(box.id)
+            updated = _assign(updated, require_tunnel=bool(box.relay_endpoint))
         verify_workdir(config, updated.workdir)
         _unique(updated, records, pending)
+        changed_relay = (box.relay, box.relay_hostname, box.relay_endpoint) != (
+            updated.relay, updated.relay_hostname, updated.relay_endpoint)
+        was_running = False
+        if changed_relay:
+            if box.relay_endpoint and not confirm:
+                raise StateError("Relay change requires --confirm")
+            from .gateway import _read as read_runtime, BoxNetwork
+            was_running = read_runtime("net-box-" + box.id + ".toml", BoxNetwork) is not None
+            if was_running:
+                from .activation import stop_box
+                stop_box(box.id)
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
+        if changed_relay and was_running:
+            from .activation import activate
+            activate(updated)
         return updated
 
 
-def list_boxes():
+def list_boxes(*, network=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
@@ -272,7 +279,8 @@ def list_boxes():
         result = []
         for box_id in sorted(records.keys() | pending.keys()):
             if box_id in pending:
-                result.append((pending[box_id], "CREATING"))
+                result.append((pending[box_id], "CREATING", ("STOPPED", "UNVERIFIED", "-", "-", "no", "CREATING"))
+                              if network else (pending[box_id], "CREATING"))
                 continue
             box = records[box_id]
             try:
@@ -280,5 +288,40 @@ def list_boxes():
                 verified = check_box_identity(box, config.project_gid) == box
             except (OSError, ValueError, RuntimeError):
                 verified = False
-            result.append((box, "IDENTITY_READY" if verified else "IDENTITY_ERROR"))
+            provisioning = "IDENTITY_READY" if verified else "IDENTITY_ERROR"
+            if network:
+                from .activation import status
+                result.append((box, provisioning, status(box)))
+            else:
+                result.append((box, provisioning))
         return result
+
+
+def diagnose(reference=None):
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        records, pending = _all_records()
+        ids = sorted(records) if reference is None else [_resolve(reference, records, pending)]
+        from .activation import diagnose as check, status
+        result = []
+        for box_id in ids:
+            if box_id in pending:
+                raise StateError("Box creation is incomplete")
+            box = records[box_id]
+            if check_box_identity(box, config.project_gid) != box:
+                raise StateError("Box identity differs from canonical configuration")
+            result.append((box, status(box, fresh=check(box))))
+        return result
+
+
+def stop(reference):
+    _root()
+    with mutation_lock():
+        ensure_initialized()
+        records, pending = _all_records()
+        box_id = _resolve(reference, records, pending)
+        if box_id in pending:
+            raise StateError("Box creation is incomplete")
+        from .activation import stop_box
+        stop_box(box_id)

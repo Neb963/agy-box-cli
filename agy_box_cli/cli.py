@@ -24,6 +24,8 @@ def parser():
     init.add_argument("--operator", help="Designated local administrator account")
     init.add_argument("--workspace", default="/srv/projects")
     init.add_argument("--wireguard", metavar="FILE", help="Import a private declarative WireGuard configuration")
+    init.add_argument("--dns-address", action="append", help="Alternative numeric IPv4 DoT upstream (repeatable)")
+    init.add_argument("--dns-name", help="Alternative DoT TLS authentication hostname")
     init.add_argument("--approve-workspace", action="store_true",
                       help="Approve permission changes to the selected workspace root")
     init.add_argument("--repair-existing", action="store_true",
@@ -70,12 +72,16 @@ def main(argv=None):
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):
                 print(f"{relay.id}\t{relay.hostname}")
             return 0
-        if args.command in ("init", "create", "list", "config"):
+        if args.command in ("init", "create", "list", "config", "doctor", "stop"):
             from . import management
             if args.command == "init":
                 operator = args.operator or os.environ.get("SUDO_USER")
                 if not operator:
                     raise ConfigError("Specify --operator for identity initialization")
+                from .resolver import Upstream
+                if bool(args.dns_address) != bool(args.dns_name):
+                    raise ConfigError("Specify --dns-address and --dns-name together")
+                dns = Upstream(",".join(args.dns_address), args.dns_name) if args.dns_address else None
                 tunnel = None
                 if args.wireguard is not None:
                     management._root()
@@ -84,13 +90,17 @@ def main(argv=None):
                     tunnel = read_import(args.wireguard, operator_account(operator).pw_uid)
                 management.initialize(operator, args.workspace, args.approve_workspace,
                                       args.repair_existing)
-                if tunnel is not None:
+                if tunnel is not None or dns is not None:
                     from .state import mutation_lock
                     from .wireguard import import_tunnel
+                    from .resolver import configure as configure_dns
                     with mutation_lock():
                         management.ensure_initialized()
-                        import_tunnel(tunnel)
-                    print("WireGuard configuration imported; network activation remains unavailable.")
+                        if tunnel is not None:
+                            import_tunnel(tunnel)
+                        if dns is not None:
+                            configure_dns(dns)
+                    print("Network configuration imported; application execution remains unavailable.")
                 else:
                     print("Identity foundation initialized; VPN and execution remain unavailable.")
                 return 0
@@ -107,9 +117,18 @@ def main(argv=None):
                                            relay=args.relay, workdir=args.workdir, confirm=args.confirm)
                 print(f"{box.id}\t{box.name}\t{box.color}\t{box.relay}\t{box.workdir}")
                 return 0
-            print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tPROVISIONING")
-            for box, state in management.list_boxes():
-                print(f"{box.id}\t{box.name}\t{box.relay}\tERROR\tUNVERIFIED\t-\t{state}")
+            if args.command == "stop":
+                management.stop(args.box)
+                print("Owned network runtime stopped.")
+                return 0
+            if args.command == "doctor":
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tENABLED\tDETAIL")
+                for box, status in management.diagnose(args.box):
+                    print("\t".join((box.id, box.relay, *status)))
+                return 0
+            print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tENABLED\tDETAIL\tPROVISIONING")
+            for box, state, status in management.list_boxes(network=True):
+                print("\t".join((box.id, box.name, box.relay, *status, state)))
             return 0
     except (ConfigError, StateError, NativeError, OSError) as error:
         print("agy-box-cli: " + (str(error) if not isinstance(error, OSError)

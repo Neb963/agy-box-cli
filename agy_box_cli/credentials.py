@@ -203,7 +203,7 @@ def _ready(kind):
     raise StateError("Private " + kind + " readiness failed")
 
 
-def _service_arguments(box, record, intent, kind):
+def _service_arguments(box, record, intent, kind, *, auth=False):
     from . import execution, gateway, runtime
     env = execution.clean_environment(box)
     command = (Tool.DBUS_DAEMON.value, "--nofork", "--nopidfile", "--config-file=" + CONFIG)
@@ -225,8 +225,8 @@ def _service_arguments(box, record, intent, kind):
             "--property=TimeoutStartSec=20s", "--property=TimeoutStopSec=5s",
             "--property=UMask=0077", "--property=NoNewPrivileges=yes",
             "--property=StandardOutput=null", "--property=StandardError=null",
-            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-start "
-            + intent.id + " " + intent.nonce,
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution "
+            + ("check-auth " if auth else "check-start ") + intent.id + " " + intent.nonce,
             "--property=ExecStartPost=/usr/bin/python3 -I -m agy_box_cli.credentials ready " + kind,
             *dependencies, *runtime.mount_properties(box),
             "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *command)
@@ -267,7 +267,7 @@ def status(box, owned):
         return "UNAVAILABLE"
 
 
-def ensure(box, record, intent, owned):
+def ensure(box, record, intent, owned, *, auth=False):
     """Called under the launch mutation lock; no silent service adoption."""
     from . import execution, runtime
     if not owned:
@@ -276,7 +276,7 @@ def ensure(box, record, intent, owned):
             raise StateError("Stale private credential runtime; stop and reopen")
         for kind in KINDS:
             try:
-                run_tool(Tool.SYSTEMD_RUN, _service_arguments(box, record, intent, kind), timeout=30)
+                run_tool(Tool.SYSTEMD_RUN, _service_arguments(box, record, intent, kind, auth=auth), timeout=30)
             except NativeError:
                 raise StateError("Private " + kind + " failed to start; run stop before retrying") from None
         owned = execution.units(box)

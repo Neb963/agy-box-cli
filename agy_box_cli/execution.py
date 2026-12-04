@@ -29,7 +29,7 @@ class Intent:
 
 
 def _intent_name(box_id, kind):
-    if kind not in ("start", "stop"):
+    if kind not in ("start", "stop", "auth"):
         raise ValueError("Invalid execution intent")
     return kind + "-" + validate_box_id(box_id) + ".toml"
 
@@ -51,7 +51,7 @@ def _clear(box_id, kind):
 
 
 def excluded(box_id):
-    return _intent(box_id, "start") is not None or _intent(box_id, "stop") is not None
+    return any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth"))
 
 
 def _log(operation, box, result, nonce):
@@ -67,12 +67,15 @@ def cgroup(box_id):
     return "/agybox.slice/" + slice_name(box_id)
 
 
-def unit_name(intent):
-    return "agy-box-cli-shell-" + intent.id + "-" + intent.nonce + ".service"
+def unit_name(intent, purpose="shell"):
+    if purpose not in ("shell", "auth"):
+        raise ValueError("Invalid execution service purpose")
+    return "agy-box-cli-" + purpose + "-" + intent.id + "-" + intent.nonce + ".service"
 
 
-def description(intent):
-    return "agy-box-cli shell " + intent.id + " " + intent.nonce
+def description(intent, purpose="shell"):
+    unit_name(intent, purpose)
+    return "agy-box-cli " + purpose + " " + intent.id + " " + intent.nonce
 
 
 def _info(unit):
@@ -92,10 +95,10 @@ def _owned(box, unit, info):
     if kind is not None:
         expected = credentials.description(box.id, kind)
     else:
-        match = re.fullmatch(r"agy-box-cli-shell-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+        match = re.fullmatch(r"agy-box-cli-(shell|auth)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
         if match is None:
             raise StateError("Unexpected execution unit name")
-        expected = description(Intent(box.id, match[1]))
+        expected = description(Intent(box.id, match[2]), match[1])
     if (info.get("Transient") != "yes" or info.get("Description") != expected
             or info.get("User") != str(box.uid) or info.get("Group") != str(box.gid)
             or info.get("Slice") != slice_name(box.id)
@@ -109,6 +112,7 @@ def units(box):
     pattern = "agy-box-cli-shell-" + box.id + "-*.service"
     result = run_tool(Tool.SYSTEMCTL, ("list-units", "--all", "--type=service", "--plain",
                       "--no-legend", "--no-pager", pattern,
+                      "agy-box-cli-auth-" + box.id + "-*.service",
                       *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
     owned = []
     for line in result.decode().splitlines():
@@ -162,7 +166,7 @@ def lifecycle(box):
     try:
         if _intent(box.id, "stop") is not None:
             return "ERROR"
-        if _intent(box.id, "start") is not None:
+        if _intent(box.id, "start") is not None or _intent(box.id, "auth") is not None:
             return "STARTING"
         owned = units(box)
         verify_processes(box, owned)
@@ -212,17 +216,20 @@ def shell_arguments(box, record, intent, term, credential_pids):
             *(str(pid) for pid in credential_pids))
 
 
-def check_start(intent):
+def check_start(intent, *, auth=False):
     """Root-only systemd ExecStartPre: reject late requests after interrupted stop.
 
     The launcher owns the global lock until the exec start is acknowledged.
     Never take that lock again in this fixed pre-start command.
     """
-    if os.geteuid() != 0 or _intent(intent.id, "start") != intent or _intent(intent.id, "stop") is not None:
+    kind = "auth" if auth else "start"
+    other = "start" if auth else "auth"
+    if (os.geteuid() != 0 or _intent(intent.id, kind) != intent
+            or _intent(intent.id, other) is not None or _intent(intent.id, "stop") is not None):
         raise StateError("Execution start is excluded or no longer authorized")
     from .agy_binary import require_clear
     require_clear()
-    if management.pending_create(intent.id) is not None:
+    if not auth and management.pending_create(intent.id) is not None:
         raise StateError("Box creation is incomplete")
     # This command can already have the service's private mount/network
     # view; never require visibility of host /run or host nftables here.
@@ -322,11 +329,106 @@ def launch_locked(box, config, term):
         raise
 
 
+
+def auth_arguments(box, record, intent, credential_pids, *, action="provision"):
+    if action not in ("provision", "remove"):
+        raise ValueError("Invalid GitHub credential service action")
+    environment = clean_environment(box)
+    # systemd-run --pipe passes the anonymous stdin pipe directly to the
+    # workload. No secret in ExecStart, environment, journal or unit state.
+    return (Tool.SYSTEMD_RUN.value, "--quiet", "--pipe", "--wait", "--collect",
+            "--unit=" + unit_name(intent, "auth"), "--description=" + description(intent, "auth"),
+            "--slice=" + slice_name(box.id), "--service-type=exec",
+            "--uid=" + str(box.uid), "--gid=" + str(box.gid),
+            "--working-directory=" + box.home,
+            "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
+            "--property=KillMode=control-group", "--property=Restart=no",
+            "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=300s",
+            "--property=UMask=0077", "--property=NoNewPrivileges=yes",
+            "--property=LimitCORE=0",
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-auth "
+            + intent.id + " " + intent.nonce,
+            *runtime.mount_properties(box),
+            "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.github", action,
+            *(str(pid) for pid in credential_pids))
+
+
+def github_locked(box, config, data, *, action="provision"):
+    """Run only the fixed GitHub worker in the same actual box boundary.
+
+    The auth intent authorizes native private helpers for a still-pending
+    identity, but never an ordinary shell. A delayed or interrupted request
+    is excluded until owned stop recovery. The caller holds mutation_lock.
+    """
+    from .agy_binary import require_clear
+    require_clear()
+    if action not in ("provision", "remove") or not isinstance(data, bytes):
+        raise StateError("Invalid GitHub provisioning operation")
+    if excluded(box.id):
+        raise StateError("Interrupted execution operation; run stop before GitHub refresh")
+    if check_box_identity(box, config.project_gid) != box:
+        raise StateError("Box identity differs from canonical configuration")
+    verify_workdir(config, box.workdir)
+    if not box.relay_endpoint:
+        raise StateError("Import WireGuard and select a relay before GitHub provisioning")
+    host_guard.refresh()
+    owned = units(box)
+    verify_processes(box, owned)
+    intent = Intent(box.id, secrets.token_hex(8))
+    _save(intent, "auth")
+    try:
+        observation = activate_locked(box, owned)
+        record = activation._runtime(box.id)
+        if record is None or not record.ready or record.gate_mode not in ("offline", "online"):
+            raise StateError("Unsafe network; refusing GitHub provisioning")
+        if action == "provision" and observation.state != "ONLINE":
+            # No workload start was requested yet. The safe offline state
+            # is legal, and a later explicit refresh can reverify.
+            _clear(box.id, "auth")
+            raise StateError("Box network is offline; restore the assigned exit and retry auth refresh")
+        runtime.prepare(box)
+        display.ensure_locked(box, config)
+        host_guard.verify()
+        owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+        if owner is None:
+            raise StateError("Missing owned gateway")
+        gateway._verify_gateway(owner)
+        gate.verify(record)
+        pids = credentials.ensure(box, record, intent, owned, auth=True)
+        args = auth_arguments(box, record, intent, pids, action=action)
+        try:
+            result = subprocess.run(args, cwd="/", input=data, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, close_fds=True, timeout=320,
+                                    env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
+        except subprocess.TimeoutExpired:
+            raise StateError("GitHub worker timed out; run stop before retrying auth refresh") from None
+        # --wait acknowledges termination. If systemd did not start or
+        # finish the expected worker, retain durable exclusion for stop.
+        unit = unit_name(intent, "auth")
+        info = _info(unit)
+        if _owned(box, unit, info) and info.get("ActiveState") not in ("inactive", "failed"):
+            raise StateError("GitHub worker remains active; run stop before retrying")
+        verify_processes(box, units(box))
+        if result.returncode == 0 and result.stdout == b"OK\n":
+            _clear(box.id, "auth")
+            _log("github-" + action, box, "OK", intent.nonce)
+            return
+        if result.returncode == 3 and result.stdout == b"REFUSED\n":
+            _clear(box.id, "auth")
+            raise StateError("GitHub provisioning refused; verify private keyring unlock, GitHub scopes and account configuration; retry auth refresh")
+        raise StateError("GitHub worker failed to complete; run stop before retrying auth refresh")
+    except BaseException:
+        _log("github-" + action, box, "ERROR", intent.nonce)
+        raise
+
+
 def stop_locked(box):
     """Persist exclusion first; block network, stop all cgroups, then teardown."""
     intent = _intent(box.id, "stop") or Intent(box.id, secrets.token_hex(8))
     _save(intent, "stop")
     _clear(box.id, "start")
+    _clear(box.id, "auth")
     try:
         if host_guard.running_systemd():
             record = activation._runtime(box.id)
@@ -382,10 +484,10 @@ def stop_locked(box):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] != "check-start":
+    if len(sys.argv) != 4 or sys.argv[1] not in ("check-start", "check-auth"):
         raise SystemExit(3)
     try:
-        check_start(Intent(sys.argv[2], sys.argv[3]))
+        check_start(Intent(sys.argv[2], sys.argv[3]), auth=sys.argv[1] == "check-auth")
     except (StateError, NativeError, OSError, ValueError) as error:
         print(f"Execution pre-start refused: {error}", file=sys.stderr)
         raise SystemExit(3) from None

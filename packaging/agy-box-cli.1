@@ -36,3 +36,14 @@ Run
 for the current command contract. See the installed README and SPEC for
 administrator-local AGY promotion, compatible rollback and protected backup.
 Development packages are not release-qualified.
+
+.SH GITHUB
+Create requires an imported network and the designated administrator's existing
+GitHub CLI login. Initialize or unlock the private collection through its native
+prompt. A failed provision is incomplete; run
+.B sudo agy-box-cli auth refresh BOX
+once the provider and assigned network exit are available. For interrupted
+identity allocation use create --resume ID; for interrupted execution use stop BOX.
+Do not use ordinary gh auth logout in a box: it may revoke the shared credential.
+Refresh copies after administrator credential expiration or rotation; the manager
+never stores a plaintext token or copies undocumented refresh credentials.

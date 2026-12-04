@@ -100,7 +100,7 @@ Earlier failures are not passing evidence: [V14](https://github.com/Neb963/agy-b
 ## P10 — GitHub provisioning
 
 **Status:** ACTIVE  
-**Evidence:** P09 closure confirmed; native GitHub adapter implemented (private source/worker stdin, ephemeral staged config, installed secure-storage and Secret Service checks, scoped Git configuration, local-only removal). Integration with creation/refresh and mandatory F/L/U pending.
+**Evidence:** P09 closure confirmed; native GitHub adapter implemented (private source/worker stdin, ephemeral staged config, installed secure-storage and Secret Service checks, scoped Git configuration, local-only removal). Integrated fixed box-only systemd pipe worker and durable auth intent, incomplete creation/refresh/status and local removal hook. Native storage/controlled external outcomes and required F/L/U remain pending.
 
 - [ ] Authorized token pipe, private ephemeral config, verify secure backend, Git credential/author configuration, explicit refresh, local-only removal and safe handling of incomplete creation.
 

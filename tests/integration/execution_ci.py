@@ -443,8 +443,15 @@ def exercise(directory, fixture):
                     "se-got-wg-003": fixture.EP_C}[name]
         return relay.Assignment(name, relay.socks_hostname(name), endpoint)
     with patch.object(relay, "resolve_assignment", side_effect=assigned):
-        a = management.create("P05 Alpha", "#123456", "se-got-wg-001")
-        b = management.create("P05 Beta", "#234567", "se-got-wg-002")
+        # Pre-P10 regression boxes are native infrastructure fixtures, not
+        # authenticated GitHub identities. P10 separately tests the public
+        # complete/incomplete creation transaction and fixed auth service.
+        with mutation_lock():
+            a = management._create_identity_locked(cfg, "P05 Alpha", "#123456", "se-got-wg-001")
+            b = management._create_identity_locked(cfg, "P05 Beta", "#234567", "se-got-wg-002")
+            for box in (a, b):
+                management._remove(management.STATE_DIR, management._pending_name(box.id))
+                activation.activate(box)
     print("P05: two persistent identities and host guard provisioned", flush=True)
     sessions = []
     listeners = []

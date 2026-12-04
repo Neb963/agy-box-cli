@@ -185,63 +185,126 @@ def _assign(request, *, require_tunnel=False):
     return replace(request, relay_hostname=selected.hostname, relay_endpoint=selected.endpoint)
 
 
+def _create_identity_locked(config, name=None, color=None, relay=None, workdir=None, resume=None,
+                            *, require_tunnel=False):
+    """Allocate and publish infrastructure, retaining the durable create intent.
+
+    The public creation transaction clears the intent only after GitHub
+    provisioning succeeds. Lower-level identity tests can exercise just this
+    stage; no public command can bypass the remaining transaction.
+    """
+    records, pending = _all_records()
+    if resume is not None:
+        box_id = validate_box_id(resume)
+        if any(value is not None for value in (name, color, relay, workdir)):
+            raise ConfigError("--resume cannot be combined with creation fields")
+        request = pending.get(box_id)
+        if request is None:
+            raise StateError("No recoverable creation intent for that ID")
+    else:
+        if None in (name, color, relay):
+            raise ConfigError("Create requires --name, --color and --relay")
+        box_id = secrets.token_hex(8)
+        request = BoxRequest(box_id, name, color, relay, workdir or config.workspace_root)
+        if (box_id in records or box_id in pending
+                or lookup(pwd.getpwnam, request.account) is not None
+                or lookup(grp.getgrnam, request.account) is not None
+                or os.path.lexists(request.home)):
+            raise StateError("Identity collision; retry creation")
+    verify_workdir(config, request.workdir)
+    _unique(request, records, pending)
+    if resume is not None and require_tunnel and not request.relay_endpoint:
+        selected = _assign(request, require_tunnel=True)
+        _unique(selected, records, pending)
+        if box_id in records:
+            previous = check_box_identity(request, config.project_gid)
+            if previous != records[box_id]:
+                raise StateError("Published identity differs from recoverable creation intent")
+            updated = replace(previous, relay_hostname=selected.relay_hostname,
+                              relay_endpoint=selected.relay_endpoint)
+            # Publish the updated intent first. Recovery of a power loss
+            # between the two publications is checked below.
+            _write(STATE_DIR, _pending_name(box_id), selected)
+            _write(BOX_DIR, box_id + ".toml", updated)
+            records[box_id] = updated
+        else:
+            _write(STATE_DIR, _pending_name(box_id), selected)
+        request = selected
+    if resume is None:
+        request = _assign(request, require_tunnel=require_tunnel)
+        _unique(request, records, pending)
+        _write(STATE_DIR, _pending_name(box_id), request)
+    try:
+        if box_id in records:
+            box = check_box_identity(request, config.project_gid)
+            if records[box_id] != box:
+                previous = records[box_id]
+                if (previous.relay_endpoint or previous.relay_hostname
+                        or replace(box, relay_endpoint="", relay_hostname="") != previous):
+                    raise StateError("Published identity differs from recoverable creation intent")
+                _write(BOX_DIR, box_id + ".toml", box)
+        else:
+            box = reserve_box_identity(request, config.project_gid)
+            _write(BOX_DIR, box_id + ".toml", box)
+        from .host_guard import refresh, running_systemd
+        # A userspace-only identity checkpoint has no booted systemd host.
+        # Never publish an assigned executable identity without the guard.
+        if running_systemd():
+            refresh()
+        elif box.relay_endpoint:
+            raise StateError("A booted systemd host is required for assigned boxes")
+        from .desktop import publish
+        publish(config, box)
+    except (OSError, ValueError, RuntimeError) as error:
+        # No destructive rollback or reuse of partly allocated numeric IDs.
+        # The protected intent precedes all external changes.
+        raise StateError(f"Creation incomplete; run create --resume {box_id} after resolving: "
+                         + (str(error) if not isinstance(error, OSError)
+                            else "protected filesystem or native account failure")) from None
+    return box
+
+
 def create(name=None, color=None, relay=None, workdir=None, resume=None):
     _root()
     with mutation_lock():
         config = ensure_initialized()
         from .agy_binary import require_clear
+        from . import github
+        require_clear()
+        box = _create_identity_locked(config, name, color, relay, workdir, resume,
+                                      require_tunnel=True)
+        try:
+            github.provision_locked(box, config)
+            _remove(STATE_DIR, _pending_name(box.id))
+        except (OSError, ValueError, RuntimeError) as error:
+            raise StateError("Creation incomplete; run auth refresh " + box.id +
+                             " after resolving: " + (str(error) if not isinstance(error, OSError)
+                                                      else "protected state unavailable")) from None
+        return box
+
+
+def refresh_github(reference):
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        from .agy_binary import require_clear
+        from . import github
         require_clear()
         records, pending = _all_records()
-        if resume is not None:
-            box_id = validate_box_id(resume)
-            if any(value is not None for value in (name, color, relay, workdir)):
-                raise ConfigError("--resume cannot be combined with creation fields")
-            request = pending.get(box_id)
-            if request is None:
-                raise StateError("No recoverable creation intent for that ID")
-        else:
-            if None in (name, color, relay):
-                raise ConfigError("Create requires --name, --color and --relay")
-            box_id = secrets.token_hex(8)
-            request = BoxRequest(box_id, name, color, relay, workdir or config.workspace_root)
-            if (box_id in records or box_id in pending
-                    or lookup(pwd.getpwnam, request.account) is not None
-                    or lookup(grp.getgrnam, request.account) is not None
-                    or os.path.lexists(request.home)):
-                raise StateError("Identity collision; retry creation")
-        verify_workdir(config, request.workdir)
-        _unique(request, records, pending)
-        if resume is None:
-            request = _assign(request)
-            _unique(request, records, pending)
-            _write(STATE_DIR, _pending_name(box_id), request)
-        try:
-            if box_id in records:
-                box = check_box_identity(request, config.project_gid)
-                if records[box_id] != box:
-                    raise StateError("Published identity differs from recoverable creation intent")
-            else:
-                box = reserve_box_identity(request, config.project_gid)
-                _write(BOX_DIR, box_id + ".toml", box)
-            from .host_guard import refresh, running_systemd
-            # A userspace-only identity checkpoint has no booted systemd host.
-            # Never publish an assigned executable identity without the guard.
-            if running_systemd():
-                refresh()
-            elif box.relay_endpoint:
-                raise StateError("A booted systemd host is required for assigned boxes")
+        box_id = _resolve(reference, records, pending)
+        box = records.get(box_id)
+        if box is None:
+            raise StateError("Identity creation incomplete; run create --resume " + box_id)
+        if check_box_identity(box, config.project_gid) != box:
+            raise StateError("Box identity differs from canonical configuration")
+        if box_id in pending:
+            if check_box_identity(pending[box_id], config.project_gid) != box or not box.relay_endpoint:
+                raise StateError("Identity creation incomplete; run create --resume " + box_id)
             from .desktop import publish
             publish(config, box)
+        github.provision_locked(box, config)
+        if box_id in pending:
             _remove(STATE_DIR, _pending_name(box_id))
-        except (OSError, ValueError, RuntimeError) as error:
-            # No destructive rollback or reuse of partly allocated numeric IDs.
-            # The protected intent precedes all external changes.
-            raise StateError(f"Creation incomplete; run create --resume {box_id} after resolving: "
-                             + (str(error) if not isinstance(error, OSError)
-                                else "protected filesystem or native account failure")) from None
-        if box.relay_endpoint:
-            from .activation import activate
-            activate(box)
         return box
 
 
@@ -307,7 +370,12 @@ def list_boxes(*, network=False):
                 verified = check_box_identity(box, config.project_gid) == box
             except (OSError, ValueError, RuntimeError):
                 verified = False
-            provisioning = "IDENTITY_READY" if verified else "IDENTITY_ERROR"
+            from .github import status as github_status
+            auth = github_status(box.id)
+            provisioning = ({"UNPROVISIONED": "IDENTITY_READY",
+                             "PROVISIONED_UNVERIFIED": "READY",
+                             "INCOMPLETE": "GITHUB_INCOMPLETE"}[auth]
+                            if verified else "IDENTITY_ERROR")
             if network:
                 from .activation import status
                 from .execution import lifecycle
@@ -327,20 +395,22 @@ def diagnose(reference=None):
         from .activation import diagnose as check, status
         result = []
         for box_id in ids:
-            if box_id in pending:
-                raise StateError("Box creation is incomplete")
+            if box_id not in records:
+                raise StateError("Identity creation is incomplete; run create --resume " + box_id)
             box = records[box_id]
             if check_box_identity(box, config.project_gid) != box:
                 raise StateError("Box identity differs from canonical configuration")
             from .execution import lifecycle, excluded
             state = lifecycle(box)
-            observed = status(box, fresh=None if excluded(box.id) else check(box))
+            observed = status(box, fresh=None if excluded(box.id) or box_id in pending else check(box))
             from . import credentials, execution
             try:
                 credential_state = credentials.status(box, execution.units(box)) if execution.host_guard.running_systemd() else "STOPPED"
             except (StateError, OSError, RuntimeError, ValueError):
                 credential_state = "UNAVAILABLE"
-            result.append((box, (state, *observed[1:-1], credential_state, observed[-1])))
+            from .github import status as github_status
+            result.append((box, (state, *observed[1:-1], github_status(box.id),
+                                 credential_state, observed[-1])))
         return result
 
 
@@ -350,8 +420,8 @@ def stop(reference):
         config = ensure_initialized()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
-        if box_id in pending:
-            raise StateError("Box creation is incomplete")
+        if box_id not in records:
+            raise StateError("Identity creation is incomplete; run create --resume " + box_id)
         box = records[box_id]
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")

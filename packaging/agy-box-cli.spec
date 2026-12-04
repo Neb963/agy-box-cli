@@ -34,6 +34,8 @@ Requires:       weston
 Requires:       wayland-utils
 Requires:       konsole
 Requires:       chromium
+Requires:       gh
+Requires:       git
 Requires(post): systemd
 
 %description

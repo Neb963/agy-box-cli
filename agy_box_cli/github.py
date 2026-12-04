@@ -194,6 +194,8 @@ def source(config, runner=quiet):
             return author_value(raw.decode("utf-8").rstrip("\n")) if raw else default
         account = Account(login, author("user.name", login),
                           author("user.email", f"{number}+{login}@users.noreply.github.com"))
+        if any(token in value.encode("utf-8") for value in (account.login, account.name, account.email)):
+            raise StateError("Invalid credential metadata")
     except (StateError, UnicodeError):
         raise StateError("Administrator GitHub credential or Git author unavailable; verify the existing administrator gh login") from None
     return account, token, token_kind(token), expiry
@@ -428,12 +430,12 @@ def provision_local(account, token, provider, *, runner=quiet, prompt=True):
         credentials.require_unlocked()
 
 
-def remove_local(login, provider, *, runner=quiet):
+def remove_local(login, provider, *, runner=quiet, prompt=False):
     """Local-only deletion hook for lifecycle; never invoke ordinary logout."""
     from .browser import environment
     login_name(login)
     env = clean_env(environment())
-    native_provider(env, provider, prompt=False)
+    native_provider(env, provider, prompt=prompt)
     target = permanent_dir(env)
     check_existing(target, login)
     root = Path(env["XDG_RUNTIME_DIR"])
@@ -460,11 +462,19 @@ def remove_local(login, provider, *, runner=quiet):
     # after local deletion the scoped gh helper has no credential to return.
 
 
-def worker_main(provider, *, runner=quiet):
+def worker_main(provider, *, runner=quiet, action="provision"):
     try:
         os.umask(0o077)
-        account, token = read_payload(sys.stdin.buffer.read(LIMIT + 1))
-        provision_local(account, token, provider, runner=runner)
+        raw = sys.stdin.buffer.read(LIMIT + 1)
+        if action == "provision":
+            account, token = read_payload(raw)
+            provision_local(account, token, provider, runner=runner)
+        elif action == "remove":
+            if len(raw) > 40:
+                raise StateError("Invalid local credential removal input")
+            remove_local(login_name(raw.decode("ascii")), provider, runner=runner, prompt=True)
+        else:
+            raise StateError("Invalid private GitHub operation")
         print("OK", flush=True)
         return 0
     except (StateError, OSError, ValueError, UnicodeError):
@@ -473,14 +483,42 @@ def worker_main(provider, *, runner=quiet):
         return 3
 
 
+def provision_locked(box, config):
+    """Only nonsecret provisioning metadata is durable."""
+    from . import execution
+    previous = record(box.id)
+    previous_login = previous.login if previous else ""
+    save(box.id, previous_login, "INCOMPLETE")
+    account, token, kind, expiry = source(config)
+    if previous_login and previous_login.casefold() != account.login.casefold():
+        raise StateError("Administrator GitHub account changed; refusing to replace the authorized identity")
+    save(box.id, account.login, "INCOMPLETE")
+    print("GitHub source: " + kind + "; expiration metadata " +
+          ("reported by provider" if expiry else "not reported") +
+          ". Native destination login verifies scope compatibility.", flush=True)
+    execution.github_locked(box, config, payload(account, token))
+    save(box.id, account.login, "PROVISIONED")
+    return account.login
+
+
+def remove_locked(box, config):
+    """Future delete lifecycle hook: never revoke the shared credential."""
+    from . import execution, management
+    previous = record(box.id)
+    if previous is None or not previous.login:
+        return
+    execution.github_locked(box, config, previous.login.encode("ascii"), action="remove")
+    management._remove(STATE_DIR, "github-" + box.id + ".toml")
+
+
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] != "provision":
+    if len(sys.argv) != 4 or sys.argv[1] not in ("provision", "remove"):
         return 3
     try:
         pids = tuple(int(value) for value in sys.argv[2:])
         if any(value <= 0 for value in pids):
             return 3
-        return worker_main(pids)
+        return worker_main(pids, action=sys.argv[1])
     except ValueError:
         return 3
 

@@ -108,7 +108,7 @@ def main(argv=None):
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):
                 print(f"{relay.id}\t{relay.hostname}")
             return 0
-        if args.command in ("init", "create", "list", "config", "doctor", "stop"):
+        if args.command in ("init", "create", "list", "config", "doctor", "stop", "auth"):
             from . import management
             if args.command == "init":
                 operator = args.operator or os.environ.get("SUDO_USER")
@@ -146,8 +146,12 @@ def main(argv=None):
                         if getattr(args, field) is None:
                             setattr(args, field, input(field + ": ").strip())
                 box = management.create(args.name, args.color, args.relay, args.workdir, args.resume)
-                print(f"{box.id}: identity provisioned; box creation incomplete (credential and desktop provisioning pending).")
-                return 3
+                print(f"{box.id}: box provisioned. Do not use ordinary gh auth logout; it may revoke the shared credential.")
+                return 0
+            if args.command == "auth":
+                box = management.refresh_github(args.box)
+                print(f"{box.id}: GitHub credential securely provisioned. Do not use ordinary gh auth logout.")
+                return 0
             if args.command == "config":
                 box = management.configure(args.box, name=args.name, color=args.color,
                                            relay=args.relay, workdir=args.workdir, confirm=args.confirm)
@@ -158,7 +162,7 @@ def main(argv=None):
                 print("Owned execution and network runtime stopped.")
                 return 0
             if args.command == "doctor":
-                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tCREDENTIALS\tDETAIL")
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tGITHUB\tCREDENTIALS\tDETAIL")
                 for box, status in management.diagnose(args.box):
                     print("\t".join((box.id, box.relay, *status)))
                 return 0

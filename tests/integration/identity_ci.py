@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from agy_box_cli import authorization, config, identity, management
 from agy_box_cli.native import NativeError, Tool, run_tool
-from agy_box_cli.state import StateError
+from agy_box_cli.state import StateError, mutation_lock
 
 CLI = "/usr/bin/agy-box-cli"
 LAUNCHER = authorization.LAUNCHER
@@ -69,9 +69,19 @@ def read_box(result):
     return management.load_box(box_id)
 
 
+def identity_stage(name=None, color=None, relay=None, resume=None):
+    # This suite exercises the native identity stage before the GitHub
+    # boundary. A fixture explicitly retires the create intent only for
+    # subsequent identity-only assertions; production CLI has no bypass.
+    with mutation_lock():
+        cfg = management.ensure_initialized()
+        box = management._create_identity_locked(cfg, name, color, relay, resume=resume)
+        management._remove(config.STATE_DIR, management._pending_name(box.id))
+        return box
+
+
 def new_box(name, relay):
-    return read_box(command("create", "--name", name, "--color", "#123abc",
-                            "--relay", relay, code=3, contains="box creation incomplete"))
+    return identity_stage(name, "#123abc", relay)
 
 
 def verify_identity(box, project_gid):
@@ -190,6 +200,10 @@ def main():
           and stat.S_IMODE(policy.stat().st_mode) == 0o440, "Unsafe installed sudoers policy")
     print("PASS: approved workspace, durable init recovery, canonical group and actual visudo", flush=True)
 
+    command("create", "--name", "Unassigned", "--color", "#123456", "--relay", "se-got-wg-003",
+            code=3, contains="Import WireGuard")
+    check(not management._all_records()[0] and not management._all_records()[1],
+          "Public creation without a tunnel allocated an incomplete identity")
     first = new_box("Alpha", "se-got-wg-001")
     a = verify_identity(first, gid)
     # Force native user creation to fail after the real group allocation.
@@ -200,7 +214,7 @@ def main():
         return original_native(tool, args, **kwargs)
     with patch("agy_box_cli.identity.run_tool", side_effect=fail_useradd):
         try:
-            management.create("Beta", "#345678", "se-got-wg-002")
+            identity_stage("Beta", "#345678", "se-got-wg-002")
         except StateError:
             pass
         else:
@@ -226,7 +240,7 @@ def main():
         return original_write(directory, name, record)
     with patch("agy_box_cli.management._write", side_effect=fail_publish):
         try:
-            management.create(resume=pending_id)
+            identity_stage(resume=pending_id)
         except StateError:
             pass
         else:
@@ -234,7 +248,7 @@ def main():
     before = pwd.getpwnam(pending.account)
     check(markers[0].exists() and Path(pending.home).is_dir()
           and identity.locked_shadow(pending.account), "Partial identity not safely retained")
-    second = read_box(command("create", "--resume", pending_id, code=3, contains="box creation incomplete"))
+    second = identity_stage(resume=pending_id)
     b = verify_identity(second, gid)
     check(second.uid == before.pw_uid and second.gid == before.pw_gid,
           "Resume recreated an already allocated identity")

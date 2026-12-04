@@ -58,10 +58,10 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P06 — Desktop Mullvad coexistence
 
 **Status:** ACTIVE  
-**Evidence:** P05 verified F/L/U/V and closed. P06 native socket mark, owned exact-tuple host transport guard, live vendor mark/priority discovery, route/source validation and scoped conntrack cleanup implemented; real coexistence verification pending.
+**Evidence:** P05 verified F/L/U/V and closed. P06 native socket mark, owned exact-tuple host transport guard, live vendor mark/priority discovery, route/source validation and scoped conntrack cleanup implemented. [CI 49](https://github.com/Neb963/agy-box-cli/actions/runs/47265207118) passed F/L/U on `7a4428c49337463c3bd1f98651d83cd6d6dd2059` with actual kernel/PTY modeled desktop firewall transitions, independent transport, ordinary host denial and cleanup. Latest candidate `0e0b0141204fd7f103bae3168cabfd41aff330fc` uses kernel-reserved source port; [CI 50](https://github.com/Neb963/agy-box-cli/actions/runs/47266110956) and [V 10](https://github.com/Neb963/agy-box-cli/actions/runs/47266110951) pending completion. Official daemon states not yet qualified.
 
-- [ ] Integrate encrypted host transport, probe actual route/marks, safe manager-owned exception when needed, correct source selection and cleanup.
-- [ ] retain desktop protections.
+- [x] Integrate encrypted host transport, probe actual route/marks, safe manager-owned exception when needed, correct source selection and cleanup.
+- [ ] Retain desktop protections; complete actual daemon and latest candidate qualification.
 
 **Required checks:** F/L; V combined execution/network-coexistence suite with actual WireGuard and representative host firewall transitions; use actual available Mullvad daemon states without credentials where feasible. Actual authenticated desktop/provider states O. NET-04, EXEC-01/02 portions.
 

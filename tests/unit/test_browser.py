@@ -19,18 +19,23 @@ class BrowserTests(unittest.TestCase):
 
 
     def test_explicit_native_provider_success_required(self):
-        value = {"name": browser.HISTOGRAM, "count": 1, "sum": 0,
-                 "buckets": [{"low": 0, "high": 1, "count": 1}]}
-        self.assertTrue(browser.histogram_success(value))
-        self.assertFalse(browser.histogram_success(
-            {"name": browser.HISTOGRAM, "count": 0, "sum": 0, "buckets": []}))
-        for invalid in (
-            None, {"name": "other", "count": 1},
-            dict(value, buckets=[{"low": 1, "high": 2, "count": 1}], sum=1),
-            dict(value, buckets=[{"low": 0, "high": 1, "count": 1},
-                                 {"low": 2, "high": 3, "count": 1}], count=2, sum=2),
-        ):
+        def event(value, name=browser.HISTOGRAM):
+            return {"name": "HistogramSample", "cat": browser.TRACE_CATEGORY,
+                    "args": {"chrome_histogram_sample": {"name": name, "sample": value}}}
+        self.assertTrue(browser.histogram_success({"traceEvents": [event(0)]}))
+        self.assertFalse(browser.histogram_success({"traceEvents": [event(0, "other.metric")]}))
+        self.assertFalse(browser.histogram_success({"traceEvents": []}))
+        for invalid in (None, {}, {"traceEvents": [event(1)]},
+                        {"traceEvents": [event(0), event(2)]}):
             with self.subTest(invalid=invalid), self.assertRaises(StateError):
                 browser.histogram_success(invalid)
-        self.assertIn("--remote-debugging-pipe", browser.arguments([]))
-        self.assertFalse(any("remote-debugging-port" in arg for arg in browser.arguments([])))
+        self.assertTrue(browser.histogram_success({"traceEvents": [
+            {"name": "HistogramSample", "cat": browser.TRACE_CATEGORY,
+             "args": {"chrome_histogram_sample.name_hash": str(browser.HISTOGRAM_HASH),
+                      "chrome_histogram_sample.sample": 0}}]}))
+        self.assertEqual(browser.trace_configuration("/private/metric")["trace_config"]["histogram_names"],
+                         [browser.HISTOGRAM])
+        self.assertFalse(any("remote-debugging" in arg or "automation" in arg
+                             for arg in browser.arguments([])))
+        with self.assertRaises(StateError):
+            browser.arguments(["https://example.com/"])

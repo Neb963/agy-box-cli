@@ -295,11 +295,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/read":
             (root/"received-cookie").write_text(self.headers.get("Cookie",""))
             self.send_response(200)
+        elif self.path.startswith("/webdriver-"):
+            (root/"webdriver-status").write_text(self.path.removeprefix("/webdriver-"))
+            self.send_response(200)
+            self.end_headers()
+            return
         else:
             self.send_response(200)
         self.send_header("Content-Type","text/html")
         self.end_headers()
-        self.wfile.write(("<title>AGY native preview</title>"+value).encode())
+        self.wfile.write(("<title>AGY native preview</title>"+value+
+                          "<script>fetch('/webdriver-'+navigator.webdriver)</script>").encode())
         if self.path == "/set": (root/"preview-set").touch()
 http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
 """
@@ -341,6 +347,9 @@ def finish_browser(box, password, who, page):
         marker = "preview-set" if page == "set" else "received-cookie"
         wait_for(lambda: runtime_file(box, marker).exists(), "Actual Chromium loopback preview failed", 25)
         wait_for(lambda: native_sandbox(box), "Native Chromium renderer sandbox not observable", 25)
+        wait_for(lambda: runtime_file(box, "webdriver-status").exists(), "Normal browser page script not observed", 15)
+        check(runtime_file(box, "webdriver-status").read_text() == "false",
+              "Normal browser reported automation-controlled mode")
         if page == "read":
             check(COOKIE + "=" + box.account in runtime_file(box, marker).read_text(),
                   "Chromium did not decrypt and return its persisted cookie")

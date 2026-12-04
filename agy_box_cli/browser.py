@@ -6,15 +6,16 @@ item; the native provider owns its collection creation/unlock prompt.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import pwd
 import secrets
-import selectors
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -26,15 +27,14 @@ from .state import StateError
 BIN = "/usr/bin/chromium-browser"
 WRAPPER_DIR = "/usr/libexec/agy-box-cli/bin"
 FLAGS = ("--ozone-platform=wayland", "--password-store=gnome-libsecret",
-         "--disable-gpu", "--remote-debugging-pipe")
+         "--disable-gpu")
 # Chromium 158 FreedesktopSecretKeyProvider::FinalizeSuccess records enum 0.
-# The private anonymous pipe is owned only by the box launcher and Chromium.
-# Never use a debug TCP listener, inspect pages, or request credential data.
+# Use native, single-metric startup tracing, not DevTools or automation.
 HISTOGRAM = "OSCrypt.FreedesktopSecretKeyProvider.InitStatus"
-EXEC_NATIVE = ("import os,sys; "
-               "a,b=int(sys.argv[1]),int(sys.argv[2]); "
-               "os.dup2(a,3,inheritable=True); os.dup2(b,4,inheritable=True); "
-               "os.execv(sys.argv[3],sys.argv[3:])")
+HISTOGRAM_HASH = int.from_bytes(hashlib.md5(HISTOGRAM.encode(), usedforsecurity=False).digest()[:8], "big")
+TRACE_CATEGORY = "disabled-by-default-histogram_samples"
+TRACE_SECONDS = 12
+TRACE_LIMIT = 1024 * 1024
 
 
 def arguments(urls):
@@ -47,8 +47,9 @@ def arguments(urls):
             url = urlsplit(value)
         except ValueError:
             raise StateError("Chromium accepts only optional HTTP(S) URLs") from None
-        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
-            raise StateError("Chromium accepts only optional HTTP(S) URLs; use the browser for login")
+        if (url.scheme not in ("http", "https") or url.hostname not in ("localhost", "127.0.0.1", "::1")
+                or url.username or url.password):
+            raise StateError("Only optional loopback preview URLs may be passed; paste other URLs into Chromium")
     return (BIN, *FLAGS, *urls)
 
 
@@ -119,114 +120,121 @@ def _stop(process):
             process.wait(timeout=5)
 
 
-def histogram_success(value):
+def trace_configuration(result):
+    return {"startup_duration": TRACE_SECONDS, "result_file": str(result),
+            "trace_config": {"record_mode": "record-until-full",
+                             "included_categories": [TRACE_CATEGORY],
+                             "excluded_categories": ["*"],
+                             "histogram_names": [HISTOGRAM],
+                             "trace_buffer_size_in_kb": 256}}
+
+
+def _metric_sample(args):
+    # Perfetto's legacy JSON export uses nested or dotted track-event args.
+    # Require the exact native metric name/hash as well as an integer sample.
+    if not isinstance(args, dict):
+        return None
+    data = args.get("chrome_histogram_sample", args)
+    if not isinstance(data, dict):
+        return None
+    name = data.get("name", data.get("histogram_name", args.get("chrome_histogram_sample.name")))
+    name_hash = data.get("name_hash", args.get("chrome_histogram_sample.name_hash"))
+    sample = data.get("sample", args.get("chrome_histogram_sample.sample"))
+    if name != HISTOGRAM:
+        try:
+            number = int(name_hash)
+        except (ValueError, TypeError):
+            return None
+        if number != HISTOGRAM_HASH:
+            return None
+    if type(sample) is not int:
+        raise StateError("Invalid Chromium secure-key trace sample")
+    return sample
+
+
+def histogram_success(trace):
     """Only Chromium's explicit provider-success enum certifies readiness."""
-    if not isinstance(value, dict) or value.get("name") != HISTOGRAM:
-        raise StateError("Chromium secure-key metric unavailable")
-    count = value.get("count")
-    buckets = value.get("buckets")
-    if type(count) is not int or count < 0 or not isinstance(buckets, list):
-        raise StateError("Invalid Chromium secure-key metric")
-    if count == 0:
+    if not isinstance(trace, dict) or not isinstance(trace.get("traceEvents"), list):
+        raise StateError("Invalid Chromium secure-key trace")
+    samples = []
+    for event in trace["traceEvents"]:
+        if (isinstance(event, dict) and event.get("name") == "HistogramSample"
+                and TRACE_CATEGORY in str(event.get("cat", "")).split(",")):
+            value = _metric_sample(event.get("args"))
+            if value is not None:
+                samples.append(value)
+    if not samples:
         return False
-    if (len(buckets) != 1 or buckets[0].get("low") != 0
-            or buckets[0].get("high") != 1 or buckets[0].get("count") != count
-            or value.get("sum") != 0):
+    if any(value != 0 for value in samples):
         raise StateError("Chromium native secret-key provider reported failure; refusing fallback")
     return True
 
 
-def _observe(process, provider, request, response):
-    """Query only one native UMA histogram over Chromium's private pipe."""
-    deadline = time.monotonic() + 40
+def _trace_ready(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_size > TRACE_LIMIT or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077):
+            raise StateError("Unsafe Chromium secure-key trace")
+        raw = stream.read(TRACE_LIMIT + 1)
+    if len(raw) > TRACE_LIMIT:
+        raise StateError("Chromium secure-key trace exceeded bounds")
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return False  # Native trace may still be completing its write.
+    return histogram_success(value)
+
+
+def _observe(process, provider, result):
+    deadline = time.monotonic() + TRACE_SECONDS + 25
     check_at = time.monotonic() + 5
-    pending = b""
-    ident = 0
     verified = False
-    os.set_blocking(response, False)
-    with selectors.DefaultSelector() as selector:
-        selector.register(response, selectors.EVENT_READ)
-        while process.poll() is None:
-            if time.monotonic() >= check_at:
+    while process.poll() is None:
+        if time.monotonic() >= check_at:
+            credentials.verify_local(*provider)
+            credentials.require_unlocked()
+            check_at = time.monotonic() + 5
+        if not verified:
+            if _trace_ready(result):
                 credentials.verify_local(*provider)
                 credentials.require_unlocked()
-                check_at = time.monotonic() + 5
-            if verified:
-                # The native pipe's EOF closes Chromium. Retain the private
-                # endpoints until exit but issue no other debugging requests.
-                time.sleep(0.25)
-                continue
-            if time.monotonic() >= deadline:
+                result.unlink()
+                verified = True
+                print("Chromium: native libsecret backend confirmed.", flush=True)
+            elif time.monotonic() >= deadline:
                 raise StateError("Chromium did not confirm the native libsecret backend")
-            ident += 1
-            query = {"id": ident, "method": "Browser.getHistogram",
-                     "params": {"name": HISTOGRAM, "delta": False}}
-            os.write(request, json.dumps(query, separators=(",", ":")).encode() + b"\0")
-            next_query = min(deadline, time.monotonic() + 2)
-            answered = False
-            while time.monotonic() < next_query and process.poll() is None:
-                events = selector.select(max(0, next_query - time.monotonic()))
-                if not events:
-                    break
-                data = os.read(response, 4096)
-                if not data:
-                    raise StateError("Chromium secure-key metric pipe closed")
-                pending += data
-                if len(pending) > 65536:
-                    raise StateError("Chromium secure-key metric exceeded bounds")
-                while b"\0" in pending:
-                    raw, pending = pending.split(b"\0", 1)
-                    try:
-                        reply = json.loads(raw)
-                    except (ValueError, UnicodeError):
-                        raise StateError("Invalid Chromium secure-key metric response") from None
-                    if not isinstance(reply, dict) or reply.get("id") != ident:
-                        continue
-                    answered = True
-                    # An unknown histogram is normal until key initialization.
-                    if "error" in reply:
-                        break
-                    if histogram_success(reply.get("result", {}).get("histogram")):
-                        credentials.verify_local(*provider)
-                        credentials.require_unlocked()
-                        verified = True
-                        print("Chromium: native libsecret backend confirmed.", flush=True)
-                    break
-                if answered:
-                    break
-            if not verified:
-                time.sleep(0.3)
+        time.sleep(0.25)
     if not verified:
         raise StateError("Chromium exited before confirming its secure backend")
     return process.wait()
 
 
 def _start_native(args, env, provider):
-    # Chromium's native DevTools pipe uses fds 3 and 4. A same-UID fixed
-    # exec shim receives exactly the two child endpoints; no port, socket
-    # path, external service, or root-controlled browser session is created.
-    child_read, parent_write = os.pipe()
-    parent_read, child_write = os.pipe()
-    process = None
-    try:
-        try:
-            process = subprocess.Popen(
-                [sys.executable, "-I", "-c", EXEC_NATIVE,
-                 str(child_read), str(child_write), *args],
-                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                pass_fds=(child_read, child_write), close_fds=True, umask=0o077)
-        finally:
-            os.close(child_read)
-            os.close(child_write)
-        return _observe(process, provider, parent_write, parent_read)
-    finally:
-        try:
-            if process is not None:
+    # Exactly one non-secret metric, no debug endpoint, page access, URL
+    # logging or automation flags. Native trace and config are transient in
+    # the box's own mode-0700 runtime, and removed after checking.
+    with tempfile.TemporaryDirectory(prefix="browser-keycheck-", dir=env["XDG_RUNTIME_DIR"]) as directory:
+        config = Path(directory) / "config.json"
+        result = Path(directory) / "metric.json"
+        fd = os.open(config, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(trace_configuration(result), stream)
+        native = (args[0], "--trace-config-file=" + str(config),
+                  "--trace-startup-format=json", *args[1:])
+        print("Chromium: checking native key provider; wait for confirmation before entering credentials.", flush=True)
+        with subprocess.Popen(native, env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              close_fds=True, umask=0o077) as process:
+            try:
+                return _observe(process, provider, result)
+            finally:
                 _stop(process)
-        finally:
-            os.close(parent_write)
-            os.close(parent_read)
 
 
 def launch(urls):

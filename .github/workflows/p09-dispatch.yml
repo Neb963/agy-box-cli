@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Request exact main Fedora desktop guest (correct Fedora KWin RPM)
+      - name: Request exact main Fedora desktop guest (native non-automation metric)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -125,6 +125,21 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                           b"Setup incomplete", b"Resolver SELinux policy: ERROR",
                           b"GITHUB_SOURCE: ERROR", b"KDE_WAYLAND: ERROR")
             print("Synthetic installer failure categories:", [x.decode() for x in categories if x in output], flush=True)
+            codes = re.findall(rb"Native operation refused \((manager [a-z-]+|qualified RPM transaction|native command), exit (-?[0-9]+)\)", output)
+            print("Synthetic installer native exit codes:", [(a.decode(), int(b)) for a, b in codes], flush=True)
+            if b"manager setup-status" in output and Path("/usr/bin/agy-box-cli").is_file():
+                probe = subprocess.run(["/usr/bin/agy-box-cli", "setup-status"],
+                                       capture_output=True, timeout=20)
+                print("Independent root setup-status exit:", probe.returncode, flush=True)
+                # No traceback text or command output; only fixed exception
+                # categories and manager module line numbers.
+                locations = re.findall(rb'File "[^"\n]*/agy_box_cli/([a-z_]+\.py)", line ([0-9]+)', probe.stderr)
+                print("Manager failure locations:", [(a.decode(), int(b)) for a, b in locations], flush=True)
+                print("Manager failure categories:", [x.decode() for x in
+                      (b"Invalid management audit action", b"Protected state or native account resources unavailable",
+                       b"Management directory must have mode 0700", b"Untrusted management directory",
+                       b"PermissionError", b"ModuleNotFoundError", b"AttributeError", b"ImportError")
+                      if x in probe.stderr], flush=True)
         check(sent == len(prompts), f"Installer {action} missed prompt {sent}/{len(prompts)} (exit={result})")
         check(result == expected, f"Installer {action} returned {result}, expected {expected}")
         check(not any(item in output for item in hidden), "Private input appeared in installer transcript")

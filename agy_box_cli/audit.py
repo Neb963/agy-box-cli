@@ -11,7 +11,7 @@ from .config import validate_box_id
 
 ACTIONS = frozenset(("init", "create", "list", "relays", "open", "desktop-open",
                      "config", "conversations", "copy", "auth", "stop", "delete",
-                     "doctor", "agy-binary", "launcher"))
+                     "doctor", "setup-status", "agy-binary", "launcher"))
 _current = ContextVar("management_audit", default=None)
 
 

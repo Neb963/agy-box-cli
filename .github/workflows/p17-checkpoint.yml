@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: p17 # fixed actual sudo transaction and credential diagnostics
+      suite: p17 # installed setup-status audit and private paste regression

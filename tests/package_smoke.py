@@ -1,5 +1,6 @@
 """Installed RPM checks on a disposable Fedora userspace or booted guest only."""
 
+import json
 import os
 import pty
 import select
@@ -66,6 +67,24 @@ def main():
             "Installed entry point lost interpreter isolation")
     require(not CONFIG.exists() and not CONFIG.is_symlink(),
             "Refusing to overwrite existing configuration")
+    if release_number == "3":
+        # The installed CLI must handle pristine state without a config, and
+        # refuse ordinary users before reading any protected setup data.
+        result = subprocess.run([CLI, "setup-status"], capture_output=True, timeout=15)
+        require(result.returncode == 0,
+                "Pristine installed setup-status failed (exit=" + str(result.returncode) + ")")
+        status = json.loads(result.stdout)
+        require(status["initialized"] is False and status["boxes"] == []
+                and status["wireguard"] == "missing" and status["operator"] is None,
+                "Pristine setup state incorrect")
+        result = subprocess.run([CLI, "setup-status", "--check"], capture_output=True, timeout=30)
+        require(result.returncode == 3 and json.loads(result.stdout)["ready"] is False,
+                "Uninitialized setup was reported ready")
+        result = subprocess.run([CLI, "setup-status"], user=65534, group=65534,
+                                extra_groups=[], capture_output=True, timeout=15)
+        require(result.returncode == 3 and not result.stdout,
+                "Unprivileged setup-status disclosed protected state")
+        print("PASS: installed setup-status pristine state, readiness refusal and unprivileged denial")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         root.chmod(0o755)

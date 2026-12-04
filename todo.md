@@ -8,4 +8,4 @@
 - [ ] Run required F/L/U and combined enforcing Fedora devtools/credential V; resolve failures and record exact-SHA evidence.
 - [ ] Close P13; real account/provider acceptance remains O.
 
-[CI 96](https://github.com/Neb963/agy-box-cli/actions/runs/47374171280) F (73), identity L and installed RPM U passed at `088c743a430c3578117e9228a4d41c71268af39d`. Network L in progress; [V23 devtools](https://github.com/Neb963/agy-box-cli/actions/runs/47374201969) running at the same SHA. Next: inspect actual job logs, resolve native failures, verify full workload and clean up one-shot dispatch workflow. No phase completion claim.
+[CI 96](https://github.com/Neb963/agy-box-cli/actions/runs/47374171280) all four F (73)/L/U jobs passed at `088c743a430c3578117e9228a4d41c71268af39d`. Ubuntu AppArmor independently denies nested network namespace creation; actual Podman qualification is mandatory in V, not counted as passed in L. [V23 devtools](https://github.com/Neb963/agy-box-cli/actions/runs/47374201969) running at the same SHA. Next: inspect actual job logs, resolve native failures, verify full workload and clean up one-shot dispatch workflow. No phase completion claim.

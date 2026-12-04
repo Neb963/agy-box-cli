@@ -366,8 +366,11 @@ def uninstall():
         config = management._read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
         active, creating = management._all_records()
         retired = records()
-        if creating:
-            raise StateError("Complete or delete published incomplete creations before package removal")
+        if set(creating) - set(active):
+            raise StateError("Resume unpublished identity allocation before package removal; no data was erased")
+        for box_id, intent in creating.items():
+            if config is None or check_box_identity(intent, config.project_gid) != active[box_id]:
+                raise StateError("Resume interrupted creation publication before package removal")
         if config is None and (active or retired):
             raise StateError("Canonical installation missing; refusing package removal")
         if config is not None:
@@ -419,8 +422,11 @@ def reinstall_locked(config):
         raise StateError("Repeat incomplete package removal before reinitializing")
     management._verify_operator_group(config)
     active, creating = management._all_records()
-    if creating:
-        raise StateError("Unexpected incomplete creation after package removal")
+    if set(creating) - set(active):
+        raise StateError("Unexpected unpublished creation after package removal")
+    for box_id, intent in creating.items():
+        if check_box_identity(intent, config.project_gid) != active[box_id]:
+            raise StateError("Interrupted creation publication must be recovered")
     for box in active.values():
         _verify_active(box, config)
         _stopped(box)

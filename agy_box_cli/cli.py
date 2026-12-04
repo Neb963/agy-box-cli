@@ -23,8 +23,10 @@ def parser():
     commands = cli.add_subparsers(dest="command")
     init = commands.add_parser("init", help="Initialize infrastructure")
     init.add_argument("--operator", help="Designated local administrator account")
-    init.add_argument("--workspace", default="/srv/projects")
-    init.add_argument("--wireguard", metavar="FILE", help="Import a private declarative WireGuard configuration")
+    init.add_argument("--workspace", help="Workspace (defaults to saved configuration or /srv/projects)")
+    wg = init.add_mutually_exclusive_group()
+    wg.add_argument("--wireguard", metavar="FILE", help="Import a private declarative WireGuard configuration")
+    wg.add_argument("--wireguard-stdin", action="store_true", help="Read one private configuration from a pipe")
     init.add_argument("--dns-address", action="append", help="Alternative numeric IPv4 DoT upstream (repeatable)")
     init.add_argument("--dns-name", help="Alternative DoT TLS authentication hostname")
     init.add_argument("--approve-workspace", action="store_true",
@@ -34,7 +36,11 @@ def parser():
     create = commands.add_parser("create", help="Create a box identity")
     for option in ("name", "color", "relay", "workdir", "resume"):
         create.add_argument("--" + option)
-    commands.add_parser("list", help="List boxes")
+    create.add_argument("--confirm", action="store_true", help="Confirm explicit relay correction during resume")
+    listing = commands.add_parser("list", help="List boxes")
+    listing.add_argument("--json", action="store_true", help="Machine-readable nonsecret box selection data")
+    setup = commands.add_parser("setup-status", help="Installation readiness and recovery state")
+    setup.add_argument("--check", action="store_true", help="Check native prerequisites and GitHub source authorization")
     commands.add_parser("relays", help="List supported exit relays")
     for name, description in (
         ("open", "Open a box terminal"),
@@ -104,7 +110,13 @@ def dispatch(cli, args):
     try:
         if args.command == "desktop-open":
             from .display import open_desktop
-            open_desktop(args.box)
+            from .config import validate_box_id
+            try:
+                reference = validate_box_id(args.box)
+            except ConfigError:
+                from .menu import local_reference
+                reference = local_reference(args.box)
+            open_desktop(reference)
             return 0
         if args.command == "open":
             from .authorization import LAUNCHER
@@ -122,7 +134,8 @@ def dispatch(cli, args):
             try:
                 box_id = validate_box_id(args.box)
             except ConfigError:
-                raise StateError("Use immutable box ID for passwordless open, or sudo agy-box-cli open NAME") from None
+                from .menu import local_reference
+                box_id = local_reference(args.box)
             os.execv("/usr/bin/sudo", ("sudo", "-n", "--", LAUNCHER, "open", box_id))
         if args.command == "delete":
             from . import lifecycle
@@ -168,6 +181,12 @@ def dispatch(cli, args):
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):
                 print(f"{relay.id}\t{relay.hostname}")
             return 0
+        if args.command == "setup-status":
+            import json
+            from .setup_state import status
+            result = status(check=args.check)
+            print(json.dumps(result, ensure_ascii=True))
+            return 0 if not args.check or result["ready"] else 3
         if args.command in ("init", "create", "list", "config", "doctor", "stop", "auth", "conversations"):
             from . import management
             if args.command == "init":
@@ -184,6 +203,13 @@ def dispatch(cli, args):
                     from .identity import operator_account
                     from .wireguard import read_import
                     tunnel = read_import(args.wireguard, operator_account(operator).pw_uid)
+                elif args.wireguard_stdin:
+                    management._root()
+                    from .wireguard import parse_tunnel
+                    from .config import MAX_CONFIG_BYTES
+                    if sys.stdin.isatty():
+                        raise ConfigError("Use the installer for private paste, or pipe one configuration")
+                    tunnel = parse_tunnel(sys.stdin.buffer.read(MAX_CONFIG_BYTES + 1))
                 management.initialize(operator, args.workspace, args.approve_workspace,
                                       args.repair_existing)
                 if tunnel is not None or dns is not None:
@@ -202,10 +228,16 @@ def dispatch(cli, args):
                 return 0
             if args.command == "create":
                 if args.resume is None and sys.stdin.isatty() and sys.stdout.isatty():
-                    for field in ("name", "color", "relay"):
-                        if getattr(args, field) is None:
-                            setattr(args, field, input(field + ": ").strip())
-                box = management.create(args.name, args.color, args.relay, args.workdir, args.resume)
+                    from .menu import pick_relay
+                    from .colors import select
+                    if args.name is None:
+                        args.name = input("Box name: ").strip()
+                    if args.color is None:
+                        args.color = select(used={b.color for b, _ in management.list_boxes()})
+                    if args.relay is None:
+                        args.relay = pick_relay()
+                box = management.create(args.name, args.color, args.relay, args.workdir, args.resume,
+                                        confirm=args.confirm)
                 print(f"{box.id}: box provisioned. Do not use ordinary gh auth logout; it may revoke the shared credential.")
                 return 0
             if args.command == "auth":
@@ -245,6 +277,13 @@ def dispatch(cli, args):
                 print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIALS\tDETAIL\tACTION")
                 for box, status in management.diagnose(args.box, extra=True):
                     print("\t".join((box.id, box.relay, *status, action(status))))
+                return 0
+            if args.command == "list" and args.json:
+                import json
+                print(json.dumps([dict(id=box.id, name=box.name, color=box.color,
+                                       relay=box.relay, provisioning=state, runtime=observed[0])
+                                  for box, state, observed in management.list_boxes(network=True)],
+                                 ensure_ascii=True))
                 return 0
             print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDETAIL\tPROVISIONING")
             for box, state, status in management.list_boxes(network=True):

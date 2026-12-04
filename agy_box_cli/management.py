@@ -109,10 +109,15 @@ def ensure_initialized():
 def initialize(operator_name, workspace, approved, repair_existing):
     _root()
     operator = operator_account(validate_operator(operator_name))
-    request = InitRequest(operator.pw_name, operator.pw_uid, workspace, approved, repair_existing)
     with mutation_lock():
         existing = _read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
         pending = _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True)
+        # An omitted workspace resumes the previously approved transaction.
+        if workspace is None:
+            workspace = (pending or existing).workspace_root if pending or existing else "/srv/projects"
+            if pending is not None and not approved and not repair_existing:
+                approved, repair_existing = pending.approved, pending.repair_existing
+        request = InitRequest(operator.pw_name, operator.pw_uid, workspace, approved, repair_existing)
         if existing is not None and (
             existing.operator, existing.operator_uid, existing.workspace_root
         ) != (request.operator, request.operator_uid, request.workspace_root):
@@ -129,6 +134,9 @@ def initialize(operator_name, workspace, approved, repair_existing):
             _verify_operator_group(existing)
             install_authorization(existing)
             verify_workdir(existing, workspace)
+            from .host_guard import refresh, running_systemd
+            if running_systemd():
+                refresh()
             return existing
         if pending is None:
             preflight_workspace(request, operator, existing.project_gid if existing else None)
@@ -151,6 +159,9 @@ def initialize(operator_name, workspace, approved, repair_existing):
         verify_workdir(config, workspace)
         install_authorization(config)
         _write(CONFIG_DIR, CONFIG_NAME, config)
+        from .host_guard import refresh, running_systemd
+        if running_systemd():
+            refresh()
         _remove(STATE_DIR, INIT_PENDING)
         return config
 
@@ -208,7 +219,7 @@ def _assign(request, *, require_tunnel=False):
 
 
 def _create_identity_locked(config, name=None, color=None, relay=None, workdir=None, resume=None,
-                            *, require_tunnel=False):
+                            *, require_tunnel=False, confirm=False):
     """Allocate and publish infrastructure, retaining the durable create intent.
 
     The public creation transaction clears the intent only after GitHub
@@ -218,16 +229,32 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
     records, pending = _all_records()
     if resume is not None:
         box_id = validate_box_id(resume)
-        if any(value is not None for value in (name, color, relay, workdir)):
-            raise ConfigError("--resume cannot be combined with creation fields")
+        if any(value is not None for value in (name, color, workdir)) or (relay is not None and not confirm):
+            raise ConfigError("Resume accepts only an explicitly confirmed relay correction")
         from .lifecycle import require_available
         require_available(box_id)
         request = pending.get(box_id)
         if request is None:
             raise StateError("No recoverable creation intent for that ID")
+        if relay is not None:
+            # Validate the new assignment before stopping anything; publish the
+            # intent before the new box record. Only relay fields can change.
+            selected = _assign(replace(request, relay=relay, relay_hostname="",
+                                       relay_endpoint=""), require_tunnel=True)
+            _unique(selected, records, pending)
+            if box_id in records:
+                previous = records[box_id]
+                if check_box_identity(previous, config.project_gid) != previous:
+                    raise StateError("Published identity differs from recoverable creation intent")
+                from .execution import stop_locked
+                stop_locked(previous)
+            _write(STATE_DIR, _pending_name(box_id), selected)
+            request = selected
     else:
-        if None in (name, color, relay):
-            raise ConfigError("Create requires --name, --color and --relay")
+        if None in (name, relay):
+            raise ConfigError("Create requires --name and --relay")
+        from .colors import choose_default, normalize
+        color = choose_default({box.color for box in (*records.values(), *pending.values())}) if color is None else normalize(color)
         box_id = secrets.token_hex(8)
         request = BoxRequest(box_id, name, color, relay, workdir or config.workspace_root)
         from .lifecycle import record as retirement_record
@@ -265,9 +292,13 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
             box = check_box_identity(request, config.project_gid)
             if records[box_id] != box:
                 previous = records[box_id]
-                if (previous.relay_endpoint or previous.relay_hostname
-                        or replace(box, relay_endpoint="", relay_hostname="") != previous):
+                if replace(box, relay=previous.relay, relay_endpoint=previous.relay_endpoint,
+                           relay_hostname=previous.relay_hostname) != previous:
                     raise StateError("Published identity differs from recoverable creation intent")
+                # A relay-only discrepancy can arise only between durable intent
+                # and publication. Recheck that the old runtime is fully stopped.
+                from .lifecycle import _stopped
+                _stopped(previous)
                 _write(BOX_DIR, box_id + ".toml", box)
         else:
             box = reserve_box_identity(request, config.project_gid)
@@ -290,7 +321,7 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
     return box
 
 
-def create(name=None, color=None, relay=None, workdir=None, resume=None):
+def create(name=None, color=None, relay=None, workdir=None, resume=None, *, confirm=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
@@ -298,7 +329,7 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
         from . import github
         require_clear()
         box = _create_identity_locked(config, name, color, relay, workdir, resume,
-                                      require_tunnel=True)
+                                      require_tunnel=True, confirm=confirm)
         try:
             github.provision_locked(box, config)
             _remove(STATE_DIR, _pending_name(box.id))
@@ -354,6 +385,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
             raise StateError("Interrupted execution operation; run stop or copy --recover before configuring")
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")
+        from .colors import normalize
+        color = normalize(color) if color is not None else None
         changes = {key: value for key, value in
                    (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
                    if value is not None}

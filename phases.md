@@ -17,8 +17,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P02 — Persistent identities and workspace
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** Pending F/L/U.
 
 - [ ] Provision dedicated UID/GID and subordinate ranges, private home, shared workspace permissions, clean state, rollback/incomplete creation.
 - [ ] validate privileged entry arguments and install fixed authorization. Implement relevant `init`, `create`, `list`, config and ownership helpers.

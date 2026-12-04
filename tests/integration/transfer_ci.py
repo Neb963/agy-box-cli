@@ -494,12 +494,14 @@ def btrfs_suite(cfg, a, b):
     # Phase P12 requires Btrfs where the real runner supports it. The
     # actual kernel mount is probed, not simulated; unsupported runners
     # retain the explicitly assigned P14 guest check.
+    required = "ID=fedora" in Path("/etc/os-release").read_text().splitlines()
     filesystems = Path("/proc/filesystems").read_text().split()
     if "btrfs" not in filesystems:
         subprocess.run(["/usr/sbin/modprobe", "btrfs"], capture_output=True, timeout=15)
         filesystems = Path("/proc/filesystems").read_text().split()
     if "btrfs" not in filesystems:
-        print("DEFERRED: runner kernel does not expose Btrfs; P14 Fedora guest", flush=True)
+        check(not required, "Required Fedora Btrfs kernel support missing")
+        print("DEFERRED: runner kernel does not expose Btrfs; required in Fedora guest", flush=True)
         return
     check(shutil.which("mkfs.btrfs") is not None, "Btrfs runner missing required mkfs.btrfs")
     with tempfile.TemporaryDirectory(prefix="agy-p12-btrfs-") as temporary:
@@ -514,7 +516,8 @@ def btrfs_suite(cfg, a, b):
         result = subprocess.run(["/usr/bin/mount", "-o", "loop", str(image), str(mount)],
                                 capture_output=True, timeout=20)
         if result.returncode:
-            print("DEFERRED: runner cannot mount disposable Btrfs loop filesystem; P14 Fedora guest", flush=True)
+            check(not required, "Required Fedora Btrfs loop mount failed")
+            print("DEFERRED: runner cannot mount disposable Btrfs loop filesystem; required in Fedora guest", flush=True)
             return
         try:
             check(subprocess.check_output(["/usr/bin/findmnt", "-n", "-o", "FSTYPE", "--target", str(mount)]).strip() == b"btrfs",

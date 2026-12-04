@@ -5,13 +5,25 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle ]]
+[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle || $2 == upgrade ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
 (cd "$candidate" && sha256sum -c agy-box-cli.rpm.sha256)
 rpm_digest=$(sha256sum "$candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
 [[ $rpm_digest =~ ^[0-9a-f]{64}$ ]]
+baseline_sha=f132070a8280a06d0da605b75edfc0b3b73d086b
+baseline_digest=-
+if [[ $suite == upgrade ]]; then
+  test "$#" = 3
+  baseline=$(realpath "$3")
+  (cd "$baseline" && sha256sum -c agy-box-cli.rpm.sha256)
+  baseline_digest=$(sha256sum "$baseline/agy-box-cli.rpm" | cut -d ' ' -f1)
+  [[ $baseline_digest =~ ^[0-9a-f]{64}$ && $baseline_digest != "$rpm_digest" ]]
+  echo "Upgrade baseline: commit=$baseline_sha rpm_sha256=$baseline_digest"
+else
+  test "$#" = 2
+fi
 tmp=$(mktemp -d)
 pid=
 acl_changed=
@@ -153,6 +165,10 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
+if [[ $suite == upgrade ]]; then
+  ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/baseline.rpm' \
+    < "$baseline/agy-box-cli.rpm"
+fi
 if [[ $suite == coexistence ]]; then
   # Pin the official immutable desktop RPM and verify its detached signature.
   # It is a test-only dependency, never installed on an operator host.
@@ -168,14 +184,14 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle ]]; then
+if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle || $suite == upgrade ]]; then
   for path in "$repo"/tests/integration/*.py "$repo"/tests/integration/*.c; do
     file=$(basename "$path")
     [[ $file =~ ^[a-z0-9_]+\.(py|c)$ ]]
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$path"
   done
 fi
-ssh_guest 1800 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'GUEST'
+ssh_guest 1800 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite' '$baseline_sha' '$baseline_digest'" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
 test "$ID" = fedora && test "$VERSION_ID" = 43
@@ -187,13 +203,22 @@ python3 --version
 rpm -q kernel-core systemd python3 selinux-policy-targeted
 rpm=/home/fedora/agy-box-cli-ci/candidate.rpm
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
+initial_rpm=$rpm
+initial_sha=$1
+initial_release=2
+if [[ $3 == upgrade ]]; then
+  initial_rpm=/home/fedora/agy-box-cli-ci/baseline.rpm
+  initial_sha=$4
+  initial_release=1
+  printf '%s  %s\n' "$5" "$initial_rpm" | sha256sum --check
+fi
 start=$SECONDS
-timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install "$rpm"
+timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install "$initial_rpm"
 echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
-AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
-if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle ]]; then
+AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$initial_sha" "$initial_release"
+if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle || $3 == upgrade ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip btrfs-progs
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
@@ -220,16 +245,23 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $
     rpm -q podman passt crun fuse-overlayfs container-selinux
     export AGY_BOX_DEVTOOLS_CI=1
   fi
-  if [[ $3 == lifecycle ]]; then
+  if [[ $3 == lifecycle || $3 == upgrade ]]; then
     export AGY_BOX_LIFECYCLE_CI=1
   fi
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
-  echo "PASS: real network and DNS suite on Fedora enforcing guest"
-  if [[ $3 == lifecycle ]]; then
-    AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --prepare-reboot
+  if [[ $3 == upgrade ]]; then
+    echo "PASS: previous RPM prepared real two-box state and native retired identities"
+    AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --upgrade "$rpm" "$1" "$2"
+  else
+    echo "PASS: real network and DNS suite on Fedora enforcing guest"
+    if [[ $3 == lifecycle ]]; then
+      AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --prepare-reboot
+    fi
   fi
 fi
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "2.$1.fc43"
+printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
 echo "guest_package_tests_seconds=$((SECONDS-start))"
@@ -258,7 +290,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "1.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "2.$1.fc43"
 if [[ $3 == desktop ]]; then
   test "$(cat /etc/hostname)" = agy-ci-fedora
   test "$(hostname)" = agy-ci-fedora

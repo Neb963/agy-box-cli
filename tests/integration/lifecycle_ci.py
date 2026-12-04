@@ -559,6 +559,132 @@ lifecycle.uninstall()
         fixture.cmd("/usr/bin/update-ca-trust")
 
 
+def upgrade(rpm_path, candidate_sha, candidate_digest):
+    """Actual upgrade from the P15 RPM with protected data and live workloads.
+
+    The baseline is built from the independently verified P15 source revision.
+    The target is the exact same RPM as the full candidate's other V jobs.
+    """
+    from agy_box_cli import gateway, host_guard
+    baseline_sha = "f132070a8280a06d0da605b75edfc0b3b73d086b"
+    check(len(candidate_sha) == 40 and all(c in "0123456789abcdef" for c in candidate_sha)
+          and len(candidate_digest) == 64 and digest(rpm_path) == candidate_digest,
+          "Upgrade candidate identity or bytes mismatch")
+    old_release = "1." + baseline_sha + ".fc43"
+    new_release = "2." + candidate_sha + ".fc43"
+    check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == old_release,
+          "Upgrade did not start with the actual P15 RPM")
+    check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,
+          "Upgrade input has wrong RPM release")
+    cfg = management.ensure_initialized()
+    active, pending = management._all_records()
+    check(not pending and len(active) == 2, "Unexpected upgrade box population")
+    beta = next(box for box in active.values() if box.relay == "se-got-wg-002")
+    other = next(box for box in active.values() if box.id != beta.id)
+    boxes = (beta, other)
+    retired = list(lifecycle.records().values())
+    check({entry.decision for entry in retired} == {"retain", "purge"},
+          "Missing retired identity upgrade fixtures")
+    fixture, Session, credential, github = fixture_modules()
+    REBOOT_DIR.mkdir(mode=0o700)
+    peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=True)
+    credential["pam_fixture"]()
+    sessions = []
+    try:
+        sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
+                         open_persisted(Session, cfg, other, credential, github)))
+        pids = []
+        for box, session in zip(boxes, sessions):
+            session.run("from pathlib import Path; (Path.home()/'p14-reboot-data').write_text('persistent synthetic data')")
+            pids.append(detached(session, box))
+        before = fingerprints(cfg, boxes, retired)
+        stable = {path: value for path, value in before.items() if "/keyrings/" not in path}
+        legacy = legacy_fixture(cfg)
+        lock = Path(RUNTIME_DIR) / "mutation.lock"
+        lock_identity = (lock.stat().st_dev, lock.stat().st_ino)
+        authorization = digest(SUDO_RULE)
+        operator = pwd.getpwnam(cfg.operator)
+        launchers = {str(Path(operator.pw_dir) / ".local/share" / relative): digest(
+            Path(operator.pw_dir) / ".local/share" / relative)
+            for box in boxes for relative in desktop.render(box.id, box.name, box.color)}
+        namespace = {box.id: os.stat("/run/netns/agy-box-cli-" + box.id).st_ino for box in boxes}
+        units = {box.id: {unit: info["MainPID"] for unit, info in execution.units(box)}
+                 for box in boxes}
+        exits = {box.id: activation.observation(box).address for box in boxes}
+        check(len(set(exits.values())) == 2, "Baseline boxes lack distinct exits")
+        check(lifecycle.uninstall_state() is None, "Baseline already retiring")
+        host_guard.verify()
+        # Real RPM transaction, no downgrade, --force or fake uninstall hook.
+        command(RPM, "-U", str(rpm_path), timeout=180)
+        check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == new_release,
+              "Native RPM upgrade did not install the candidate")
+        command(RPM, "-V", "agy-box-cli")
+        check(digest(rpm_path) == candidate_digest and lifecycle.uninstall_state() is None,
+              "Upgrade modified candidate or executed retirement")
+        check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity and digest(SUDO_RULE) == authorization,
+              "Upgrade replaced mutation lock or launcher authorization")
+        check(all(digest(path) == old for path, old in launchers.items()),
+              "Upgrade replaced existing desktop launchers")
+        verify_fingerprints(stable)
+        verify_fingerprints(legacy)
+        host_guard.verify()
+        for entry in retired:
+            reserved(cfg, entry.box, retained=entry.decision == "retain")
+        for box, session, pid in zip(boxes, sessions, pids):
+            check(management.load_box(box.id) == box and identity.check_box_identity(box, cfg.project_gid) == box,
+                  "Upgrade changed active identity")
+            check(Path(f"/proc/{pid}").exists() and execution.cgroup(box.id) in Path(f"/proc/{pid}/cgroup").read_text(),
+                  "Upgrade stopped a live detached workload")
+            check(os.stat("/run/netns/agy-box-cli-" + box.id).st_ino == namespace[box.id]
+                  and {unit: info["MainPID"] for unit, info in execution.units(box)} == units[box.id],
+                  "Upgrade replaced live namespace or service")
+            session.run(github["CLIENT"] + "\nverify(1)", timeout=35)
+            output = cli("doctor", box.id).stdout
+            row = next(line.split("\t") for line in output.splitlines() if line.startswith(box.id + "\t"))
+            check(row[2:5] == ["RUNNING", "ONLINE", exits[box.id]] and row[7] == "yes",
+                  "Installed candidate doctor misreported upgraded runtime")
+        print("PASS: actual P15-to-candidate RPM upgrade, live services and detached workloads, "
+              "distinct exits, protected state/ownership, authorization, legacy and numeric reservations unchanged",
+              flush=True)
+        for box, session in zip(boxes, sessions):
+            cli("stop", box.id)
+            session.close()
+            no_runtime(box)
+        sessions.clear()
+        # A fresh process launches the installed candidate, not an already
+        # imported baseline Python module. Native collections unlock normally.
+        sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
+                         open_persisted(Session, cfg, other, credential, github)))
+        check_shell = runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["check_shell"]
+        for box, session in zip(boxes, sessions):
+            expected = fixture.EXIT_B if box.relay == "se-got-wg-002" else fixture.EXIT_A
+            check_shell(session, cfg, expected, fixture.TARGET, fixture.PORT)
+            cli("stop", box.id)
+            no_runtime(box)
+        verify_fingerprints(stable)
+        verify_fingerprints(legacy)
+        host_guard.verify()
+        print("PASS: fresh candidate launches after upgrade, actual isolated network and private credential "
+              "reopen, clean owned stop and preserved data", flush=True)
+    finally:
+        for box in boxes:
+            if management.load_box(box.id, optional=True) is not None:
+                management.stop(box.id)
+        for session in sessions:
+            session.close()
+        credential["remove_pam_fixture"]()
+        fixture.terminate(peer)
+        if fixture.OUTER in gateway._links():
+            fixture.ipcmd("link", "delete", fixture.OUTER)
+        if os.path.lexists("/run/netns/" + fixture.PEER):
+            fixture.ipcmd("netns", "delete", fixture.PEER)
+        anchor = Path("/etc/pki/ca-trust/source/anchors/agy-ci.crt")
+        check(anchor.read_bytes() == (REBOOT_DIR / "peer/ca.crt").read_bytes(),
+              "Unexpected test CA replacement")
+        anchor.unlink()
+        fixture.cmd("/usr/bin/update-ca-trust")
+
+
 if __name__ == "__main__":
     check(os.environ.get("AGY_BOX_CI") == "1" and os.environ.get("AGY_BOX_LIFECYCLE_CI") == "1"
           and os.geteuid() == 0, "Disposable Fedora lifecycle checkpoint only")
@@ -566,5 +692,7 @@ if __name__ == "__main__":
         prepare_reboot()
     elif len(sys.argv) == 3 and sys.argv[1] == "--reboot":
         reboot(Path(sys.argv[2]))
+    elif len(sys.argv) == 5 and sys.argv[1] == "--upgrade":
+        upgrade(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
     else:
-        raise SystemExit("Select prepare-reboot or reboot with exact installed candidate")
+        raise SystemExit("Select prepare-reboot, reboot or upgrade with exact candidate")

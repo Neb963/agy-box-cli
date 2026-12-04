@@ -184,6 +184,7 @@ permanently deletes only the verified private home. Both modes preserve shared
 projects, the shared GitHub credential, and primary/subordinate UID and GID
 reservations. Retired IDs cannot launch. Repeat the saved decision to recover
 an interrupted deletion. A retained box may later be purged by immutable ID.
+Install a newer verified RPM with sudo dnf upgrade ./agy-box-cli.rpm after saving work and stopping boxes. An upgrade does not perform retirement.
 Final RPM erase preserves homes, configuration, numeric reservations and legacy
 resources, but removes owned runtime and launch authorization. After reinstall,
 run init with the original operator and workspace, without repair flags, before

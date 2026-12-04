@@ -56,6 +56,13 @@ class GitHubTests(unittest.TestCase):
         native = (b"github.com:\n    git_protocol: https\n    users:\n"
                   b"        synthetic-ci:\n    user: synthetic-ci\n")
         self.assertTrue(github.known_host_document(native, self.account.login))
+        for empty in (b' ""', b" ''", b" {}", b" null"):
+            self.assertTrue(github.known_host_document(
+                native.replace(b"synthetic-ci:\n", b"synthetic-ci:" + empty + b"\n"),
+                self.account.login))
+        self.assertFalse(github.known_host_document(
+            native.replace(b"        synthetic-ci:", b"    synthetic-ci:"),
+            self.account.login))
         for invalid in (native + b"    oauth_token: synthetic\n",
                         raw + b"other: host\n", native.replace(b"https", b"ssh"),
                         native.replace(b"synthetic-ci", b"other")):

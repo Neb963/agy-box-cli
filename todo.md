@@ -10,3 +10,5 @@
 Next: inspect exact candidate F/L/U. CI 79 fast failed because the prior checkpoint expected auth refresh to be unavailable; corrected test to require root and no mutation. Production P10 is implemented, new real adapter/Git tests unverified. P09 regression identities explicitly use only the lower-level identity stage in fixtures, never a public production bypass.
 
 CI 80 F and identity L passed; correct a fixture namespace collision between the existing P09 keyring value and P10 synthetic access-token function before final qualification.
+
+CI 80 U reached native secure provisioning, then refused the gh-reserialized single-account config on refresh. Use native block YAML and strictly allow native empty-entry scalar forms. CI 81 superseded for this production fix.

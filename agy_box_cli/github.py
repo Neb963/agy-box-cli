@@ -233,28 +233,48 @@ def read_payload(raw):
 
 
 def host_document(login):
-    # JSON is a YAML subset; emit only these known non-secret fields.
-    return (json.dumps({HOST: {"git_protocol": "https", "users": {login_name(login): None},
-                               "user": login}}, indent=2) + "\n").encode()
+    # Use gh's native block-style YAML so its config writer cannot turn our
+    # generated document into an unfamiliar flow-style representation.
+    scalar = json.dumps(login_name(login))
+    return (f"github.com:\n    git_protocol: https\n    users:\n"
+            f"        {scalar}:\n    user: {scalar}\n").encode()
 
 
 def known_host_document(raw, login):
-    # The manager's canonical representation, or gh's native serialization
-    # of exactly that one account. Refuse unrelated user-managed host config.
-    if raw == host_document(login):
-        return True
+    # Only the single account and the known nonsecret scalar fields. gh
+    # versions can serialize empty user entries as null, {}, or empty strings.
+    login_name(login)
     try:
-        rows = [line for line in raw.decode("utf-8").splitlines() if line.strip()]
+        # Accept the previous canonical JSON representation too, but compare
+        # the complete structure, not a subset of its fields.
+        if raw.lstrip().startswith(b"{"):
+            return json.loads(raw) == {
+                HOST: {"git_protocol": "https", "users": {login: None}, "user": login}
+            }
+        rows = [line.rstrip() for line in raw.decode("utf-8").splitlines() if line.strip()]
         if len(rows) != 5 or rows[0] != HOST + ":":
             return False
-        # gh versions use two or four spaces; allow only the known scalar
-        # and empty user entry, not arbitrary YAML constructs.
-        scalar = r'(?:"' + re.escape(login) + r'"|\'' + re.escape(login) + r'\'|' + re.escape(login) + r')'
-        return (sum(bool(re.fullmatch(r" +git_protocol: https", row)) for row in rows) == 1
-                and sum(bool(re.fullmatch(r" +user: " + scalar, row)) for row in rows) == 1
-                and sum(bool(re.fullmatch(r" +users:", row)) for row in rows) == 1
-                and sum(bool(re.fullmatch(r" +" + scalar + r":(?: \{\}| null)?", row)) for row in rows) == 1)
-    except UnicodeError:
+        scalar = r'(?:"' + re.escape(login) + r'"|\x27' + re.escape(login) + r'\x27|' + re.escape(login) + r')'
+        for width in (2, 4):
+            indent = " " * width
+            nested = indent * 2
+            fields = {
+                "protocol": re.compile(indent + r"git_protocol: https"),
+                "user": re.compile(indent + r"user: " + scalar),
+                "users": re.compile(indent + r"users:"),
+                "entry": re.compile(nested + scalar + r":(?: \{\}| null| \"\"| \x27\x27)?"),
+            }
+            matched = []
+            for row in rows[1:]:
+                kinds = [key for key, pattern in fields.items() if pattern.fullmatch(row)]
+                if len(kinds) != 1:
+                    break
+                matched.append(kinds[0])
+            if (len(matched) == 4 and set(matched) == set(fields)
+                    and matched.index("entry") == matched.index("users") + 1):
+                return True
+        return False
+    except (ValueError, UnicodeError):
         return False
 
 

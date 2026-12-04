@@ -28,3 +28,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - V run 4: cloud-init's unnecessary hostname update intermittently returns a recoverable warning (exit 2), preventing verification. Use `preserve_hostname: true` and no local-hostname metadata for disposable guests; keep cloud-init status a strict prerequisite and report detailed status.
 
 - V run 5: Fedora 43 systemd under SELinux enforcing rejected bind-mounting its inaccessible socket over the host resolved varlink socket (226/NAMESPACE). Mask the containing runtime directory in the private mount namespace, not individual sockets; preserve the distro resolv.conf symlink target with the managed local-resolver bind. Prove the real native NSS and both host socket denials rather than infer success from mount syntax.
+
+- V run 6: a private tmpfs of resolved's runtime directory mounted, but systemd could not create the missing stub-resolv.conf child under enforcing SELinux. Prepopulate a trusted root-owned directory with both supported local stub files and bind that entire directory read-only; no child mount creation or host IPC socket mounts required.

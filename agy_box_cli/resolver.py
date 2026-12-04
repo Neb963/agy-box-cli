@@ -5,6 +5,7 @@ import ipaddress as ip
 import os
 from pathlib import Path
 import re
+import stat
 import time
 
 from .config import (CONFIG_DIR, RUNTIME_DIR, MAX_CONFIG_BYTES, ConfigError,
@@ -96,26 +97,69 @@ def _filename(record, suffix):
     return "net-dns-" + record.id + "-" + suffix
 
 
+def _resolved_path(record):
+    return RUNTIME_DIR + "/" + _filename(record, "resolved")
+
+
+def _prepare_resolved(record):
+    """Populate the bind source before mount setup; it contains no host IPC."""
+    name = _filename(record, "resolved")
+    with open_trusted_directory(RUNTIME_DIR) as parent:
+        try:
+            os.mkdir(name, 0o755, dir_fd=parent)
+        except FileExistsError:
+            pass
+        else:
+            # mkdir's mode is subject to the caller's umask.
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                os.fchown(fd, 0, 0)
+                os.fchmod(fd, 0o755)
+            finally:
+                os.close(fd)
+            os.fsync(parent)
+    with open_trusted_directory(_resolved_path(record), private=False) as fd:
+        info = os.fstat(fd)
+        if info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
+            raise StateError("Invalid private resolver overlay directory")
+        if set(os.listdir(fd)) - {"stub-resolv.conf", "resolv.conf"}:
+            raise StateError("Unexpected private resolver overlay contents")
+        for name in ("stub-resolv.conf", "resolv.conf"):
+            atomic_write(fd, name, RESOLV, mode=0o644)
+
+
+def _verify_resolved(record):
+    with open_trusted_directory(_resolved_path(record), private=False) as fd:
+        info = os.fstat(fd)
+        if (info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o755
+                or set(os.listdir(fd)) != {"stub-resolv.conf", "resolv.conf"}):
+            raise StateError("Invalid private resolver overlay")
+        for name in ("stub-resolv.conf", "resolv.conf"):
+            if read_private_file(fd, name, MAX_CONFIG_BYTES, mode=0o644) != RESOLV:
+                raise StateError("Invalid private resolver stub")
+
+
 def mount_properties(record, *, unbound=False):
     """Use identically for trusted probes and later ordinary execution."""
-    # Hide the entire host resolver runtime, rather than bind-mounting over
-    # its individual sockets (denied by Fedora systemd/SELinux). Resolve the
-    # distro stub symlink before the private tmpfs hides its target.
-    resolv_target = os.path.realpath("/etc/resolv.conf")
-    if resolv_target.startswith("/run/systemd/resolve/"):
-        if resolv_target not in ("/run/systemd/resolve/stub-resolv.conf",
-                                 "/run/systemd/resolve/resolv.conf"):
-            raise StateError("Unsupported systemd resolver stub pathname")
-    else:
-        resolv_target = "/etc/resolv.conf"
-    binds = [RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":" + resolv_target,
+    # Mount a prepopulated directory, not an inaccessible socket or an empty
+    # tmpfs requiring a new child mountpoint. Fedora enforcing rejects both.
+    _verify_resolved(record)
+    resolved = _resolved_path(record)
+    target = os.path.realpath("/etc/resolv.conf")
+    binds = [resolved + ":/run/systemd/resolve",
              RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf"]
+    if target.startswith("/run/systemd/resolve/"):
+        if target not in ("/run/systemd/resolve/stub-resolv.conf",
+                          "/run/systemd/resolve/resolv.conf"):
+            raise StateError("Unsupported systemd resolver stub pathname")
+        # The existing /etc/resolv.conf symlink now resolves into our directory.
+    else:
+        binds.append(resolved + "/stub-resolv.conf:/etc/resolv.conf")
     if unbound:
         # Unbound's native MAC profile expects its standard config pathname.
         # Only the private service mount is changed, never the host file.
         binds.append(RUNTIME_DIR + "/" + _filename(record, "unbound.conf") + ":/etc/unbound/unbound.conf")
-    return ("--property=TemporaryFileSystem=/run/systemd/resolve:ro,nodev,nosuid,noexec,mode=0755",
-            "--property=BindReadOnlyPaths=" + " ".join(binds),
+    return ("--property=BindReadOnlyPaths=" + " ".join(binds),
             "--property=InaccessiblePaths=" + " ".join(MASKED),
             "--property=PrivateMounts=yes")
 
@@ -160,8 +204,8 @@ def start(record, upstream):
     path = RUNTIME_DIR + "/" + _filename(record, "unbound.conf")
     with open_trusted_directory(RUNTIME_DIR) as fd:
         atomic_write(fd, _filename(record, "unbound.conf"), config, mode=0o644)
-        atomic_write(fd, _filename(record, "resolv.conf"), RESOLV, mode=0o644)
         atomic_write(fd, _filename(record, "nsswitch.conf"), NSS, mode=0o644)
+    _prepare_resolved(record)
     run_tool(Tool.UNBOUND_CHECKCONF, (path,))
     run_tool(Tool.SYSTEMD_RUN, (
         "--quiet", "--unit=" + _unit(record), "--description=" + _description(record),
@@ -197,3 +241,20 @@ def stop(record):
                 remove_private_file(fd, _filename(record, suffix), mode=mode)
             except FileNotFoundError:
                 pass
+    try:
+        with open_trusted_directory(_resolved_path(record), private=False) as fd:
+            info = os.fstat(fd)
+            if info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
+                raise StateError("Invalid private resolver overlay directory")
+            if set(os.listdir(fd)) - {"stub-resolv.conf", "resolv.conf"}:
+                raise StateError("Unexpected private resolver overlay contents")
+            for name in ("stub-resolv.conf", "resolv.conf"):
+                try:
+                    remove_private_file(fd, name, mode=0o644)
+                except FileNotFoundError:
+                    pass
+        with open_trusted_directory(RUNTIME_DIR) as parent:
+            os.rmdir(_filename(record, "resolved"), dir_fd=parent)
+            os.fsync(parent)
+    except FileNotFoundError:
+        pass

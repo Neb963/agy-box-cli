@@ -38,7 +38,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P04 — Relay selection, DNS and activation
 
 **Status:** ACTIVE  
-**Evidence:** [CI run 32](https://github.com/Neb963/agy-box-cli/actions/runs/47255667554) on `593b190449c4b41b52ec0970af5e482ae6c254ff`: F 35, U and both L jobs passed, including real TLS/NSS and transparent path/exit, collision, fault and recovery assertions. [V run 5](https://github.com/Neb963/agy-box-cli/actions/runs/47255667577) passed enforcing guest RPM smoke and P03 networking, but resolver socket masking failed at systemd NAMESPACE setup; full V remains required.
+**Evidence:** [CI run 33](https://github.com/Neb963/agy-box-cli/actions/runs/47256057888) on `cda1a9c6b1db698db9ee2e066ed51e42407a1213`: F 35/U/both L passed. [V run 6](https://github.com/Neb963/agy-box-cli/actions/runs/47256057970) passed enforcing guest RPM smoke and P03 networking; systemd could not create a new stub mountpoint within the masked resolved directory. Full V remains required.
 
 - [ ] Relay selection/catalog and numeric endpoint persistence.
 - [ ] per-box Unbound/DoT, NSS/mount configuration, trusted transparent-path checks, duplicate observation handling, offline activation, exit reassignment and status.

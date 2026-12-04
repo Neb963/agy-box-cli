@@ -1,11 +1,12 @@
 # Current work
 
-**Active phase:** P13 — Rootless development tooling.
+**Active phase:** none; P13 — Rootless development tooling COMPLETE.
 
-- [x] Configure native local rootless Podman with per-box defaults and systemd delegation; package required helpers. Preserve private runtime, UID maps and host user-manager denial.
-- [x] Actual synthetic TLS registry pull/build/run with default pasta and host-mode namespace checks, local publication and distinct exits; inspect processes/cgroups.
-- [x] Implement verification of container DNS, tunnel-loss denial, detached survival and stop/reopen cleanup; validate shared-project UID/GID/ACL and scoped SELinux labeling.
-- [ ] Run required F/L/U and combined enforcing Fedora devtools/credential V; resolve failures and record exact-SHA evidence.
-- [ ] Close P13; real account/provider acceptance remains O.
+- [x] Native rootless Podman and per-box defaults; actual pull/build/run, UID/GID mappings, delegated cgroups, DNS/assigned exits, shared local ports and authorized shared SELinux labeling.
+- [x] Cross-tab exec and detached survival, tunnel-loss fail-closed, owned stop/reopen and independent packet/endpoint observations.
+- [x] Ordinary npm/pip/Git and private native credential regression; earlier transfer/Btrfs recovery.
+- [x] Exact F/L/U/V qualification and temporary dispatch cleanup.
 
-[CI 102](https://github.com/Neb963/agy-box-cli/actions/runs/47385409264) F (77), identity L and installed U passed at `0fe0c150f6d8059b49ff3a06e64c9a799fef3644`; network L in progress. [V28](https://github.com/Neb963/agy-box-cli/actions/runs/47382253035) passed native pull/build/run, UID/GID/cgroup/namespace, DNS/assigned exits, shared keep-id/:z and detached listener but failed cross-tab cgroup migration. V29 failed before boot during installed credential alias check despite immediately preceding persistent secure reads; parallel U passed. Next qualify bounded read-only metadata retry with unchanged provider and mandatory unlocked result, plus native inherited service cgroups and full combined Fedora suite. No phase completion claim.
+[CI 103](https://github.com/Neb963/agy-box-cli/actions/runs/47386054739) all four jobs passed (F: 78). [V30](https://github.com/Neb963/agy-box-cli/actions/runs/47386090251) full devtools/credential suite passed on booted SELinux-enforcing Fedora 43 at `32a8ecf759488c844b42d74715eb50ad956871bd`; RPM SHA-256 `2188c5ab9be8494de4943ba98a08f246daad72d7e620bf879e24bd8dd6fd4423`. Real authorized GitHub/provider/workstation acceptance remains O; no automated P13 blocker.
+
+**Next eligible:** P14 — Removal and recovery (PENDING). Start only on next operator instruction. Follow the durable exclusion rules and existing transfer recovery, complete retain/purge and UID/subuid reservation, safe deletion and lifecycle/reboot/uninstall preservation; run mandated F/L and V lifecycle/Btrfs/reboot/package removal-reinstall checks.

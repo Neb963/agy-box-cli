@@ -346,8 +346,7 @@ def keyring_items(login):
 
 
 def verify_secure(account, token, env, provider, runner=quiet):
-    credentials.verify_local(*provider)
-    credentials.require_unlocked()
+    native_provider(env, provider, prompt=False)
     # gh's installed secure-storage-only read bypasses config/environment.
     # Check both its per-user and active slots, with persistent collection
     # paths independently observed through Secret Service metadata.
@@ -368,17 +367,32 @@ def verify_secure(account, token, env, provider, runner=quiet):
     credentials.verify_local(*provider)
 
 
+def native_collection_state(provider):
+    # GNOME Keyring can transiently return an absent default alias even
+    # immediately after a successful persistent credential read. Retry only
+    # read-only metadata, never a secret operation or owner mismatch.
+    for attempt in range(3):
+        credentials.verify_local(*provider)
+        state = credentials.collection_status()
+        credentials.verify_local(*provider)
+        if state not in ("UNAVAILABLE", "UNINITIALIZED") or attempt == 2:
+            return state
+        time.sleep(0.15 * (attempt + 1))
+
+
 def native_provider(env, provider, *, prompt=True):
-    credentials.verify_local(*provider)
-    if credentials.collection_status() != "UNLOCKED" and prompt:
+    state = native_collection_state(provider)
+    if state != "UNLOCKED" and prompt:
         # The existing P09 readiness path invokes only the native GCR
         # collection dialog; neither manager nor gh handles its password.
         from . import browser, display
         display.verify_local()
         if browser.verify_provider(env) != provider:
             raise StateError("Private credential provider changed during unlock")
-    credentials.require_unlocked()
-    credentials.verify_local(*provider)
+        state = native_collection_state(provider)
+    if state != "UNLOCKED":
+        raise StateError("Persistent private credential collection is " + state.lower()
+                         + "; initialize or unlock it with the native provider")
 
 
 def permanent_dir(env):
@@ -471,8 +485,7 @@ def provision_local(account, token, provider, *, runner=quiet, prompt=True):
         final = dict(env, GH_CONFIG_DIR=str(target))
         verify_secure(account, token, final, provider, runner)
         configure_git(account, final, token, runner)
-        credentials.verify_local(*provider)
-        credentials.require_unlocked()
+        native_provider(final, provider, prompt=False)
 
 
 def remove_local(login, provider, *, runner=quiet, prompt=False):

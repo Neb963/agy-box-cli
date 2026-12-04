@@ -108,13 +108,13 @@ class GitHubTests(unittest.TestCase):
         def runner(args, env):
             return self.token + b"\n"
         with patch("agy_box_cli.credentials.verify_local"), \
-             patch("agy_box_cli.credentials.require_unlocked"), \
+             patch("agy_box_cli.credentials.collection_status", return_value="UNLOCKED"), \
              patch("agy_box_cli.github.keyring_items", return_value=(
                  ["/org/freedesktop/secrets/collection/session/1"], [])):
             with self.assertRaises(StateError):
                 github.verify_secure(self.account, self.token, {}, (1, 2), runner)
         with patch("agy_box_cli.credentials.verify_local"), \
-             patch("agy_box_cli.credentials.require_unlocked"):
+             patch("agy_box_cli.credentials.collection_status", return_value="UNLOCKED"):
             with self.assertRaises(StateError):
                 github.verify_secure(self.account, self.token, {}, (1, 2),
                                      lambda *args: b"another-token")
@@ -131,3 +131,30 @@ class GitHubTests(unittest.TestCase):
             with self.assertRaises(StateError):
                 github.keyring_items(self.account.login)
             self.assertEqual(bus.call_count, 3)
+
+    def test_collection_alias_retry_requires_same_provider_and_persistence(self):
+        for transient in ("UNINITIALIZED", "UNAVAILABLE"):
+            with self.subTest(transient=transient), \
+                 patch("agy_box_cli.github.time.sleep") as delay, \
+                 patch("agy_box_cli.credentials.verify_local") as owner, \
+                 patch("agy_box_cli.credentials.collection_status",
+                       side_effect=[transient, "UNLOCKED"]) as status:
+                github.native_provider({}, (1, 2), prompt=False)
+                self.assertEqual(status.call_count, 2)
+                self.assertEqual(owner.call_count, 4)
+                delay.assert_called_once_with(0.15)
+        for state, calls in (("UNINITIALIZED", 3), ("UNAVAILABLE", 3), ("LOCKED", 1)):
+            with self.subTest(state=state), \
+                 patch("agy_box_cli.github.time.sleep"), \
+                 patch("agy_box_cli.credentials.verify_local"), \
+                 patch("agy_box_cli.credentials.collection_status", return_value=state) as status:
+                with self.assertRaises(StateError):
+                    github.native_provider({}, (1, 2), prompt=False)
+                self.assertEqual(status.call_count, calls)
+        with patch("agy_box_cli.github.time.sleep"), \
+             patch("agy_box_cli.credentials.verify_local",
+                   side_effect=[None, StateError("owner changed")]), \
+             patch("agy_box_cli.credentials.collection_status", return_value="UNINITIALIZED") as status:
+            with self.assertRaisesRegex(StateError, "owner changed"):
+                github.native_provider({}, (1, 2), prompt=False)
+            status.assert_called_once()

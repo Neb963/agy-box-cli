@@ -348,8 +348,8 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
         fixture.ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "down")
         try:
             before = len(fixture.observe(directory))
-            work(sa, script, "offline", "alpha", timeout=125)
-            work(sb, script, "offline", "beta", timeout=125)
+            work(sa, script, "offline", "alpha", timeout=195)
+            work(sb, script, "offline", "beta", timeout=195)
             check(len(fixture.observe(directory)) == before,
                   "Tunnel loss allowed an alternate SOCKS destination")
         finally:

@@ -83,7 +83,7 @@ ACTIONS = {
     "TRANSPORT": "Inspect tunnel, relay and proxy availability; open BOX to retry",
     "PROXY": "Inspect assigned proxy worker; stop BOX and open to retry",
     "RESOLVER": "Authenticated DNS lookup failed; inspect assigned exit and DoT reachability; retry open",
-    "RESOLVER_DOMAIN": "Resolver SELinux domain invalid; run installation doctor; do not disable SELinux",
+    "RESOLVER_DOMAIN": "Resolver SELinux domain invalid; verify installation, stop BOX and reopen; do not disable SELinux",
     "RESOLVER_START": "Private resolver startup failed; run installation doctor and retry open",
     "CHECK_FAILED": "Exit verification unsuccessful; open BOX to retry safely",
     "WRONG_EXIT": "SAFETY: external path blocked; inspect assignment and explicitly correct relay",

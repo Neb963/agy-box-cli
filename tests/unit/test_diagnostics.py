@@ -1,9 +1,10 @@
 """Fixed diagnostic output and redacted correlated management events."""
+from contextlib import nullcontext
 import json
 import unittest
 from unittest.mock import patch
 
-from agy_box_cli import activation, audit, conversations, diagnostics
+from agy_box_cli import activation, audit, config, conversations, diagnostics, execution, management, lifecycle, credentials, github, agy_binary
 from agy_box_cli.state import StateError
 
 
@@ -40,3 +41,33 @@ class DiagnosticTests(unittest.TestCase):
                                 and "private synthetic" not in line for line in lines))
             self.assertIn("result=BLOCKED_WRONG_EXIT", lines[0])
             self.assertIn("result=ERROR", lines[1])
+
+    def test_invalid_resolver_does_not_start_metadata_worker(self):
+        box = config.Box("0123456789abcdef", "test", "#abcdef", "se-got-wg-001",
+                         "/srv/projects", 1001, 1002, 100000, 100000)
+        for detail in ("RESOLVER_DOMAIN", "RESOLVER_START", "ENFORCEMENT"):
+            observed = ("RUNNING", "OFFLINE", "45.67.89.11", "1", "1", "no", detail)
+            with self.subTest(detail=detail), \
+                 patch.object(management, "_root"), \
+                 patch.object(management, "mutation_lock", return_value=nullcontext()), \
+                 patch.object(management, "ensure_initialized"), \
+                 patch.object(management, "_all_records", return_value=({box.id: box}, {})), \
+                 patch.object(management, "_identity_status", return_value="OK"), \
+                 patch.object(management, "_network_status", return_value=observed), \
+                 patch.object(lifecycle, "records", return_value={}), \
+                 patch.object(audit, "identify"), \
+                 patch.object(agy_binary, "pending", return_value=None), \
+                 patch.object(execution, "excluded", return_value=False), \
+                 patch.object(execution.host_guard, "running_systemd", return_value=True), \
+                 patch.object(execution, "units", return_value=[]), \
+                 patch.object(credentials, "status", return_value="UNLOCKED"), \
+                 patch.object(github, "status", return_value="PROVISIONED"), \
+                 patch.object(activation, "diagnose"), \
+                 patch.object(execution, "inspect_locked") as inspect:
+                rows = management.diagnose(extra=True)
+                self.assertEqual(len(rows), 1)
+                row = rows[0][1]
+                self.assertEqual(row[:6], observed[:6])
+                self.assertEqual(row[6:9], ("NOT_CHECKED",) * 3)
+                self.assertEqual(row[-1], detail)
+                inspect.assert_not_called()

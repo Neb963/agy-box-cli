@@ -543,7 +543,12 @@ def diagnose(reference=None, *, extra=False):
                 credential_state = credentials.status(box, execution.units(box)) if execution.host_guard.running_systemd() else "STOPPED"
             except (StateError, OSError, RuntimeError, ValueError):
                 credential_state = "UNAVAILABLE"
-            extensions = box_checks(box, config, blocked=bool(problem)) if extra else ()
+            # Do not start a new metadata worker against a known invalid
+            # resolver runtime (including an old live RPM's mount sources).
+            # Its prepare() must reject stale or unexpected private config.
+            # Preserve the actual network failure and require stop/reopen.
+            unsafe_runtime = observed[-1] in ("RESOLVER_DOMAIN", "RESOLVER_START", "ENFORCEMENT")
+            extensions = box_checks(box, config, blocked=bool(problem) or unsafe_runtime) if extra else ()
             if extra and not problem and execution.excluded(box_id):
                 problem = "RECOVERY_PENDING"
             state = "ERROR" if problem else observed[0]

@@ -148,8 +148,13 @@ def cross_tab(tag, exit_address):
 def offline(tag):
     for name in ("p13-pasta", "p13-host"):
         command("exec", name, "/probe", "deny", "93.184.216.34", "18080", timeout=20)
-        command("exec", name, "/probe", "deny-dns", "p13-offline-" + name + "-" + tag + ".agy-ci.net",
-                timeout=25)
+        # The authenticated resolver now tolerates delayed TLS responses;
+        # libc and pasta may retry a failed lookup. Require a real negative
+        # getaddrinfo result within a finite budget, not process timeout.
+        start = time.monotonic()
+        command("exec", name, "/probe", "deny-dns", "p13-offline-" + name + "-" + tag + ".agy-ci.net.",
+                timeout=60)
+        print("Native container DNS denial:", name, round(time.monotonic() - start, 2), "s", flush=True)
     line(PORT, tag)
     line(HOST_PORT, "host-" + tag)
 

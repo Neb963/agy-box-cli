@@ -396,6 +396,22 @@ def p04(directory, a_user, b_user):
                             f"{EXIT_B} 45.67.89.12 se-got-wg-002"},
           "Unexpected HTTPS observations")
     print("PASS: authenticated TLS resolver + HTTPS exit check, actual NSS and local UDP/TCP DNS via both exits", flush=True)
+    # A fixture-only UID-specific rejection distinguishes an actual application
+    # path probe from a resolver-identity-only false positive. No manager rule
+    # is weakened or replaced.
+    with mutation_lock():
+        check(activation.diagnose(a_box).state == "ONLINE", "Healthy application UID check failed")
+        ns(a.link.namespace, NFT, "-f", "-", data=(
+            "table inet agy_ci_diagnostic {\n chain output { type filter hook output priority -150; policy accept;\n"
+            f" meta skuid {a_user.pw_uid} tcp dport 443 reject with tcp reset\n }}\n}}\n").encode())
+        try:
+            check(activation.diagnose(a_box).state != "ONLINE", "Doctor bypassed application UID rejection")
+            check(activation._runtime(BOX_A).gate_mode == "offline", "Failed application path remained enabled")
+            check(activation._runtime(BOX_B).gate_mode == "online", "Individual path failure blocked another box")
+        finally:
+            ns(a.link.namespace, NFT, "delete", "table", "inet", "agy_ci_diagnostic")
+    a = activate_box(a_box)
+    print("PASS: actual application UID diagnostic detects UID-specific path denial and never re-enables", flush=True)
     # New collision must not evict an existing healthy path.
     with mutation_lock():
         activation.stop_box(BOX_B)

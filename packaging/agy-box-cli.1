@@ -3,8 +3,93 @@
 agy-box-cli \- native isolated Antigravity CLI development identities
 .SH SYNOPSIS
 .B agy-box-cli
-.I COMMAND
-.RI [ ARGUMENTS ]
+.RI [ COMMAND " [" ARGUMENTS "]]"
+.SH INSTALLATION
+Install only a release-qualified RPM with an independently verified published
+checksum:
+.B sudo dnf install ./agy-box-cli.rpm
+.PP
+On Fedora 43 with KDE Wayland and SELinux enforcing, run
+.B sudo agy-box-cli init --operator USER --workspace PATH --wireguard FILE
+with a dedicated private WireGuard configuration owned by the administrator.
+Existing workspace permission changes require --approve-workspace; scoped
+recursive repair additionally requires --repair-existing. Alternative authenticated
+DoT requires both repeatable --dns-address IPv4 and --dns-name HOSTNAME.
+Initialize without the import only for staged setup. A valid imported tunnel
+is required for activation. The administrator must have an existing authorized
+GitHub CLI login and a verified local AGY installation. Promote the latter
+with the approved SHA-256 using agy-binary promote.
+.SH COMMANDS
+No arguments opens the interactive menu; a noninteractive invocation refuses.
+Run management commands with ordinary sudo. Passwordless open and desktop-open
+require the designated operator and immutable ID, not arbitrary commands.
+.TP
+.B create --name NAME --color COLOR --relay RELAY [--workdir PATH]
+Provision a locked dedicated identity and shortcut. Missing fields are prompted
+only on a terminal. Recover interrupted creation with create --resume ID.
+.TP
+.B list
+Display configured identities and separate runtime, network, last-observation
+IPv4, timestamps, enforcement-enabled and provisioning fields.
+.TP
+.B relays
+Show supported Mullvad exit relay IDs. Does not require sudo.
+.TP
+.B open ID
+Open an isolated terminal; desktop-open ID opens the native shortcut.
+.TP
+.B config BOX [--name NAME] [--color COLOR] [--relay RELAY] [--workdir PATH]
+Display or change metadata. Changing relay requires --confirm and stops the
+affected runtime before publishing the replacement.
+.TP
+.B conversations BOX
+Read-only conversation metadata.
+.TP
+.B copy SRC DST ID [--overwrite] [--allow-incomplete]
+Transfer selected conversations. Use copy --recover for interrupted transfers.
+.TP
+.B auth refresh BOX
+Refresh authorized GitHub provisioning.
+.TP
+.B stop BOX
+Stop owned runtime resources without deleting private data.
+.TP
+.B delete BOX
+Require an explicit retain/purge choice; noninteractive invocation requires
+the flags described below.
+.TP
+.B doctor [BOX]
+Check host and selected/all box layers. No automatic administrative repairs.
+.TP
+.B agy-binary promote --sha256 DIGEST
+Promote the verified administrator-local AGY. Rollback requires
+agy-binary rollback --sha256 DIGEST --compatible-state. Resume an interrupted
+transaction with agy-binary resume.
+.TP
+.B --help, --version
+Show command reference or installed manager version.
+.SH DIAGNOSTICS
+Runtime states are STOPPED, STARTING, RUNNING and ERROR. Connectivity is ONLINE
+only for a current successful bounded check, OFFLINE for known failure,
+UNVERIFIED otherwise. Last observation and verification epoch timestamps
+are separate from the enabled-path flag. Doctor checks an existing enabled
+path as the box UID in its actual namespace and mount view, and blocks an
+incorrect or colliding exit. It never re-enables a blocked path. Follow the
+reported corrective action, then explicitly retry. AGY version and metadata
+are queried offline under the box UID with a read-only home. Unknown is not
+verified. Inspect fixed-field local management events with
+.B sudo journalctl -t agy-box-cli
+without publishing private logs or credential material.
+.SH EXIT STATUS
+0: command completed (diagnostic rows may report failures).
+2: invalid syntax. 3: refusal or managed failure. A launched shell may return
+its own exit status.
+.SH MIGRATION
+Legacy resources are not adopted or removed. Stop old workloads separately,
+take private ownership-preserving backups and explicitly approve the selected
+workspace. Create fresh identities and authenticate normally. Never transplant
+legacy credentials or UID reservations. No automated legacy import is provided.
+See the installed README for procedures and limitations.
 .SH DESKTOP
 Use the AGY shortcut generated for each box. The shortcut opens a named
 Konsole profile in that box's native nested Wayland window. The administrator's
@@ -33,7 +118,7 @@ stops owned box processes and its nested display, preserving private home data.
 .SH MAINTENANCE
 Run
 .B agy-box-cli --help
-for the current command contract. See the installed README and SPEC for
+for the current command contract. See the installed README for
 administrator-local AGY promotion, compatible rollback and protected backup.
 Development packages are not release-qualified.
 

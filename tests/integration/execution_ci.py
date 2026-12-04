@@ -535,6 +535,22 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
         with mutation_lock(timeout=1):
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
+        # Installed CLI exercises both independent observations and offline
+        # metadata service without altering running workloads or private data.
+        def report(*args):
+            result = subprocess.run(["/usr/bin/agy-box-cli", *args], cwd="/",
+                                    capture_output=True, timeout=100)
+            check(result.returncode == 0, f"Installed {args[0]} failed: {result.stderr[-400:]!r}")
+            return result.stdout.decode().splitlines()
+        listed = next(row.split("\t") for row in report("list") if row.startswith(a.id + "\t"))
+        check(listed[3:6] == ["RUNNING", "UNVERIFIED", "45.67.89.11"],
+              "List misrepresented active runtime or historical exit")
+        checked = next(row.split("\t") for row in report("doctor", a.id) if row.startswith(a.id + "\t"))
+        check(checked[2:5] == ["RUNNING", "ONLINE", "45.67.89.11"] and checked[7] == "yes"
+              and checked[10] == "UNINITIALIZED", "Doctor misreported current application path or AGY metadata")
+        check(len(execution.units(a)) == 4 and not execution.excluded(a.id),
+              "Doctor left owned workers or an exclusion marker")
+        print("PASS: installed list and doctor distinguish current and historical exit, read-only AGY metadata, no residual worker", flush=True)
         baseline["rejected_update"](cfg)
         baseline["packages"](cfg, a, b, first=first, other=other)
         native_namespaces(second)

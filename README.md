@@ -4,11 +4,67 @@ A small, native Fedora CLI for managing persistent Antigravity CLI development i
 
 Target: Fedora 43 x86_64, KDE Plasma Wayland, SELinux enforcing. See [the specification](SPEC.md) for requirements, scope, and acceptance criteria.
 
-## Status
+## Status and installation
 
-P01–P06 identity, network, execution and desktop Mullvad coexistence foundations have passed development qualification, including installed execution and actual credential-free Mullvad lockdown on Fedora 43 with SELinux enforcing. P07 adds a private native D-Bus session and GNOME Keyring per active identity, with real encrypted storage and locked restart/unlock qualified in Linux and installed Fedora userspace. Authenticated provider/desktop states, graphical credential prompts and subsequent provisioning phases remain pending. Identities are locked, expired and non-login; the operator can launch only through the managed execution boundary. Development RPMs are CI fixtures, not releases. Do not install intermediate development commits.
+Development is tracked in [phases.md](phases.md). The implementation requires exact-candidate automated qualification and operator acceptance before release; intermediate CI RPMs are disposable test artifacts. Do not install them on the workstation. The software license remains an owner decision.
 
-The intended installation is one native RPM installation followed by `agy-box-cli init`. Exact commands and the manual will accompany a qualified package.
+Once a qualified release is available, download its RPM and trusted checksum manifest to a private directory. Verify the manifest against the published release evidence and check the exact RPM bytes with `sha256sum -c agy-box-cli.rpm.sha256`. Install the verified RPM with one native command:
+
+```sh
+sudo dnf install ./agy-box-cli.rpm
+```
+
+DNF resolves the native dependencies. The RPM supplies the CLI, manual, root-owned code and launcher, and host guard service. Installation does not create boxes, change the existing desktop profile, import a VPN key, start workloads or initialize AGY. Use the designated administrator's normal KDE Wayland session on Fedora 43 with SELinux enforcing.
+
+### First setup
+
+1. Obtain a dedicated Mullvad WireGuard configuration from the operator account, separate from the desktop client's key. Store it privately (mode 0600, owned by the administrator). Do not paste it into commands, logs or issue reports. Ensure the administrator's ordinary `gh auth status --hostname github.com` succeeds and that the credential reuse is authorized. Install and verify the administrator-local AGY using supported Google tooling as an ordinary user.
+2. Initialize the infrastructure using the selected canonical workspace and private configuration file (replace the filename with your own):
+
+   ```sh
+   sudo agy-box-cli init --operator "$USER" --workspace /srv/projects --wireguard "$HOME/.config/mullvad/agy-wireguard.conf"
+   ```
+
+   If the selected workspace exists and its root needs permission changes, add `--approve-workspace`; add `--repair-existing` only with explicit approval for one-time recursive repair of that exact tree. Repair never follows symlinks or nested mounts and refuses special or multiply linked files. Choose a directory whose ancestors allow box traversal. Default ACLs do not override restrictive modes imposed by programs; repeat scoped repair only when needed. The operator's numeric ACL grants access even before a new login picks up group membership. For staged setup, init without --wireguard initializes identities only; a valid dedicated import is required before creating or activating boxes. To replace the tunnel or DNS upstream, stop all managed runtimes first. The default authenticated DoT upstream can be explicitly changed using repeatable `--dns-address IPv4` and `--dns-name HOSTNAME`.
+3. Promote the trusted shared AGY executable from the administrator's `~/.local/bin/agy` using the digest and procedure below. Then list supported exit relays with `agy-box-cli relays` and select distinct relay IDs.
+4. Create each identity, for example:
+
+   ```sh
+   sudo agy-box-cli create --name Work --color '#3366CC' --relay RELAY_ID
+   sudo agy-box-cli list
+   sudo agy-box-cli doctor Work
+   ```
+
+   Replace RELAY_ID with a supported unused relay. Create provisions a dedicated locked user, private home, GitHub configuration and desktop shortcut; it does not create AGY conversation files. Use the native keyring prompt, not a plaintext fallback. If provisioning stops, use the displayed recovery instruction; never remove a transaction marker manually.
+
+5. Click the generated shortcut, or run `agy-box-cli open IMMUTABLE_ID` as the designated administrator. Normal immutable-ID launch is passwordless; configuration and other management actions require ordinary administrator sudo. Use `agy-box-cli` without arguments in an interactive terminal for the compact menu. No-argument noninteractive invocation refuses without changes.
+
+### Commands and diagnostics
+
+| Direct command (prefix management commands with `sudo`) | Purpose |
+| --- | --- |
+| `init [--operator USER] [--workspace PATH] [--wireguard FILE]` | Initialize or verify configuration; explicit workspace/DNS options above |
+| `create --name NAME --color '#RRGGBB' --relay RELAY [--workdir PATH]` | Provision; interactive missing fields are prompted |
+| `create --resume ID` | Resume interrupted identity creation |
+| `list` / `relays` | List identities / supported relay catalog (relays does not require sudo) |
+| `open ID` / `desktop-open ID` | Operator-only terminal / native graphical shortcut |
+| `config BOX [--name NAME] [--color COLOR] [--relay RELAY] [--workdir PATH]` | Show or modify metadata; relay reassignment requires `--confirm` and stops affected runtime |
+| `conversations BOX` | Read-only native conversation metadata |
+| `copy SRC DST ID [--overwrite] [--allow-incomplete]` / `copy --recover` | Explicit individual transfer and interrupted transaction recovery |
+| `auth refresh BOX` | Reprovision authorized GitHub credential |
+| `stop BOX` | Stop owned processes, display and network resources |
+| `delete BOX --retain` / `delete BOX --purge --confirm ID` | Explicit retirement decision; no destructive noninteractive default |
+| `doctor [BOX]` | Inspect host and selected/all box layers; fail closed on detected unsafe exit |
+| `agy-binary promote/rollback/resume` | Explicit shared executable maintenance (see below) |
+| `--help`, `--version`, `man agy-box-cli` | Reference |
+
+Management commands accept an immutable ID or unique display name; passwordless open and desktop launch require the immutable ID. The menu dispatches the same commands, with explicit confirmation for destructive choices. Exit 0 means the command completed (a diagnostic report can contain failures); 2 means invalid command syntax; 3 means refusal or managed failure. An interactive shell can return its own exit status.
+
+`list` separates runtime (STOPPED, STARTING, RUNNING, ERROR), connectivity (OFFLINE or UNVERIFIED for historical/unknown evidence), last observed public IPv4, verification/observation epoch timestamps, enabled path and provisioning state. Only a fresh bounded check in the current command can report ONLINE. `doctor` checks the actual application UID, namespace and private mounts for an already enabled path; it does not start a stopped box or re-enable a blocked path. It checks host guard, gateway, relay/proxy, resolver, observed exit, desktop Mullvad route, identity, workspace, display, credential service, GitHub provisioning and offline AGY version/metadata. PRESENT_UNVERIFIED and provisioned state are not proofs of a current graphical session or real account login. A detected incorrect/colliding exit blocks affected paths; explicitly correct the issue and reopen. Follow the layer-specific ACTION column; no automatic administrative repair is performed. Inspect local fixed-field management events with `sudo journalctl -t agy-box-cli`. Never publish raw native logs, provider configuration, tokens, authorization URLs or private data.
+
+### Migration from legacy agy-box
+
+The RPM and init do not adopt or remove legacy containers, users, home directories, configuration, VPN resources or workspaces. Save work and stop old workloads using their own documented controls. Take private backups preserving numeric ownership, modes, ACLs and SELinux labels before migration. Choose/approve the existing shared project root explicitly, import a separate dedicated key and create fresh managed identities. Authenticate through each application's supported native flow. Do not transplant legacy keyrings, tokens, browser profiles, UID reservations or arbitrary state into a new identity. For conversations already available in two native managed identities, use the supported stopped-runtime transfer below; other legacy data needs operator-approved, version-compatible manual migration, not an automatic import. Preserve legacy resources until the new candidate is accepted. Final removal of this RPM does not delete them.
 
 ## Development
 
@@ -18,12 +74,9 @@ The intended installation is one native RPM installation followed by `agy-box-cl
 - [CI guidelines](ci-guidelines.md)
 - [Project knowledge](memory.md) and [reusable lessons](learned.md)
 
-Use the active phase and GitHub Actions evidence to resume work. Development checkpoints are not release artifacts. The software license remains an owner decision.
+Use the active phase and exact-SHA GitHub Actions evidence to resume work. Development checkpoints are not release artifacts.
 
-Development behavior (CI only): `sudo agy-box-cli init --operator USER --workspace /srv/projects` creates a dedicated new workspace. For an existing workspace, `--approve-workspace` approves changing its root ACL/group; add `--repair-existing` to explicitly approve a one-time recursive repair of that selected tree. Repair never follows symlinks or nested mounts and refuses special or multiply linked files. Choose a directory whose ancestors allow box traversal; unrelated ancestors are not changed. Default ACLs do not override restrictive modes imposed by programs; repeat the explicitly approved scoped repair only when needed. The operator's numeric ACL grants access even before a new login picks up group membership. `create --name NAME --color '#RRGGBB' --relay RELAY` provisions an identity but exits 3 while credential and desktop provisioning remain incomplete; `create --resume ID` resumes a durable interrupted creation. `list` distinguishes pending and identity-ready records; `config BOX --name/--color/--relay/--workdir` changes metadata without recreating the identity. P04 adds declarative WireGuard import via `init --wireguard FILE`, relay catalog validation and authenticated DNS. P05 adds `agy-box-cli open ID` through the operator-only fixed sudo launcher (immutable ID for passwordless use), and `sudo agy-box-cli stop BOX` for owned runtime teardown. P06 adds independently routed, narrowly scoped encrypted WireGuard transport with live desktop Mullvad mark discovery, fail-closed routing and owned cleanup. P07 starts a private bus and Secret Service in the existing execution boundary, shared by tabs; `open` reports collection readiness and `doctor` reports credential-service availability. Stop preserves encrypted home data; reopen requires normal native unlock when locked. Development tests use synthetic peers and secrets and actual credential-free desktop daemon states, not authenticated Mullvad or Google credentials. Graphical unlocking, browser and GitHub provisioning and full release qualification remain pending; do not install this intermediate package on the workstation.
-
-
-### Shared AGY maintenance (P08)
+### Shared AGY maintenance
 
 The administrator updates the existing local installation with supported Google tooling as an ordinary user (never run AGY or its installer as root). The manager does not download, run, or update AGY automatically. Before promoting a candidate, verify its provenance, run its version command and validate it with disposable test state under an unprivileged identity. Calculate the SHA-256 of those exact bytes with `sha256sum "$HOME/.local/bin/agy"`. Do not promote an untrusted executable. The administrator's normal local installation and update behavior remain unchanged.
 
@@ -34,7 +87,7 @@ The administrator updates the existing local installation with supported Google 
 Box shell environments put the shared AGY first on PATH and disable its automatic updater only inside the box. npm global installs use the private `~/.local` prefix and private cache; use `npm install --global PACKAGE` without sudo. Use `python3 -m venv ~/.local/venvs/PROJECT`, activate that environment, and install with its `python -m pip`; pip requires an active virtual environment. Private caches and environments stay in the box home. Use project-local npm installs normally, never run package installation as root, and treat any project-local Python environment as shared data rather than portable state. For restrictive workspace creation, repair only the approved project root as described above; do not recursively change unrelated directories or private homes.
 
 
-### Native desktop (P09 development)
+### Native desktop
 
 Click a box's generated AGY shortcut in KDE. It opens that box's named Konsole profile in a dedicated nested Weston Wayland window. Use Konsole **Clone Tab** for additional box tabs; New Tab uses the administrator's ordinary default profile. The terminal and browser share the nested display's clipboard, without granting box applications access to the parent KWin socket or host session bus. Weston's native private shell/input-method interfaces and capture authorization are checked in the enforcing guest; the local input-panel surface role is scoped to the nested display. Use the ordinary host desktop for unrelated administrator work. Reopen the shortcut after desktop relogin to reestablish the display; ordinary isolated shells can still open without graphics. Stop the box to close its nested display and all owned workloads.
 

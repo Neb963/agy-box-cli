@@ -1,6 +1,9 @@
 """Installed RPM checks on a disposable Fedora userspace or booted guest only."""
 
 import os
+import pty
+import select
+import time
 from pathlib import Path
 import stat
 import subprocess
@@ -70,6 +73,7 @@ def main():
                "HOME": temporary, "LANG": "C.UTF-8"}
         for identity in ({}, {"user": 65534, "group": 65534, "extra_groups": []}):
             for args, code, marker in (
+                ([], 3, "menu requires an interactive terminal"),
                 (["--version"], 0, "agy-box-cli 0.1.0"),
                 (["--help"], 0, "Manage persistent"),
                 (["open", "synthetic"], 3, "no changes made"),
@@ -80,6 +84,32 @@ def main():
                                       text=True, capture_output=True, timeout=10, **identity)
                 require(proc.returncode == code and marker in proc.stdout + proc.stderr,
                         f"Unexpected installed CLI result for {args[0]}")
+            master, slave = pty.openpty()
+            process = subprocess.Popen([CLI], stdin=slave, stdout=slave, stderr=slave,
+                                       env=env, cwd=temporary, **identity)
+            os.close(slave)
+            try:
+                output = b""
+                os.write(master, b"?\n0\n")
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.2)[0]:
+                        try:
+                            chunk = os.read(master, 8192)
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        output += chunk
+                    elif process.poll() is not None:
+                        break
+                require(process.wait(timeout=2) == 0 and b"AGY boxes" in output
+                        and b"Manage persistent" in output, "Installed TTY menu/help failed")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                os.close(master)
         require(not CONFIG.exists(), "Incomplete operation created configuration")
 
     with mutation_lock(timeout=5):

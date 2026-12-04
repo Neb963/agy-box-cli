@@ -46,7 +46,7 @@ Requires(preun): systemd
 
 %description
 Native Fedora management CLI for persistent Antigravity CLI identities.
-This development build refuses operations until their implementation is safe.
+Release qualification is required before workstation installation.
 
 %prep
 %autosetup

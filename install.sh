@@ -137,12 +137,12 @@ def candidate_action(installed, action):
     return "upgrade"
 
 
-# A fixed helper reads bytes from the already-open descriptor. Rehash and
-# inspect a root-private copy, eliminating a user-writable path substitution
-# between verification and native package execution. No secret is involved.
+# The privileged helper reopens the nonsecret RPM, copies and rehashes its
+# bytes into root-private staging, and invokes native DNF on that exact copy.
+# Never relay binary RPM contents through sudo's terminal I/O.
 TRANSACTION = '''
-import hashlib, os, re, subprocess, sys, tempfile
-digest, release, mode = sys.argv[1:]
+import hashlib, os, re, stat, subprocess, sys, tempfile
+digest, release, mode, source_path = sys.argv[1:]
 if (os.geteuid() != 0 or not re.fullmatch(r"[a-f0-9]{64}", digest)
         or not re.fullmatch(r"[0-9]+\\.[a-f0-9]{40}\\.fc43", release)
         or mode not in ("install", "upgrade", "reinstall")):
@@ -150,8 +150,13 @@ if (os.geteuid() != 0 or not re.fullmatch(r"[a-f0-9]{64}", digest)
 os.umask(0o077)
 with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as tmp:
     path = os.path.join(tmp, "agy-box-cli.rpm")
-    with open(path, "xb") as target:
-        data = sys.stdin.buffer.read(64 * 1024 * 1024 + 1)
+    source_fd = os.open(source_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(source_fd, "rb") as source, open(path, "xb") as target:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 64 * 1024 * 1024:
+            print("Invalid qualified RPM source", file=sys.stderr)
+            raise SystemExit(3)
+        data = source.read(64 * 1024 * 1024 + 1)
         if not 0 < len(data) <= 64 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
             print("Qualified RPM bytes changed; refusing package execution", file=sys.stderr)
             raise SystemExit(3)
@@ -161,11 +166,13 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
     target = b"0.1.0|" + release.encode() + b"|noarch"
     meta = subprocess.check_output(["/usr/bin/rpm", "-qp", "--qf", "%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}", path])
     if meta != b"agy-box-cli|" + target:
+        print("Qualified RPM package identity mismatch", file=sys.stderr)
         raise SystemExit(3)
     current = subprocess.run(["/usr/bin/rpm", "-q", "--qf", "%{VERSION}|%{RELEASE}|%{ARCH}", "agy-box-cli"],
                              capture_output=True, check=False)
     if mode == "install":
         if current.returncode != 1:
+            print("Package appeared before install; repeat Install", file=sys.stderr)
             raise SystemExit(3)
     else:
         if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc43\\|noarch", current.stdout):
@@ -227,7 +234,7 @@ def verify_package():
     # transaction completed. Check the actual installed targeted module.
     policy = command([SUDO, "--", "/usr/sbin/semodule", "-lfull"], capture=True, allowed=(0, 1))
     if policy.returncode or not any(
-            re.fullmatch(rb"200\s+agy_box_cli\s+cil\s*", line)
+            line.split() == [b"200", b"agy_box_cli", b"cil"]
             for line in policy.stdout.splitlines()):
         print("Resolver SELinux policy: ERROR. Repair with the approved bundle.")
         return False
@@ -462,13 +469,13 @@ def main():
             command([SUDO, "-v"], timeout=120)
             if mode == "upgrade":
                 stop_before_upgrade()
-            command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode],
-                    stdin=stream, timeout=960)
+            command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode,
+                     str(ROOT / "agy-box-cli.rpm")], timeout=960)
         elif not verify_package():
             if not confirm("Repair the installed package using these exact qualified bytes?"):
                 raise Refused("Package repair not approved")
-            command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall"],
-                    stdin=stream, timeout=960)
+            command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall",
+                     str(ROOT / "agy-box-cli.rpm")], timeout=960)
     return finish_setup()
 
 

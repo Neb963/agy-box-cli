@@ -4,7 +4,6 @@ The only GitHub service substitute is an authenticated HTTPS fixture on the
 guest's loopback, with a fixture-only CA and synthetic operator credential.
 No real provider key/token or operator filesystem is used.
 """
-import base64
 import hashlib
 import http.server
 import json
@@ -51,19 +50,31 @@ def owned_file(path, data, user, mode=0o600):
 
 def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), forbidden=(), timeout=1000):
     """Drive the public Bash entrypoint through a real PTY, never log transcript."""
-    master, slave = pty.openpty()
     runtime = "/run/user/" + str(user.pw_uid)
     env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
            "PATH": "/usr/bin:/usr/sbin:/usr/local/bin", "LANG": "C.UTF-8",
            "TERM": "xterm", "XDG_RUNTIME_DIR": runtime,
            "WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland",
            "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + runtime + "/bus"}
-    process = subprocess.Popen(["/usr/bin/bash", str(bundle / "install.sh"), *action],
-                               cwd=bundle, stdin=slave, stdout=slave, stderr=slave,
-                               user=user.pw_uid, group=user.pw_gid,
-                               extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
-                               env=env, start_new_session=True)
-    os.close(slave)
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            os.setgroups(os.getgrouplist(user.pw_name, user.pw_gid))
+            os.setgid(user.pw_gid)
+            os.setuid(user.pw_uid)
+            os.chdir(bundle)
+            os.execve("/usr/bin/bash", ["/usr/bin/bash", str(bundle / "install.sh"), *action], env)
+        except BaseException:
+            os._exit(127)
+    exit_status = None
+    def poll():
+        nonlocal exit_status
+        if exit_status is None:
+            ended, status = os.waitpid(pid, os.WNOHANG)
+            if ended:
+                exit_status = os.waitstatus_to_exitcode(status)
+        return exit_status
+
     output = bytearray()
     sent = 0
     position = 0
@@ -87,15 +98,29 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                         check(not (termios.tcgetattr(master)[3] & termios.ECHO),
                               "WireGuard paste offered before disabling echo")
                         for filename in ("cmdline", "environ"):
-                            raw = Path(f"/proc/{process.pid}/{filename}").read_bytes()
+                            raw = Path(f"/proc/{pid}/{filename}").read_bytes()
                             check(not any(item in raw for item in hidden),
                                   "Secret appeared in installer process arguments/environment")
                     os.write(master, answer)
                     sent += 1
                     position = index + len(marker)
-            if process.poll() is not None and not select.select([master], [], [], 0)[0]:
+            if poll() is not None and not select.select([master], [], [], 0)[0]:
                 break
-        result = process.wait(timeout=5)
+        end = time.monotonic() + 5
+        while poll() is None and time.monotonic() < end:
+            time.sleep(0.1)
+        result = poll()
+        if result != expected or sent != len(prompts):
+            # Fixed categories only. Fixture never publishes a transcript,
+            # even if a future regression accidentally echoes private input.
+            categories = (b"Native operation refused", b"Native operation unavailable",
+                          b"Qualified RPM bytes changed", b"Qualified RPM package identity mismatch",
+                          b"Invalid qualified RPM source", b"Package appeared before install",
+                          b"sudo: a terminal is required", b"sudo: a password is required",
+                          b"sudo: ", b"Failed to resolve", b"Error:", b"Installation incomplete",
+                          b"Setup incomplete", b"Resolver SELinux policy: ERROR",
+                          b"GITHUB_SOURCE: ERROR", b"KDE_WAYLAND: ERROR")
+            print("Synthetic installer failure categories:", [x.decode() for x in categories if x in output], flush=True)
         check(sent == len(prompts), f"Installer {action} missed prompt {sent}/{len(prompts)} (exit={result})")
         check(result == expected, f"Installer {action} returned {result}, expected {expected}")
         check(not any(item in output for item in hidden), "Private input appeared in installer transcript")
@@ -105,13 +130,14 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
             check(marker not in output, "Unexpected setup prompt: " + marker.decode("ascii"))
         return result
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=5)
+        if poll() is None:
+            os.killpg(pid, signal.SIGTERM)
+            end = time.monotonic() + 5
+            while poll() is None and time.monotonic() < end:
+                time.sleep(0.1)
+            if poll() is None:
+                os.killpg(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
         os.close(master)
         output[:] = b"\0" * len(output)
 

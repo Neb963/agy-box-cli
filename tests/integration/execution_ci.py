@@ -20,7 +20,7 @@ import textwrap
 import time
 from unittest.mock import patch
 
-from agy_box_cli import activation, execution, gateway, host_guard, management, relay, runtime
+from agy_box_cli import activation, credentials, execution, gateway, host_guard, management, relay, runtime
 from agy_box_cli.config import BOX_DIR, SUBID_COUNT
 from agy_box_cli.native import Tool
 from agy_box_cli.state import mutation_lock
@@ -104,8 +104,12 @@ class Session:
         intent = execution._intent(self.box.id, "start")
         if intent is not None and not any(unit == execution.unit_name(intent) for unit, _ in owned):
             owned.append((execution.unit_name(intent), {}))
+        for kind in credentials.KINDS:
+            unit = credentials.unit_name(self.box.id, kind)
+            if not any(candidate == unit for candidate, _ in owned):
+                owned.append((unit, {}))
         for unit, info in owned:
-            print("Synthetic shell unit:", unit, info.get("ActiveState"), flush=True)
+            print("Synthetic execution unit:", unit, info.get("ActiveState"), flush=True)
             out = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-n", "25", "-u", unit],
                                  capture_output=True, timeout=10).stdout
             print(out.decode(errors="replace")[-3500:], flush=True)

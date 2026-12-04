@@ -40,10 +40,10 @@ def native(args, data=None, timeout=8):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           timeout=timeout, check=False)
 
-def unlock(secret):
+def unlock(secret, *, correct=True):
     result = native([Tool.KEYRING.value, '--unlock', '--components=secrets',
                      '--control-directory=' + os.environ['GNOME_KEYRING_CONTROL']], secret)
-    assert result.returncode == 0, 'Native unlock command failed'
+    if correct: assert result.returncode == 0, 'Native unlock command failed'
 
 def require_denied():
     try: c.require_unlocked()
@@ -89,7 +89,7 @@ REOPEN = """
 assert c.collection_status() == 'LOCKED', c.collection_status()
 require_denied()
 # Wrong password must not make the old persistent collection available.
-unlock(b'P07-disposable-incorrect')
+unlock(b'P07-disposable-incorrect', correct=False)
 assert c.collection_status() == 'LOCKED', c.collection_status()
 require_denied()
 unlock(password)
@@ -228,6 +228,13 @@ def userspace():
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0
           and not Path("/run/systemd/system").is_dir(), "Disposable Fedora userspace only")
     box = management.load_box(next(Path(BOX_DIR).glob("*.toml")).stem)
+    # Exercise the actual installed runtime constructor as root, then its
+    # generated bus policy in the unprivileged native userspace test.
+    runtime.prepare(box)
+    root = Path(runtime.path(box)) / "run" / credentials.DIRECTORY
+    check((root / "session.conf").read_bytes() == credentials.bus_configuration(box),
+          "Installed runtime bus configuration mismatch")
+    runtime.remove(box)
     base = Path(f"/run/user/{box.uid}")
     config = Path(credentials.CONFIG)
     check(not base.exists() and not config.parent.exists(), "Unexpected credential fixture resources")

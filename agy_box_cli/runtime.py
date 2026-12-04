@@ -84,9 +84,9 @@ def prepare(box):
                     _fixed_file(private_bus, "session.conf", credentials.bus_configuration(box))
                     services = _directory(private_bus, "services", 0o755)
                     try:
-                        expected = {name + ".service" for name in credentials.PROMPTERS}
-                        for name in credentials.PROMPTERS:
-                            _fixed_file(services, name + ".service", credentials.prompt_service(name))
+                        expected = {service + ".service" for service in credentials.PROMPTERS}
+                        for service in credentials.PROMPTERS:
+                            _fixed_file(services, service + ".service", credentials.prompt_service(service))
                         if set(os.listdir(services)) != expected:
                             raise StateError("Unexpected private bus activation service")
                     finally:

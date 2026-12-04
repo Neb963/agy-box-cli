@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == coexistence ]]
+[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -81,7 +81,9 @@ printf '%s  %s\n' "$digest" "$image" | sha256sum --check
 echo "Fedora image=$image sha256=$digest signing_key=$fingerprint"
 echo "guest_image_verification_seconds=$((SECONDS-start))"
 chmod 0444 "$image"
-qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 12G
+qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 18G
+memory=3072
+[[ $suite != desktop ]] || memory=6144
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
 {
   printf '#cloud-config\npreserve_hostname: true\nusers:\n  - default\nssh_pwauth: false\nssh_authorized_keys:\n'
@@ -91,7 +93,7 @@ printf 'instance-id: agy-box-cli-ci\n' > meta-data
 cloud-localds seed.iso user-data meta-data
 
 launch_guest() {
-  qemu-system-x86_64 "$@" -machine q35 -m 3072 -smp 2 \
+  qemu-system-x86_64 "$@" -machine q35 -m "$memory" -smp 2 \
     -drive file=overlay.qcow2,if=virtio,format=qcow2 \
     -drive file=seed.iso,if=virtio,format=raw,readonly=on \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:22222-:22 \
@@ -162,8 +164,8 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == coexistence ]]; then
-  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py; do
+if [[ $suite == network || $suite == coexistence || $suite == desktop ]]; then
+  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py desktop_ci.py desktop_input.c; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
 fi
@@ -185,7 +187,7 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
-if [[ $3 == network || $3 == coexistence ]]; then
+if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
@@ -193,6 +195,11 @@ if [[ $3 == network || $3 == coexistence ]]; then
     rpm -q mullvad-vpn
     systemctl stop mullvad-daemon.service
     export AGY_BOX_MULLVAD_CI=1
+  fi
+  if [[ $3 == desktop ]]; then
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin-wayland qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard
+    export AGY_BOX_DESKTOP_CI=1
+    rpm -q kwin-wayland weston konsole chromium waypipe
   fi
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py

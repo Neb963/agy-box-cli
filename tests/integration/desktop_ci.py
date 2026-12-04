@@ -1,0 +1,385 @@
+"""P09: native virtual KWin session, nested Weston, Konsole and Chromium.
+
+The virtual display is a disposable operator desktop in an enforcing Fedora
+guest. Only the test operator may use KWin's fake-input protocol, through a
+test-only desktop permission; production permission checks remain enabled.
+"""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import pwd
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+
+from agy_box_cli import activation, credentials, desktop, display, execution, management, runtime
+
+PORT = 16661
+COOKIE = "agy_ci"
+CLI = "/usr/bin/agy-box-cli"
+INPUT = "/usr/local/bin/agy-ci-fake-input"
+
+
+def check(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+def wait_for(predicate, message, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.2)
+    raise AssertionError(message)
+
+
+def terminate(proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def actual_processes(box, name):
+    """Observe actual processes from the initial namespace, not shell reports."""
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if proc.stat().st_uid != box.uid:
+                continue
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+            if not args or name.encode() not in args[0]:
+                continue
+            if execution.cgroup(box.id) not in (proc / "cgroup").read_text():
+                continue
+            found.append((proc, args))
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return found
+
+
+def runtime_file(box, name):
+    return Path(runtime.path(box)) / "run/user" / str(box.uid) / name
+
+
+def native_sandbox(box):
+    namespace = os.stat("/run/netns/" + activation._runtime(box.id).link.namespace).st_ino
+    rows = actual_processes(box, "chromium")
+    main = [p for p, args in rows if b"--password-store=gnome-libsecret" in args
+            and not any(arg.startswith(b"--type=") for arg in args)]
+    renderers = [(p, args) for p, args in rows if b"--type=renderer" in args]
+    if not main or not renderers:
+        return False
+    for p, args in rows:
+        check(b"--no-sandbox" not in args, "Native Chromium sandbox disabled")
+    for p in main:
+        check((p / "ns/net").stat().st_ino == namespace,
+              "Browser process outside box namespace")
+    for p, _ in renderers:
+        fields = dict(line.split(":", 1) for line in (p / "status").read_text().splitlines() if ":" in line)
+        check(fields["Seccomp"].strip() == "2" and fields["NoNewPrivs"].strip() == "1",
+              "Chromium renderer lacks native seccomp sandbox")
+    return True
+
+
+def operator_session(cfg):
+    user = pwd.getpwnam(cfg.operator)
+    root = Path("/run/user") / str(user.pw_uid)
+    root.mkdir(mode=0o700, exist_ok=True)
+    os.chown(root, user.pw_uid, user.pw_gid)
+    root.chmod(0o700)
+    env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
+           "PATH": "/usr/local/bin:/usr/bin:/usr/sbin", "LANG": "C.UTF-8",
+           "XDG_RUNTIME_DIR": str(root), "WAYLAND_DISPLAY": "wayland-0",
+           "XDG_SESSION_TYPE": "wayland", "QT_QPA_PLATFORM": "wayland",
+           "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(root / "bus"),
+           "LIBGL_ALWAYS_SOFTWARE": "1"}
+    who = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[cfg.project_gid],
+               env=env, cwd=user.pw_dir)
+    return user, root, who
+
+
+def start_kwin(user, root, who):
+    log = open(root / "kwin-ci.log", "wb")
+    try:
+        proc = subprocess.Popen([display.KWIN, "--virtual", "--width", "1440",
+                                 "--height", "1000", "--socket", "wayland-0",
+                                 "--no-lockscreen", "--no-global-shortcuts"],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, **who)
+    finally:
+        log.close()
+    try:
+        parent = wait_for(lambda: display.parent_session(user), "KWin did not create its actual Wayland socket", 45)
+        check(parent.pid == proc.pid, "Unexpected compositor peer")
+        return proc, parent
+    except BaseException:
+        print((root / "kwin-ci.log").read_text(errors="replace")[-4000:], flush=True)
+        terminate(proc)
+        raise
+
+
+def setup_input(root):
+    # System desktop metadata authorizes precisely this disposable operator
+    # executable, not the box UID, not Waypipe and not ordinary clients.
+    source = Path(__file__).with_name("desktop_input.c")
+    cflags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wayland-client"], text=True).split()
+    subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-o", INPUT, str(source), *cflags],
+                   check=True, timeout=30)
+    os.chmod(INPUT, 0o755)
+    entry = Path("/usr/share/applications/agy-ci-fake-input.desktop")
+    entry.write_text("[Desktop Entry]\nType=Application\nName=AGY CI input\nExec=" + INPUT +
+                     "\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n")
+    return entry
+
+
+def send_input(who, commands):
+    result = subprocess.run([INPUT], input=commands.encode(), capture_output=True,
+                            timeout=25, **who)
+    check(result.returncode == 0, "KWin refused authorized test input: " + str(result.returncode))
+
+
+def verify_direct(root, who):
+    # Test the maintained direct helper against the installed KWin. Do not
+    # relax the host protocol permissions if that combination is unsuitable.
+    out = subprocess.run([display.INFO], capture_output=True, timeout=10, **who)
+    check(out.returncode == 0, "Native KWin info probe failed")
+    raw = out.stdout.decode(errors="replace")
+    check("wp_security_context_manager_v1" in raw, "Installed KWin security-context capability missing")
+    print("PASS: native KWin advertises security-context protocol", flush=True)
+    endpoint = str(root / "waypipe-ci.sock")
+    client = subprocess.Popen(["/usr/bin/waypipe", "--no-gpu", "--secctx",
+                               "org.agybox.CI", "-s", endpoint, "client"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, **who)
+    try:
+        wait_for(lambda: Path(endpoint).exists() or client.poll() is not None,
+                 "Waypipe restricted client never became ready", 15)
+        result = subprocess.run(["/usr/bin/waypipe", "--no-gpu", "-s", endpoint,
+                                 "server", "--", display.INFO], capture_output=True,
+                                timeout=25, **who)
+        if result.returncode:
+            print("Direct Waypipe security-context attempt unavailable; use native nested Weston:",
+                  result.stderr.decode(errors="replace")[-500:], flush=True)
+            return
+        names = set(re.findall(r"(?m)^\s*interface: '([A-Za-z0-9_]+)',",
+                               result.stdout.decode(errors="replace")))
+        check("wl_compositor" in names, "Waypipe did not establish a real compositor connection")
+        sensitive = sorted(n for n in names if any(fragment in n for fragment in display.SENSITIVE))
+        check(sensitive, "Direct helper passed restriction probe; reassess nested fallback")
+        print("Direct KWin/Waypipe not suitable: exposed", ", ".join(sensitive), flush=True)
+    finally:
+        terminate(client)
+
+
+def shell_count(box):
+    return sum(info["ActiveState"] == "active" and name.startswith("agy-box-cli-shell-")
+               for name, info in execution.units(box))
+
+
+def native_konsole(cfg, box, user, who):
+    # Fixture-only user shortcut for the actual native Clone Tab QAction.
+    # No production profile or default-profile mutation is permitted.
+    rc = Path(user.pw_dir) / ".config/konsolerc"
+    rc.parent.mkdir(exist_ok=True)
+    rc.write_text("[Shortcuts]\nclone-tab=Ctrl+Shift+F8\n")
+    os.chown(rc.parent, user.pw_uid, user.pw_gid)
+    os.chown(rc, user.pw_uid, user.pw_gid)
+    entry = Path(user.pw_dir) / ".local/share/applications" / (desktop.PREFIX + box.id + ".desktop")
+    subprocess.run(["desktop-file-validate", str(entry)], check=True, timeout=10, **who)
+    # Execute exact generated Desktop Entry through GLib's native launcher.
+    log = open(Path(who["env"]["XDG_RUNTIME_DIR"]) / "konsole-ci.log", "wb")
+    try:
+        proc = subprocess.Popen(["gio", "launch", str(entry)], stdout=log, stderr=log,
+                                stdin=subprocess.DEVNULL, **who)
+    finally:
+        log.close()
+    try:
+        wait_for(lambda: shell_count(box) == 1, "Native XDG Konsole launch did not create authorized shell", 50)
+        # Ctrl+Shift+F8 is test-only binding for clone-tab.
+        send_input(who, "key 29 1\nkey 42 1\ntap 66\nkey 42 0\nkey 29 0\n")
+        wait_for(lambda: shell_count(box) == 2, "Native Clone Tab did not start second box shell", 40)
+        # New Tab must not clone the box profile.
+        send_input(who, "key 29 1\nkey 42 1\ntap 20\nkey 42 0\nkey 29 0\n")
+        time.sleep(3)
+        check(shell_count(box) == 2, "Ordinary New Tab inherited the box profile")
+        # Independent actual process check for a Konsole-created operator shell.
+        host_shell = False
+        for p in Path("/proc").iterdir():
+            if not p.name.isdecimal():
+                continue
+            try:
+                if p.stat().st_uid != user.pw_uid:
+                    continue
+                exe = os.readlink(p / "exe")
+                if not exe.endswith("/bash"):
+                    continue
+                pp = int(next(l.split()[1] for l in (p / "status").read_text().splitlines() if l.startswith("PPid:")))
+                if "konsole" in os.readlink(f"/proc/{pp}/exe"):
+                    host_shell = True
+                    break
+            except (OSError, StopIteration, ValueError):
+                continue
+        check(host_shell, "Ordinary New Tab did not start distinguishable operator shell")
+        print("PASS: native XDG launch, Konsole Clone Tab and ordinary operator New Tab", flush=True)
+    except BaseException:
+        print((Path(who["env"]["XDG_RUNTIME_DIR"]) / "konsole-ci.log").read_text(errors="replace")[-2000:], flush=True)
+        raise
+    finally:
+        terminate(proc)
+
+
+SERVER = r"""
+import http.server, os
+from pathlib import Path
+root = Path(os.environ["XDG_RUNTIME_DIR"])
+value = os.environ["USER"]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        if self.path == "/set":
+            self.send_response(200)
+            self.send_header("Set-Cookie", "agy_ci="+value+"; Max-Age=86400; Path=/; SameSite=Lax")
+        elif self.path == "/read":
+            (root/"received-cookie").write_text(self.headers.get("Cookie",""))
+            self.send_response(200)
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.end_headers()
+        self.wfile.write(("<title>AGY native preview</title>"+value).encode())
+        if self.path == "/set": (root/"preview-set").touch()
+http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
+"""
+
+
+def launch_browser(session, box, page):
+    session.run(f"""
+import os, subprocess, sys
+from pathlib import Path
+from agy_box_cli import display
+assert display.verify_local()
+root = Path(os.environ['XDG_RUNTIME_DIR'])
+assert not Path('/run/user/{os.stat('/run/user').st_uid}/bus').exists()
+assert not Path('/tmp/.X11-unix').exists()
+assert not Path('/run/agy-box-cli-displays').exists()
+assert not Path.home().joinpath('.gemini').exists()
+server = subprocess.Popen([sys.executable,'-I','-c',{SERVER!r}],stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+with (root/'browser-ci.log').open('wb') as log:
+    p=subprocess.Popen(['chromium','http://127.0.0.1:{PORT}/{page}'],stdin=subprocess.DEVNULL,
+        stdout=log,stderr=log,start_new_session=True)
+(root/'browser-ci.pid').write_text(str(p.pid))
+""")
+    # Distinct keyring passwords were established by the previous P07 fixture.
+    prompt = wait_for(lambda: actual_processes(box, "gcr-prompter"),
+                      "Native GCR unlock prompt did not start", 35)
+    check(prompt, "Native GCR prompt missing")
+    return hashlib.sha256(b"P07-disposable-unlock:" + box.account.encode()).hexdigest()
+
+
+def finish_browser(box, password, who, page):
+    time.sleep(1)
+    send_input(who, "hex " + password + "\ntap 28\n")
+    log = runtime_file(box, "browser-ci.log")
+    try:
+        wait_for(lambda: log.exists() and "native libsecret backend confirmed" in log.read_text(errors="replace"),
+                 "Chromium secure backend did not confirm", 55)
+        marker = "preview-set" if page == "set" else "received-cookie"
+        wait_for(lambda: runtime_file(box, marker).exists(), "Actual Chromium loopback preview failed", 25)
+        wait_for(lambda: native_sandbox(box), "Native Chromium renderer sandbox not observable", 25)
+        if page == "read":
+            check(COOKIE + "=" + box.account in runtime_file(box, marker).read_text(),
+                  "Chromium did not decrypt and return its persisted cookie")
+    except BaseException:
+        if log.exists(): print("Sanitized browser status:", log.read_text(errors="replace")[-1000:], flush=True)
+        raise
+    print("PASS: actual GCR prompt, private libsecret backend, Chromium sandbox and loopback", page, flush=True)
+
+
+def check_cookie_storage(box):
+    profile = Path(box.home) / ".config/chromium"
+    candidates = [profile / "Default/Network/Cookies", profile / "Default/Cookies"]
+    database = next((p for p in candidates if p.exists()), None)
+    check(database is not None, "Native default Chromium cookie database missing")
+    with sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT value,encrypted_value FROM cookies WHERE name=?", (COOKIE,)).fetchone()
+    check(row is not None and not row[0] and row[1] and box.account.encode() not in row[1],
+          "Synthetic cookie not encrypted at rest")
+
+
+def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
+    check(os.environ.get("AGY_BOX_DESKTOP_CI") == "1", "Desktop fixture guard")
+    user, root, who = operator_session(cfg)
+    bus = kwin = None
+    permission = setup_input(root)
+    try:
+        bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, **who)
+        wait_for(lambda: (root / "bus").exists(), "Operator bus failed")
+        kwin, parent = start_kwin(user, root, who)
+        subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True, timeout=30, **who)
+        verify_direct(root, who)
+        native_konsole(cfg, a, user, who)
+        sa = Session(a,cfg)
+        sessions.append(sa)
+        check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
+        password = launch_browser(sa,a,"set")
+        finish_browser(a,password,who,"set")
+        # The second box gets its own compositor, normal profile and exact
+        # same loopback port. A's browser/server remain running.
+        sb = Session(b,cfg)
+        sessions.append(sb)
+        check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
+        password = launch_browser(sb,b,"set")
+        finish_browser(b,password,who,"set")
+        check(native_sandbox(a) and native_sandbox(b), "Concurrent native browsers not isolated")
+        with socket.socket() as host:
+            host.settimeout(1)
+            check(host.connect_ex(("127.0.0.1",PORT)) != 0, "Box preview exposed host port")
+        for box, other in ((a,b),(b,a)):
+            with open(Path(runtime.path(box)) / "run/user" / str(box.uid) / "browser-ci.pid") as f:
+                pid = int(f.read())
+            check(execution.cgroup(box.id) in Path(f"/proc/{pid}/cgroup").read_text(),
+                  "Browser launcher outside owned workload")
+            check(display.path(box.id) != display.path(other.id), "Shared display directory")
+        print("PASS: concurrent native browsers on identical private loopback port; no host forwarding", flush=True)
+        management.stop(a.id)
+        management.stop(b.id)
+        check_cookie_storage(a)
+        check_cookie_storage(b)
+        check(not Path(display.path(a.id)).exists() and not Path(display.path(b.id)).exists(),
+              "Owned display resource leaked after stop")
+        # Real compositor restart (no stale raw socket bind). A second
+        # native launch must bind to the new operator-session identity.
+        terminate(kwin)
+        kwin = None
+        wait_for(lambda: display.parent_session(user) is None, "Old KWin session survived")
+        kwin, replacement = start_kwin(user,root,who)
+        check(replacement != parent, "Parent identity unchanged after real compositor restart")
+        sa2 = Session(a,cfg)
+        sessions.append(sa2)
+        password = launch_browser(sa2,a,"read")
+        finish_browser(a,password,who,"read")
+        management.stop(a.id)
+        print("PASS: fresh native compositor and persistent Chromium cookie decryption after stop/reopen", flush=True)
+    finally:
+        for box in (a,b):
+            management.stop(box.id)
+        terminate(kwin)
+        terminate(bus)
+        permission.unlink(missing_ok=True)
+        Path(INPUT).unlink(missing_ok=True)

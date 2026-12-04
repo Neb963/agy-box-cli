@@ -588,6 +588,9 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
             rejected = Session(box, cfg, reject="Interrupted AGY update")
             sessions.append(rejected)
         baseline["recovery"](cfg, a, b, reject_launch=reject_launch)
+        if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
+            runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))["exercise"](
+                cfg, a, b, Session, check_shell, sessions, fixture)
     finally:
         for box in (a, b):
             management.stop(box.id)

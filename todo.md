@@ -5,6 +5,7 @@
 - [x] Generate operator-owned fixed-ID XDG desktop entries, colored icons and named Konsole profiles; regenerate on metadata change without changing administrator default profile.
 - [x] Implement native per-box nested Weston, fixed desktop launcher action, stable display directory, private mount, parent identity checks and owned cleanup. KWin source review: security-context does not cover all desktop-control/data-control globals; nested fallback avoids exposing parent protocols.
 - [x] Box-only Chromium launcher, native libsecret readiness/prompt, secure backend confirmation/refusal and no profile or sandbox overrides; manual and Clone Tab instructions.
-- [ ] Add actual desktop/credential/AGY baseline guest suite and execute exact-SHA F/L/U/V. Inspect protocol, prompt, cookie, UID, network and Clone Tab behavior; fix failures and record evidence.
+- [x] Add real Fedora desktop integration fixture and guest dispatch (virtual KWin, native Waypipe probe, authorized test-only input, nested Weston, native XDG/Konsole, GCR, Chromium sandbox/cookies/loopback, restart).
+- [ ] Execute exact-SHA F/L/U/V; inspect actual results, fix failures and record evidence. Clipboard transfer and reboot qualification still require explicit assertions.
 
-Next: add real native desktop integration fixture and guest dispatch, qualify actual installed P09 candidate. Implementation not yet verified.
+Next: inspect push CI and one-shot Fedora desktop dispatch for this candidate. Do not close P09 until every required assertion passes. Remove temporary dispatch workflow after guest evidence is recorded.

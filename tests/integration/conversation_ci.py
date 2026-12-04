@@ -80,7 +80,14 @@ def snapshot(root):
 
 def direct(cfg, box):
     result = as_box(cfg, box, [sys.executable, "-I", "-m", "agy_box_cli.conversations"])
-    check(result.returncode == 0, "Installed worker failed as real box UID")
+    if result.returncode:
+        # Synthetic fixture only: diagnose native command directly, without
+        # ever logging an operator conversation or account.
+        native = as_box(cfg, box, [str(SHARED), "conversations", "list", "--limit", "0"])
+        print("Synthetic native diagnostic:", native.returncode,
+              repr(native.stdout[:1024]), repr(native.stderr[:512]), flush=True)
+    check(result.returncode == 0, "Installed worker failed as real box UID: " +
+          result.stdout.decode("ascii", errors="replace")[:200])
     return json.loads(result.stdout)
 
 
@@ -122,16 +129,20 @@ def exercise(cfg, a, b, *, service=False):
                 probe.write_text("""#!/usr/bin/python3 -I
 import os, socket, sys
 from pathlib import Path
-assert os.geteuid() != 0 and sys.argv[1:] == ['conversations','list','--limit','0']
-assert not Path('/run/systemd/private').exists()
-assert 'nameserver 127.0.0.1' in Path('/etc/resolv.conf').read_text()
-assert not os.access(Path.home()/'.gemini', os.W_OK)
+if os.geteuid() == 0 or sys.argv[1:] != ['conversations','list','--limit','0']:
+    sys.exit(41)
+if Path('/run/systemd/private').exists():
+    sys.exit(42)
+if 'nameserver 127.0.0.1' not in Path('/etc/resolv.conf').read_text():
+    sys.exit(43)
+if os.access(Path.home()/'.gemini', os.W_OK):
+    sys.exit(44)
 try:
     socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 except OSError:
     pass
 else:
-    raise AssertionError('Network socket was allowed')
+    sys.exit(45)
 print('Saved conversations: 1 (total 1 B)')
 print('ID SIZE MODIFIED STATUS TITLE')
 print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')

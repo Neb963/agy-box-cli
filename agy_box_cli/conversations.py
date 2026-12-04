@@ -271,7 +271,10 @@ def dependencies(index, identifier, available, links=None):
 
 
 def native_list():
-    agy_binary.verify_installed()
+    try:
+        agy_binary.verify_installed()
+    except (StateError, OSError):
+        raise StateError("Shared AGY binary is untrusted or unavailable") from None
     # Temporary output bounds memory and avoids writing conversation data
     # to the journal. Service runtime and file-size limits provide hard bounds.
     with tempfile.TemporaryFile() as output:
@@ -284,7 +287,7 @@ def native_list():
         except subprocess.TimeoutExpired:
             raise StateError("Native AGY conversation list timed out") from None
         if result.returncode:
-            raise StateError("Native AGY conversation list failed; verify installed AGY version")
+            raise StateError(f"Native AGY conversation list failed (exit {result.returncode})")
         output.seek(0)
         return parse_list(output.read(MAX_OUTPUT + 1))
 
@@ -374,6 +377,21 @@ def validate_result(data):
     return data
 
 
+def refusal_reason(value):
+    return value in (
+        "Unsafe conversation directory", "Unsafe conversation metadata file",
+        "Shared AGY binary is untrusted or unavailable",
+        "Native AGY conversation list timed out",
+        "Native conversation listing exceeds safe output bound",
+        "Unsupported native AGY conversation list format",
+        "Unsupported native AGY conversation columns",
+        "Malformed native AGY conversation row",
+        "Incomplete or duplicate native conversation listing",
+        "Conversation listing exceeds safe output bound",
+        "Private filesystem or metadata unavailable", "Inspection failed",
+    ) or bool(re.fullmatch(r"Native AGY conversation list failed \(exit -?[0-9]{1,3}\)", value))
+
+
 def main():
     if len(sys.argv) != 1 or os.geteuid() == 0:
         return 3
@@ -383,9 +401,13 @@ def main():
         if len(payload) > MAX_OUTPUT:
             raise StateError("Conversation listing exceeds safe output bound")
         print(payload)
-    except (OSError, StateError, ValueError, sqlite3.Error, KeyError):
-        # No conversation data or private paths in error output.
-        print("REFUSED")
+    except StateError as error:
+        # Only fixed, redacted diagnostic categories cross the pipe.
+        reason = str(error)
+        print("REFUSED\t" + (reason if refusal_reason(reason) else "Inspection failed"))
+        return 3
+    except (OSError, ValueError, sqlite3.Error, KeyError):
+        print("REFUSED\tPrivate filesystem or metadata unavailable")
         return 3
     return 0
 

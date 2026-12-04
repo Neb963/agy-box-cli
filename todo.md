@@ -7,4 +7,4 @@
 - [x] Add real UID/SQLite, pinned vendor executable, installed service, isolation, unknown metadata and recovery regression.
 - [ ] Run F/L/U, resolve failures, remove temporary observation workflow and close phase.
 
-Next: inspect exact-SHA CI; CI 87 failed obsolete unavailable-command assertion (updated), L/U skipped. No phase completion claim.
+Next: inspect exact-SHA CI; CI 88 F/U passed, both L initialized worker paths refused; added redacted diagnosis. No phase completion claim.

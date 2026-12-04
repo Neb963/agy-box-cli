@@ -434,3 +434,15 @@ def stop(reference):
             raise StateError("Box identity differs from canonical configuration")
         from .execution import stop_locked
         stop_locked(box)
+
+
+def conversations(reference):
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        records, pending = _all_records()
+        box_id = _resolve(reference, records, pending)
+        if box_id in pending:
+            raise StateError("Box creation is incomplete")
+        from .execution import inspect_locked
+        return inspect_locked(records[box_id], config)

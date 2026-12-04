@@ -108,7 +108,7 @@ def main(argv=None):
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):
                 print(f"{relay.id}\t{relay.hostname}")
             return 0
-        if args.command in ("init", "create", "list", "config", "doctor", "stop", "auth"):
+        if args.command in ("init", "create", "list", "config", "doctor", "stop", "auth", "conversations"):
             from . import management
             if args.command == "init":
                 operator = args.operator or os.environ.get("SUDO_USER")
@@ -156,6 +156,22 @@ def main(argv=None):
                 box = management.configure(args.box, name=args.name, color=args.color,
                                            relay=args.relay, workdir=args.workdir, confirm=args.confirm)
                 print(f"{box.id}\t{box.name}\t{box.color}\t{box.relay}\t{box.workdir}")
+                return 0
+            if args.command == "conversations":
+                import json
+                data = management.conversations(args.box)
+                if not data["initialized"]:
+                    print("Uninitialized AGY state; no conversations.")
+                    return 0
+                print("ID\tTITLE\tWORKSPACE\tMODIFIED\tSTATUS\tSIZE\tIDENTIFIED_CHILDREN")
+                # JSON encoding protects the terminal against control characters
+                # in native titles and paths; unknown is distinct from empty.
+                def field(value):
+                    return "unknown" if value is None else json.dumps(value, ensure_ascii=True)
+                for row in data["conversations"]:
+                    print("\t".join((row["id"], field(row["title"]), field(row["workspace"]),
+                                     row["modified"], row["status"], row["size"],
+                                     field(row["children"]))))
                 return 0
             if args.command == "stop":
                 management.stop(args.box)

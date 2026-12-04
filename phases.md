@@ -113,7 +113,7 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 ## P11 — Conversation listing
 
 **Status:** ACTIVE  
-**Evidence:** [Observation 1](https://github.com/Neb963/agy-box-cli/actions/runs/47364296072) verified vendor 1.5.24 archive SHA-512 and native list format (four synthetic UUID rows, rounded KB, minute timestamp, idle, untitled); positional flags after ID are interpreted as IDs. Probe failed, not qualification. Inspect the flag-first dry-run and state invariance next.
+**Evidence:** [Observation 1](https://github.com/Neb963/agy-box-cli/actions/runs/47364296072) verified vendor 1.5.24 archive SHA-512 and native list format (four synthetic UUID rows, rounded KB, minute timestamp, idle, untitled); positional flags after ID are interpreted as IDs. Probe failed, not qualification. [Observation 2](https://github.com/Neb963/agy-box-cli/actions/runs/47364492934) passed: native flag-first preview returned only the root despite a synthetic picker child row; all synthetic home file hashes remained identical. AGY 1.5.24 executable SHA-256 `4ac9bb6eb4814e0e9ecaa24b0b053214274cf17913e0395b288ed787f7fb29b9`. Read-only implementation added; verification pending.
 
 - [ ] Read-only native listing and minimal validated metadata adapter if needed.
 - [ ] ID/title/workspace/time/status/size, uninitialized box behavior, identifiable subagent dependencies.

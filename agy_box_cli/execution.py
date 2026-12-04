@@ -29,7 +29,7 @@ class Intent:
 
 
 def _intent_name(box_id, kind):
-    if kind not in ("start", "stop", "auth"):
+    if kind not in ("start", "stop", "auth", "inspect"):
         raise ValueError("Invalid execution intent")
     return kind + "-" + validate_box_id(box_id) + ".toml"
 
@@ -51,7 +51,7 @@ def _clear(box_id, kind):
 
 
 def excluded(box_id):
-    return any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth"))
+    return any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect"))
 
 
 def _log(operation, box, result, nonce):
@@ -68,7 +68,7 @@ def cgroup(box_id):
 
 
 def unit_name(intent, purpose="shell"):
-    if purpose not in ("shell", "auth"):
+    if purpose not in ("shell", "auth", "inspect"):
         raise ValueError("Invalid execution service purpose")
     return "agy-box-cli-" + purpose + "-" + intent.id + "-" + intent.nonce + ".service"
 
@@ -80,7 +80,7 @@ def description(intent, purpose="shell"):
 
 def _info(unit):
     result = run_tool(Tool.SYSTEMCTL, ("show", unit,
-                      "--property=LoadState,ActiveState,Description,User,Group,Slice,NetworkNamespacePath,Transient,ControlGroup,FreezerState,MainPID"),
+                      "--property=LoadState,ActiveState,Description,User,Group,Slice,NetworkNamespacePath,Transient,ControlGroup,FreezerState,MainPID,PrivateNetwork"),
                       allow_missing_unit=True)
     data = dict(line.split("=", 1) for line in result.decode().splitlines() if "=" in line)
     if "LoadState" not in data:
@@ -95,14 +95,16 @@ def _owned(box, unit, info):
     if kind is not None:
         expected = credentials.description(box.id, kind)
     else:
-        match = re.fullmatch(r"agy-box-cli-(shell|auth)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+        match = re.fullmatch(r"agy-box-cli-(shell|auth|inspect)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
         if match is None:
             raise StateError("Unexpected execution unit name")
         expected = description(Intent(box.id, match[2]), match[1])
     if (info.get("Transient") != "yes" or info.get("Description") != expected
             or info.get("User") != str(box.uid) or info.get("Group") != str(box.gid)
             or info.get("Slice") != slice_name(box.id)
-            or info.get("NetworkNamespacePath") != gateway.NETNS_DIR + "/agy-box-cli-" + box.id
+            or (info.get("NetworkNamespacePath") != ("" if unit.startswith("agy-box-cli-inspect-")
+                                                    else gateway.NETNS_DIR + "/agy-box-cli-" + box.id))
+            or (unit.startswith("agy-box-cli-inspect-") and info.get("PrivateNetwork") != "yes")
             or info.get("ControlGroup") not in ("", cgroup(box.id) + "/" + unit)):
         raise StateError("Unexpected execution service ownership")
     return True
@@ -113,6 +115,7 @@ def units(box):
     result = run_tool(Tool.SYSTEMCTL, ("list-units", "--all", "--type=service", "--plain",
                       "--no-legend", "--no-pager", pattern,
                       "agy-box-cli-auth-" + box.id + "-*.service",
+                      "agy-box-cli-inspect-" + box.id + "-*.service",
                       *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
     owned = []
     for line in result.decode().splitlines():
@@ -166,7 +169,7 @@ def lifecycle(box):
     try:
         if _intent(box.id, "stop") is not None:
             return "ERROR"
-        if _intent(box.id, "start") is not None or _intent(box.id, "auth") is not None:
+        if any(_intent(box.id, kind) is not None for kind in ("start", "auth", "inspect")):
             return "STARTING"
         owned = units(box)
         verify_processes(box, owned)
@@ -216,16 +219,15 @@ def shell_arguments(box, record, intent, term, credential_pids):
             *(str(pid) for pid in credential_pids))
 
 
-def check_start(intent, *, auth=False):
+def check_start(intent, *, auth=False, inspect=False):
     """Root-only systemd ExecStartPre: reject late requests after interrupted stop.
 
     The launcher owns the global lock until the exec start is acknowledged.
     Never take that lock again in this fixed pre-start command.
     """
-    kind = "auth" if auth else "start"
-    other = "start" if auth else "auth"
+    kind = "inspect" if inspect else "auth" if auth else "start"
     if (os.geteuid() != 0 or _intent(intent.id, kind) != intent
-            or _intent(intent.id, other) is not None or _intent(intent.id, "stop") is not None):
+            or any(_intent(intent.id, other) is not None for other in ("start", "auth", "inspect", "stop") if other != kind)):
         raise StateError("Execution start is excluded or no longer authorized")
     from .agy_binary import require_clear
     require_clear()
@@ -423,12 +425,90 @@ def github_locked(box, config, data, *, action="provision"):
         raise
 
 
+def inspection_arguments(box, intent):
+    """Fixed offline read-only service. Never activate a stopped runtime."""
+    environment = clean_environment(box)
+    # No credential service or display activation required for listing.
+    for key in ("DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "WAYLAND_DISPLAY"):
+        environment.pop(key, None)
+    return (Tool.SYSTEMD_RUN.value, "--quiet", "--pipe", "--wait", "--collect",
+            "--unit=" + unit_name(intent, "inspect"),
+            "--description=" + description(intent, "inspect"),
+            "--slice=" + slice_name(box.id), "--service-type=exec",
+            "--uid=" + str(box.uid), "--gid=" + str(box.gid),
+            "--working-directory=/",
+            "--property=PrivateNetwork=yes", "--property=ProtectHome=read-only",
+            "--property=RestrictAddressFamilies=AF_UNIX",
+            "--property=RestrictNamespaces=yes",
+            "--property=KillMode=control-group", "--property=Restart=no",
+            "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=45s",
+            "--property=UMask=0077", "--property=NoNewPrivileges=yes",
+            "--property=LimitCORE=0", "--property=LimitFSIZE=16777216",
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-inspect "
+            + intent.id + " " + intent.nonce,
+            *runtime.mount_properties(box),
+            "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.conversations")
+
+
+def inspect_locked(box, config):
+    """Read-only worker under the global lock, tracked until acknowledged exit."""
+    import json
+    from .agy_binary import require_clear
+    from .conversations import MAX_OUTPUT
+    require_clear()
+    if excluded(box.id):
+        raise StateError("Interrupted execution operation; run stop before listing")
+    if check_box_identity(box, config.project_gid) != box:
+        raise StateError("Box identity differs from canonical configuration")
+    if not host_guard.running_systemd():
+        raise StateError("Booted systemd host required for conversation inspection")
+    host_guard.refresh()
+    owned = units(box)
+    verify_processes(box, owned)
+    temporary = not os.path.lexists(runtime.path(box))
+    intent = Intent(box.id, secrets.token_hex(8))
+    _save(intent, "inspect")
+    try:
+        runtime.prepare(box)
+        args = inspection_arguments(box, intent)
+        result = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                close_fds=True, timeout=60,
+                                env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
+        unit = unit_name(intent, "inspect")
+        info = _info(unit)
+        if _owned(box, unit, info) and info.get("ActiveState") not in ("inactive", "failed"):
+            raise StateError("Conversation worker remains active; run stop before retrying")
+        verify_processes(box, units(box))
+        if temporary:
+            runtime.remove(box)
+        if result.returncode == 3 and result.stdout == b"REFUSED\n":
+            _clear(box.id, "inspect")
+            raise StateError("Conversation inspection refused; verify AGY version and private metadata")
+        if result.returncode or len(result.stdout) > MAX_OUTPUT + 1:
+            raise StateError("Conversation worker failed; run stop before retrying")
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict) or set(data) != {"initialized", "conversations"}:
+            raise StateError("Invalid conversation worker output")
+        _clear(box.id, "inspect")
+        _log("conversations", box, "OK", intent.nonce)
+        return data
+    except subprocess.TimeoutExpired:
+        _log("conversations", box, "ERROR", intent.nonce)
+        raise StateError("Conversation worker timed out; run stop before retrying") from None
+    except BaseException:
+        _log("conversations", box, "ERROR", intent.nonce)
+        raise
+
+
 def stop_locked(box):
     """Persist exclusion first; block network, stop all cgroups, then teardown."""
     intent = _intent(box.id, "stop") or Intent(box.id, secrets.token_hex(8))
     _save(intent, "stop")
     _clear(box.id, "start")
     _clear(box.id, "auth")
+    _clear(box.id, "inspect")
     try:
         if host_guard.running_systemd():
             record = activation._runtime(box.id)
@@ -484,10 +564,11 @@ def stop_locked(box):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("check-start", "check-auth"):
+    if len(sys.argv) != 4 or sys.argv[1] not in ("check-start", "check-auth", "check-inspect"):
         raise SystemExit(3)
     try:
-        check_start(Intent(sys.argv[2], sys.argv[3]), auth=sys.argv[1] == "check-auth")
+        check_start(Intent(sys.argv[2], sys.argv[3]), auth=sys.argv[1] == "check-auth",
+                    inspect=sys.argv[1] == "check-inspect")
     except (StateError, NativeError, OSError, ValueError) as error:
         print(f"Execution pre-start refused: {error}", file=sys.stderr)
         raise SystemExit(3) from None

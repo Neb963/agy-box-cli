@@ -47,3 +47,12 @@ identity allocation use create --resume ID; for interrupted execution use stop B
 Do not use ordinary gh auth logout in a box: it may revoke the shared credential.
 Refresh copies after administrator credential expiration or rotation; the manager
 never stores a plaintext token or copies undocumented refresh credentials.
+
+.SH CONVERSATIONS
+Run
+.B sudo agy-box-cli conversations BOX
+to inspect native conversation IDs, titles, workspace paths, modification times,
+status, disk usage and identifiable descendants. It does not initialize AGY,
+activate a stopped network, or modify its state. Titles and paths are escaped
+as JSON strings; unknown metadata and incomplete dependency information
+must not be treated as an empty transfer set. Listing is not a transfer lock.

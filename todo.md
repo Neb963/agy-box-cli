@@ -2,8 +2,8 @@
 
 **Active phase:** P11 — Conversation listing.
 
-- [ ] Verify native list/clean-preview format with official digest-verified disposable AGY and synthetic SQLite metadata; pin exact tested binary.
-- [ ] Implement read-only isolated listing under box identity, workspace metadata and dependency discovery; uninitialized box must stay clean.
-- [ ] Run required F/L/U on exact SHA, resolve failures, record evidence, remove temporary observation workflow.
+- [x] Actual AGY 1.5.24 native list and flag-first cleanup preview observed; fixture hashes unchanged (observation 2, run 47364492934).
+- [ ] Read-only fixed isolated worker, native listing, summary workspace/lineage and narrow per-conversation metadata fallback; implementation pushed, integration tests pending.
+- [ ] Add actual installed real UID/SQLite and pinned native executable regression, run F/L/U, resolve failures, remove temporary observation workflow and close phase.
 
-P10 CI 83 passed. Next action: native list observed on 1.5.24; check flag-first clean dry-run and byte invariance. First probe failed on flag ordering; no passing claim.
+Next: add and run mandatory tests. No phase completion claim.

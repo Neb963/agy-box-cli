@@ -48,7 +48,7 @@ def wait_for(predicate, message, timeout=15):
 
 
 class Session:
-    def __init__(self, box, cfg, *, expect="ONLINE"):
+    def __init__(self, box, cfg, *, expect="ONLINE", reject=None):
         self.box = box
         self.buffer = b""
         self.pid, self.fd = pty.fork()
@@ -74,6 +74,18 @@ class Session:
             except BaseException:
                 os._exit(127)
         try:
+            if reject is not None:
+                self.read_until(reject.encode(), timeout=45)
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    pid, status = os.waitpid(self.pid, os.WNOHANG)
+                    if pid:
+                        os.close(self.fd)
+                        self.fd = None
+                        check(os.waitstatus_to_exitcode(status) == 3, "Credential launch refusal did not exit 3")
+                        return
+                    time.sleep(0.1)
+                raise AssertionError("Rejected launch did not terminate")
             self.read_until((expect + " (").encode(), timeout=45)
             self.read_until(b"$ ", timeout=35)
             wait_for(lambda: execution.lifecycle(box) == "RUNNING", "Actual shell service not running")
@@ -469,6 +481,9 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
         native_namespaces(second)
+        import runpy
+        first, second = runpy.run_path(str(Path(__file__).with_name("credential_ci.py")))["exercise"](
+            fixture, cfg, a, b, first, second, other, Session, check_shell, sessions)
         first.run("""
 import os, subprocess
 from pathlib import Path

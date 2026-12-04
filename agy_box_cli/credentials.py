@@ -241,12 +241,13 @@ def _pids(box, owned):
         if row.get("ActiveState") != "active" or pid <= 0:
             raise StateError("Private credential service unavailable; stop and reopen")
         proc = Path(f"/proc/{pid}")
-        if (os.stat(proc / "exe") != os.stat(tool.value)
-                and not os.path.samefile(proc / "exe", tool.value)):
+        if not os.path.samefile(proc / "exe", tool.value):
             raise StateError("Unexpected private credential executable")
+        uid_line = next((line for line in (proc / "status").read_text().splitlines()
+                         if line.startswith("Uid:")), "")
         if (os.stat(proc / "ns/net").st_ino != namespace
                 or execution._proc_group(pid) != execution.cgroup(box.id) + "/" + unit
-                or proc.stat().st_uid != box.uid):
+                or uid_line.split()[1:] != [str(box.uid)] * 4):
             raise StateError("Private credential process outside owned boundary")
         pids.append(pid)
     return tuple(pids)

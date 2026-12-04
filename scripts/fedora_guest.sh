@@ -186,7 +186,7 @@ rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
 if [[ $3 == network || $3 == coexistence ]]; then
-  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /home/fedora/agy-box-cli-ci/mullvad.rpm

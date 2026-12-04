@@ -6,15 +6,31 @@ userspace container, not a substitute for the systemd boundary or Fedora V.
 """
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
-import time
 
 from agy_box_cli import credentials, execution, management, runtime
 from agy_box_cli.config import BOX_DIR
 from agy_box_cli.native import Tool
 from agy_box_cli.state import StateError
+
+PAM_DIR = Path("/etc/agy-box-cli-ci-pam")
+
+
+def pam_fixture():
+    # Test-only PAM configuration, never the system login stack. The packaged
+    # pam_exec obtains the synthetic conversation response and provides its
+    # native auth token to pam_gnome_keyring. No PAM session/logind/login,
+    # no account password or production configuration changes.
+    PAM_DIR.mkdir(mode=0o755)
+    (PAM_DIR / "agy-ci").write_text(
+        "auth required pam_exec.so expose_authtok quiet /usr/bin/true\n"
+        "auth required pam_gnome_keyring.so\n")
+
+
+def remove_pam_fixture():
+    (PAM_DIR / "agy-ci").unlink()
+    PAM_DIR.rmdir()
 
 
 def check(ok, message):
@@ -41,9 +57,55 @@ def native(args, data=None, timeout=8):
                           timeout=timeout, check=False)
 
 def unlock(secret, *, correct=True):
-    result = native([Tool.KEYRING.value, '--unlock', '--components=secrets',
-                     '--control-directory=' + os.environ['GNOME_KEYRING_CONTROL']], secret)
-    if correct: assert result.returncode == 0, 'Native unlock command failed'
+    # The native --unlock CLI initializes a new daemon, not an already
+    # supervised provider. Exercise the distro's actual PAM unlock module
+    # headlessly using its ordinary conversation and existing control socket.
+    # This fixture never calls pam_open_session or modifies account passwords.
+    import ctypes as t
+    pam = t.CDLL('libpam.so.0')
+    libc = t.CDLL('libc.so.6')
+    class Msg(t.Structure):
+        _fields_ = [('style',t.c_int),('message',t.c_char_p)]
+    class Resp(t.Structure):
+        _fields_ = [('response',t.c_void_p),('code',t.c_int)]
+    Callback = t.CFUNCTYPE(t.c_int,t.c_int,t.POINTER(t.POINTER(Msg)),
+                           t.POINTER(t.POINTER(Resp)),t.c_void_p)
+    class Conv(t.Structure):
+        _fields_ = [('callback',Callback),('data',t.c_void_p)]
+    libc.calloc.argtypes = [t.c_size_t,t.c_size_t]
+    libc.calloc.restype = t.c_void_p
+    libc.strdup.argtypes = [t.c_char_p]
+    libc.strdup.restype = t.c_void_p
+    libc.free.argtypes = [t.c_void_p]
+    @Callback
+    def respond(n,messages,responses,data):
+        if n != 1 or messages[0].contents.style != 1: return 19
+        ptr = libc.calloc(1,t.sizeof(Resp))
+        if not ptr: return 5
+        row = t.cast(ptr,t.POINTER(Resp))
+        row[0].response = libc.strdup(secret)
+        if not row[0].response:
+            libc.free(ptr)
+            return 5
+        responses[0] = row
+        return 0
+    handle = t.c_void_p()
+    conv = Conv(respond,None)
+    pam.pam_start_confdir.argtypes = [t.c_char_p,t.c_char_p,t.POINTER(Conv),
+                                      t.c_char_p,t.POINTER(t.c_void_p)]
+    pam.pam_putenv.argtypes = [t.c_void_p,t.c_char_p]
+    pam.pam_authenticate.argtypes = [t.c_void_p,t.c_int]
+    pam.pam_end.argtypes = [t.c_void_p,t.c_int]
+    rc = pam.pam_start_confdir(b'agy-ci',os.environ['USER'].encode(),t.byref(conv),
+                               b'/etc/agy-box-cli-ci-pam',t.byref(handle))
+    assert rc == 0, 'Native test PAM initialization failed'
+    try:
+        for name in ('GNOME_KEYRING_CONTROL','XDG_RUNTIME_DIR'):
+            assert pam.pam_putenv(handle,(name+'='+os.environ[name]).encode()) == 0
+        rc = pam.pam_authenticate(handle,0)
+    finally:
+        pam.pam_end(handle,rc)
+    assert (rc == 0) == correct, 'Native PAM keyring unlock result mismatch'
 
 def require_denied():
     try: c.require_unlocked()
@@ -148,6 +210,14 @@ def actual_pids(box):
 
 
 def exercise(fixture, cfg, a, b, first, second, other, Session, check_shell, sessions):
+    pam_fixture()
+    try:
+        return _exercise(fixture, cfg, a, b, first, second, other, Session, check_shell, sessions)
+    finally:
+        remove_pam_fixture()
+
+
+def _exercise(fixture, cfg, a, b, first, second, other, Session, check_shell, sessions):
     a_pids, b_pids = actual_pids(a), actual_pids(b)
     check(not set(a_pids) & set(b_pids), "Box credential processes shared across identities")
     first.run(code(f"""
@@ -227,6 +297,14 @@ assert result.returncode != 0 and not result.stdout, 'Failed provider store pers
 def userspace():
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0
           and not Path("/run/systemd/system").is_dir(), "Disposable Fedora userspace only")
+    pam_fixture()
+    try:
+        _userspace()
+    finally:
+        remove_pam_fixture()
+
+
+def _userspace():
     box = management.load_box(next(Path(BOX_DIR).glob("*.toml")).stem)
     # Exercise the actual installed runtime constructor as root, then its
     # generated bus policy in the unprivileged native userspace test.

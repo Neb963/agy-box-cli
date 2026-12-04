@@ -46,7 +46,7 @@ def _check_directory(fd, owner, *, system_root=False):
 
 
 @contextmanager
-def open_trusted_directory(path):
+def open_trusted_directory(path, *, private=True):
     """Open an absolute path through system-owned ancestors without symlinks."""
     if not isinstance(path, str) or not path.startswith("/") or os.path.normpath(path) != path:
         raise StateError("Invalid management directory path")
@@ -60,7 +60,7 @@ def open_trusted_directory(path):
             os.close(fd)
             fd = child
             _check_directory(fd, 0)
-        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
+        if private and stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
             raise StateError("Management directory must have mode 0700")
         yield fd
     finally:
@@ -73,29 +73,29 @@ def _check_name(name):
         raise StateError("Invalid management file name")
 
 
-def _check_file(fd, owner):
+def _check_file(fd, owner, mode=0o600):
     info = os.fstat(fd)
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1
-            or stat.S_IMODE(info.st_mode) != 0o600):
+            or (owner == 0 and info.st_gid != 0) or stat.S_IMODE(info.st_mode) != mode):
         raise StateError("Management file must be private, regular and singly linked")
 
 
-def _open_existing(directory, name, owner, access=os.O_RDONLY):
+def _open_existing(directory, name, owner, access=os.O_RDONLY, *, mode=0o600):
     fd = os.open(name, access | _FILE_FLAGS, dir_fd=directory)
     try:
-        _check_file(fd, owner)
+        _check_file(fd, owner, mode)
     except BaseException:
         os.close(fd)
         raise
     return fd
 
 
-def read_private_file(directory, name, limit, *, owner=0):
+def read_private_file(directory, name, limit, *, owner=0, mode=0o600):
     _check_directory(directory, owner)
     _check_name(name)
     if type(limit) is not int or limit <= 0:
         raise ValueError("Invalid read limit")
-    fd = _open_existing(directory, name, owner)
+    fd = _open_existing(directory, name, owner, mode=mode)
     with os.fdopen(fd, "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
@@ -103,16 +103,18 @@ def read_private_file(directory, name, limit, *, owner=0):
     return data
 
 
-def atomic_write(directory, name, data, *, owner=0):
+def atomic_write(directory, name, data, *, owner=0, mode=0o600):
     """Flush file, atomically replace, then flush directory; never follow links."""
     _check_directory(directory, owner)
     _check_name(name)
     if name == LOCK_NAME:
         raise StateError("The mutation lock inode must never be replaced")
+    if mode not in (0o600, 0o440) or (mode == 0o440 and owner != 0):
+        raise StateError("Invalid protected file mode")
     if not isinstance(data, bytes):
         raise TypeError("Management file content must be bytes")
     try:
-        existing = _open_existing(directory, name, owner)
+        existing = _open_existing(directory, name, owner, mode=mode)
     except FileNotFoundError:
         pass
     else:
@@ -122,8 +124,10 @@ def atomic_write(directory, name, data, *, owner=0):
                  0o600, dir_fd=directory)
     try:
         with os.fdopen(fd, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            _check_file(stream.fileno(), owner)
+            if owner == 0:
+                os.fchown(stream.fileno(), 0, 0)
+            os.fchmod(stream.fileno(), mode)
+            _check_file(stream.fileno(), owner, mode)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -176,3 +180,15 @@ def mutation_lock(*, timeout=30):
     with open_trusted_directory(RUNTIME_DIR) as directory:
         with _lock(directory, timeout=timeout):
             yield
+
+
+def remove_private_file(directory, name, *, mode=0o600):
+    """Remove only a verified protected regular file; never remove the lock."""
+    _check_directory(directory, 0)
+    _check_name(name)
+    if name == LOCK_NAME:
+        raise StateError("The mutation lock inode must never be removed")
+    fd = _open_existing(directory, name, 0, mode=mode)
+    os.close(fd)
+    os.unlink(name, dir_fd=directory)
+    os.fsync(directory)

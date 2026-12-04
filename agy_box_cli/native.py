@@ -11,9 +11,15 @@ class NativeError(RuntimeError):
 class Tool(Enum):
     ID = "/usr/bin/id"
     GETENT = "/usr/bin/getent"
+    GROUPADD = "/usr/sbin/groupadd"
+    USERADD = "/usr/sbin/useradd"
+    USERMOD = "/usr/sbin/usermod"
+    GETFACL = "/usr/bin/getfacl"
+    SETFACL = "/usr/bin/setfacl"
+    VISUDO = "/usr/sbin/visudo"
 
 
-def run_tool(tool: Tool, args=(), *, timeout=10):
+def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=()):
     """Run a trusted native executable; callers validate action-specific arguments."""
     if not isinstance(tool, Tool):
         raise TypeError("Untrusted executable")
@@ -21,6 +27,10 @@ def run_tool(tool: Tool, args=(), *, timeout=10):
         not isinstance(arg, str) or "\x00" in arg for arg in args
     ):
         raise ValueError("Invalid native arguments")
+    if pass_fds and (tool not in (Tool.GETFACL, Tool.SETFACL)
+                     or len(pass_fds) != 1 or type(pass_fds[0]) is not int
+                     or pass_fds[0] < 3):
+        raise ValueError("Invalid inherited descriptor")
     if not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
         raise ValueError("Invalid native timeout")
     try:
@@ -34,6 +44,7 @@ def run_tool(tool: Tool, args=(), *, timeout=10):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             close_fds=True,
+            pass_fds=pass_fds,
             timeout=timeout,
             check=False,
         )

@@ -9,4 +9,4 @@
 - [ ] Implement P02 portions of init/create/list/config; distinguish incomplete identities from usable boxes.
 - [ ] Real Linux UID/ACL/sudoers and installed Fedora userspace tests, all F/L/U green; record tested SHA.
 
-Next: implement configuration and native identity primitives. Preserve P01 lock, private state and GID 0 trust boundary. No production launch until execution/network phases are complete. VPN, runtime, credential and desktop completion belong to later phases.
+Implemented canonical record schema, protected sudoers file primitives, native account/group and subordinate-ID verification, locked/expired account provisioning and clean home creation. Next: implement approved workspace and durable init/create transactions, fixed launcher, CLI and tests. Existing P01 config fixtures need updating with new canonical fields. Preserve P01 lock, private state and GID 0 trust boundary. No production launch until execution/network phases are complete. VPN, runtime, credential and desktop completion belong to later phases.

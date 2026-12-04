@@ -186,7 +186,7 @@ Earlier [failed V run](https://github.com/Neb963/agy-box-cli/actions/runs/474049
 ## P16 — Candidate qualification
 
 **Status:** ACTIVE  
-**Evidence:** Candidate source `d113ba01aded22fadbf253f8e8c74f193064546c`: [full qualification run 47408351965](https://github.com/Neb963/agy-box-cli/actions/runs/47408351965) dispatched on the exact revision. F (87 tests) and L identity passed; L network and U running, followed by V coexistence, desktop, lifecycle and actual P15-to-candidate upgrade using the single U-tested RPM. Acceptance artifact gated on successful full run; no V or publication success claimed yet.
+**Evidence:** Candidate source `d113ba01aded22fadbf253f8e8c74f193064546c`: [full qualification run 47408351965](https://github.com/Neb963/agy-box-cli/actions/runs/47408351965) dispatched on the exact revision. F (87 tests), L identity and U passed; single installed userspace RPM SHA-256 `c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905` (development artifact 15881645763). L network running, followed by V coexistence, desktop, lifecycle and actual P15-to-candidate upgrade consuming those exact bytes. Acceptance artifact gated on successful full run; no V or publication success claimed yet.
 
 - [ ] Build exact installable RPM.
 - [ ] run full automated regression, real Fedora install/upgrade/uninstall and end-to-end two-box workflows. Reconcile each SPEC §11 row against automated evidence and explicit operator residual.

@@ -15,8 +15,8 @@ from .state import StateError, atomic_write, open_trusted_directory, read_privat
 # A private, root-owned override for ordinary local rootless engines. The
 # system manager delegates the workload subtree; no host user bus or user
 # manager is needed. File events/logs do not depend on host journal sockets.
-# Retain the read-only kernel tunables boundary; do not request Podman's
-# default ping_group_range write. TCP/UDP do not require ICMP ping support.
+# Do not request Podman's optional default ping_group_range write.
+# TCP/UDP workloads do not require ICMP ping support.
 CONTAINERS_NAME = "agy-box-containers.conf"
 CONTAINERS_PATH = "/run/" + CONTAINERS_NAME
 CONTAINERS_CONF = (b'[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nremote = false\n'
@@ -154,7 +154,7 @@ def prepare(box):
             os.close(root)
 
 
-def mount_properties(box):
+def mount_properties(box, *, rootless=False):
     base = path(box)
     # Whole prepopulated /run bind, never a partial mask of a host IPC socket.
     # Both supported distro symlink targets already exist in the private tree.
@@ -175,7 +175,13 @@ def mount_properties(box):
             "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd",
             "--property=PrivateMounts=yes", "--property=PrivateIPC=yes",
             "--property=ProtectProc=invisible", "--property=ProtectSystem=full",
-            "--property=ProtectKernelTunables=yes", "--property=ProtectKernelModules=yes")
+            "--property=ProtectKernelModules=yes",
+            # ProtectKernelTunables creates locked submounts under proc/sys.
+            # Linux refuses fresh proc mounts in child user/PID namespaces
+            # when those masks would be uncovered. Only ordinary workloads
+            # need native rootless mounts; kernel UID/capability checks
+            # still deny access to parent and global tunables.
+            *(("--property=ProtectKernelTunables=yes",) if not rootless else ()))
 
 
 def remove(box):

@@ -252,6 +252,17 @@ assert os.stat(os.environ['XDG_RUNTIME_DIR']).st_uid == {box.uid}
 assert Path('/etc/resolv.conf').read_text().splitlines()[0] == 'nameserver 127.0.0.1'
 assert 'hosts: files dns' in Path('/etc/nsswitch.conf').read_text().splitlines()
 assert not os.access('/etc/agy-box-cli', os.R_OK)
+# Opening for write tests permission without changing any setting.
+for tunable in ('/proc/sys/kernel/hostname', '/proc/sys/kernel/modprobe',
+                '/proc/sys/net/ipv4/ip_forward', '/proc/sys/net/ipv4/conf/all/forwarding',
+                '/proc/sysrq-trigger'):
+    try:
+        fd = os.open(tunable, os.O_WRONLY | os.O_CLOEXEC)
+    except OSError:
+        pass
+    else:
+        os.close(fd)
+        raise AssertionError('Parent/global tunable writable: ' + tunable)
 assert not Path('/run/netns').exists()
 assert not Path('/run/systemd/resolve/io.systemd.Resolve').exists()
 assert not Path('/run/systemd/resolve/io.systemd.Resolve.Monitor').exists()
@@ -348,6 +359,17 @@ while not (runtime / 'p05-mapped.release').exists():
 assert subprocess.run(['/usr/sbin/ip','link','add','agy-escape','type','dummy'],capture_output=True).returncode != 0
 assert subprocess.run(['/usr/sbin/nft','list','tables'],capture_output=True).returncode != 0
 assert subprocess.run(['/usr/bin/nsenter','--net=/proc/1/ns/net','/usr/bin/true'],capture_output=True).returncode != 0
+# Opening for write tests permission without changing any setting.
+for tunable in ('/proc/sys/kernel/hostname', '/proc/sys/kernel/modprobe',
+                '/proc/sys/net/ipv4/ip_forward', '/proc/sys/net/ipv4/conf/all/forwarding',
+                '/proc/sysrq-trigger'):
+    try:
+        fd = os.open(tunable, os.O_WRONLY | os.O_CLOEXEC)
+    except OSError:
+        pass
+    else:
+        os.close(fd)
+        raise AssertionError('Parent/global tunable writable: ' + tunable)
 assert not Path('/run/netns').exists()
 p = subprocess.run(['/usr/bin/unshare','--net','/usr/bin/python3','-I','-c',{nested!r}],
                    capture_output=True, timeout=15)
@@ -355,6 +377,12 @@ if {restricted!r}:
     assert p.returncode != 0 and b'Operation not permitted' in p.stderr, p.stderr
 else:
     assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
+    # A stock independent child proc mount, not just an OCI engine error.
+    # This runs only on a platform supporting the actual mapped namespaces.
+    proc = subprocess.run(['/usr/bin/unshare','--mount','--pid','--fork','--mount-proc',
+                           '/usr/bin/python3','-I','-c','import os; assert os.getpid() == 1'],
+                          capture_output=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr.decode(errors='replace')[-1000:]
 """
     # Real util-linux and set-ID shadow helpers, not simulated UID mapping.
     # A mapped process may not inspect /proc/self/ns/net in a parent-owned
@@ -365,7 +393,7 @@ import subprocess
 args = ['/usr/bin/unshare','--user','--map-root-user',
         '--map-users=1:{box.subuid}:65536','--map-groups=1:{box.subgid}:65536',
         '/usr/bin/python3','-I','-c',{child!r}]
-p = subprocess.run(args,capture_output=True,timeout=30)
+p = subprocess.run(args,capture_output=True,timeout=40)
 assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
 """
     # Actual independent initial-host listeners, with positive controls.
@@ -380,7 +408,7 @@ assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
         listener.setblocking(False)
         listeners.append(listener)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(session.run, code, 40)
+        future = pool.submit(session.run, code, 50)
         try:
             def observe(name):
                 marker = root / (name + ".pid")
@@ -400,7 +428,7 @@ assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
                 check(observe("p05-nested") not in (parent_net, host_net),
                       "Nested child reused parent or host network namespace")
                 (root / "p05-nested.release").touch()
-            future.result(timeout=40)
+            future.result(timeout=50)
             for listener in listeners:
                 try:
                     connection, _ = listener.accept()
@@ -415,7 +443,7 @@ assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
                 (root / (name + ".release")).touch()
             for listener in listeners:
                 listener.close()
-    print("PASS: actual subordinate maps, parent namespace and cgroup observed; parent route/firewall and host namespace denied", flush=True)
+    print("PASS: actual subordinate maps, parent namespace and cgroup observed; parent route/firewall/tunables and host namespace denied", flush=True)
     if restricted:
         print("NOT RUN on Ubuntu: successful nested child creation; platform baseline and confined denial both observed; V mandatory", flush=True)
     else:

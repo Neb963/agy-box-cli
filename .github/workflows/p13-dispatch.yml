@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Requalify Fedora devtools without unnecessary native sysctl writes
+      - name: Requalify Fedora rootless workload proc mounts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

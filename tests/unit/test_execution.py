@@ -46,8 +46,9 @@ class ExecutionTests(unittest.TestCase):
                                                 "pasta_options": ["--dns-host", "127.0.0.1"]}})
         intent = execution.Intent(self.box.id, "fedcba9876543210")
         record = SimpleNamespace(link=SimpleNamespace(namespace="agy-box-cli-" + self.box.id))
-        with patch("agy_box_cli.runtime.mount_properties", return_value=()):
+        with patch("agy_box_cli.runtime.mount_properties", return_value=()) as mounts:
             args = execution.shell_arguments(self.box, record, intent, "xterm", (123, 124))
+        mounts.assert_called_once_with(self.box, rootless=True)
         self.assertIn("--property=Delegate=yes", args)
         self.assertIn("--property=DelegateSubgroup=workloads", args)
         self.assertIn("CONTAINERS_CONF_OVERRIDE=" + runtime.CONTAINERS_PATH, args)
@@ -65,3 +66,12 @@ class ExecutionTests(unittest.TestCase):
             runtime._label_mount_source(11, "/tmp")
         query.assert_called_once_with(runtime.Tool.MATCHPATHCON, ("-n", "/tmp"))
         label.assert_called_once_with(11, "security.selinux", context + b"\0")
+
+    def test_rootless_mount_exception_scoped(self):
+        with patch("agy_box_cli.runtime.os.path.isdir", return_value=False), \
+             patch("agy_box_cli.runtime.os.path.realpath", return_value="/run/systemd/resolve/stub-resolv.conf"):
+            fixed = runtime.mount_properties(self.box)
+            workload = runtime.mount_properties(self.box, rootless=True)
+        self.assertIn("--property=ProtectKernelTunables=yes", fixed)
+        self.assertEqual(set(fixed) - set(workload), {"--property=ProtectKernelTunables=yes"})
+        self.assertFalse(set(workload) - set(fixed))

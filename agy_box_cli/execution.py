@@ -222,7 +222,7 @@ def shell_arguments(box, record, intent, term, credential_pids):
             "--property=UMask=0002",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-start "
             + intent.id + " " + intent.nonce,
-            *runtime.mount_properties(box),
+            *runtime.mount_properties(box, rootless=True),
             "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
             "/usr/bin/python3", "-I", "-m", "agy_box_cli.credentials", "shell",
             *(str(pid) for pid in credential_pids))

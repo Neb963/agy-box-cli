@@ -165,8 +165,8 @@ Earlier [V31](https://github.com/Neb963/agy-box-cli/actions/runs/47392866593) an
 
 ## P15 — Complete CLI and diagnostics
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P14 is closed; P15 implementation and verification pending.
 
 - [ ] Finish argument-driven and menu parity, `doctor` and status accuracy, error messages, journal redaction, manual and one-command installation instructions. Integrate every command.
 - [ ] remove temporary scaffolding and unsupported alternate paths.

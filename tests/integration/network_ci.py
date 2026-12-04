@@ -378,10 +378,10 @@ def p04(directory, a_user, b_user):
     a = activate_box(a_box)
     b = activate_box(b_box)
     from agy_box_cli.proxy_identity import load_worker
-    observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
+    observe_domain = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
     for record in (a, b):
         resolver.verify_process(record, load_worker(record.id, resolver=True))
-        observe("resolver", resolver._info(record)["MainPID"], expected="named_t")
+        observe_domain("resolver", resolver._info(record)["MainPID"], expected="named_t")
     print("PASS: actual owned resolver UID, capabilities, NNP and native security domain", flush=True)
     with mutation_lock():
         for box, expected in ((a_box, "45.67.89.11"), (b_box, "45.67.89.12")):

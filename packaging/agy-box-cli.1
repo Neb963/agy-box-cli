@@ -1,0 +1,38 @@
+.TH AGY-BOX-CLI 1
+.SH NAME
+agy-box-cli \- native isolated Antigravity CLI development identities
+.SH SYNOPSIS
+.B agy-box-cli
+.I COMMAND
+.RI [ ARGUMENTS ]
+.SH DESKTOP
+Use the AGY shortcut generated for each box. The shortcut opens a named
+Konsole profile in that box's native nested Wayland window. The administrator's
+default Konsole profile is unchanged. Choose Konsole's
+.B Clone Tab
+action for another tab using the same box profile; ordinary New Tab uses
+the administrator's default profile. A host tab is not a box.
+.PP
+Run
+.B agy
+and use its own manual login instructions. In a cloned box tab run
+.B chromium
+and paste the authorization URL into the browser. The browser uses its own
+normal private profile and native libsecret credential backend; initialize
+or unlock the private GNOME Keyring collection using its native prompt.
+The manager does not capture authorization URLs, automate login, or set a
+keyring password. Never use a host browser as a fallback.
+.PP
+The terminal and browser share the per-box nested Wayland clipboard.
+The desktop window is isolated from other boxes and the parent compositor.
+For a local preview open http://localhost:PORT in the box browser.
+An offline isolated terminal remains available if a display is unavailable.
+After logging back into KDE, reopen the box shortcut to recreate the display.
+.B sudo agy-box-cli stop BOX
+stops owned box processes and its nested display, preserving private home data.
+.SH MAINTENANCE
+Run
+.B agy-box-cli --help
+for the current command contract. See the installed README and SPEC for
+administrator-local AGY promotion, compatible rollback and protected backup.
+Development packages are not release-qualified.

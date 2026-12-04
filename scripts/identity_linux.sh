@@ -51,5 +51,7 @@ sudo install -d -m 0755 "$site/agy_box_cli"
 sudo install -m 0644 agy_box_cli/*.py "$site/agy_box_cli/"
 sudo install -D -m 0755 bin/agy-box-cli /usr/bin/agy-box-cli
 sudo install -D -m 0755 bin/agy-box-cli-launch /usr/libexec/agy-box-cli-launch
+sudo install -D -m 0755 bin/chromium /usr/libexec/agy-box-cli/bin/chromium
+sudo ln -s chromium /usr/libexec/agy-box-cli/bin/chromium-browser
 sudo install -d -m 0700 /etc/agy-box-cli /etc/agy-box-cli/boxes /run/agy-box-cli /var/lib/agy-box-cli
 sudo env AGY_BOX_CI=1 /usr/bin/python3 -I tests/integration/identity_ci.py

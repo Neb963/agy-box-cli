@@ -33,6 +33,7 @@ Requires:       libselinux-utils
 Requires:       weston
 Requires:       wayland-utils
 Requires:       konsole
+Requires:       chromium
 Requires(post): systemd
 
 %description
@@ -49,6 +50,9 @@ This development build refuses operations until their implementation is safe.
 install -d %{buildroot}%{_bindir} %{buildroot}%{python3_sitelib}/agy_box_cli
 install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
 install -D -m 0755 bin/agy-box-cli-launch %{buildroot}%{_libexecdir}/agy-box-cli-launch
+install -D -m 0755 bin/chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium
+ln -s chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium-browser
+install -D -m 0644 packaging/agy-box-cli.1 %{buildroot}%{_mandir}/man1/agy-box-cli.1
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
 install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
@@ -64,6 +68,8 @@ ln -s ../agy-box-cli-guard.service %{buildroot}%{_unitdir}/multi-user.target.wan
 %doc README.md
 %{_bindir}/agy-box-cli
 %{_libexecdir}/agy-box-cli-launch
+%{_libexecdir}/agy-box-cli/
+%{_mandir}/man1/agy-box-cli.1*
 %{python3_sitelib}/agy_box_cli/
 %dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli
 %dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli/boxes

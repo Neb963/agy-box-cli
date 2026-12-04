@@ -181,7 +181,7 @@ def clean_environment(box, term="xterm-256color"):
         term = "xterm-256color"
     home = box.home
     return {"HOME": home, "USER": box.account, "LOGNAME": box.account, "SHELL": "/bin/bash",
-            "PATH": "/usr/local/bin:" + home + "/.local/bin:/usr/bin:/usr/sbin",
+            "PATH": "/usr/local/bin:/usr/libexec/agy-box-cli/bin:" + home + "/.local/bin:/usr/bin:/usr/sbin",
             "LANG": "C.UTF-8", "TERM": term, "XDG_RUNTIME_DIR": f"/run/user/{box.uid}",
             "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
             "XDG_DATA_HOME": home + "/.local/share", "XDG_STATE_HOME": home + "/.local/state",

@@ -37,13 +37,13 @@ from agy_box_cli.state import StateError
 from agy_box_cli.native import Tool
 login = 'synthetic-ci'
 account = gh.Account(login, 'Synthetic Author', 'synthetic@example.invalid')
-def value(revision):
+def access_value(revision):
     return hashlib.sha256(('P10-disposable-access:' + str(revision)).encode()).hexdigest().encode()
 
 def adapter(mode, revision):
     def run(args, env, **kwargs):
         assert not any(key in env for key in ('GH_TOKEN','GITHUB_TOKEN','GH_DEBUG','GIT_TRACE'))
-        token = value(revision)
+        token = access_value(revision)
         assert not any(token in arg.encode() for arg in args)
         assert not any(token in val.encode() for val in env.values())
         if args[:3] == [gh.GH, 'auth', 'login']:
@@ -86,9 +86,9 @@ def stage_absent():
 def verify(revision):
     env = gh.clean_env(os.environ)
     env['GH_CONFIG_DIR'] = str(Path.home()/'.config/gh')
-    gh.verify_secure(account,value(revision),env,providers())
+    gh.verify_secure(account,access_value(revision),env,providers())
     raw=gh.quiet([gh.GIT,'credential','fill'],env,data=b'protocol=https\nhost=github.com\n\n')
-    assert dict(row.split(b'=',1) for row in raw.splitlines() if b'=' in row)[b'password']==value(revision)
+    assert dict(row.split(b'=',1) for row in raw.splitlines() if b'=' in row)[b'password']==access_value(revision)
     assert gh.quiet([gh.GIT,'config','--global','--get','user.name'],env).strip()==b'Synthetic Author'
     assert gh.quiet([gh.GIT,'config','--global','--get','user.email'],env).strip()==b'synthetic@example.invalid'
     assert not gh.quiet([gh.GIT,'config','--global','--get-all','credential.helper'],env,allowed=(0,1))
@@ -97,14 +97,14 @@ def verify(revision):
     for path in (Path.home()/'.config/gh',Path.home()/'.local/share/keyrings'):
         for entry in path.glob('*'):
             if entry.is_file():
-                assert value(1) not in entry.read_bytes() and value(2) not in entry.read_bytes()
+                assert access_value(1) not in entry.read_bytes() and access_value(2) not in entry.read_bytes()
     stage_absent()
 
 def refused(mode, revision):
     target = Path.home()/'.config/gh/hosts.yml'
     previous = target.read_bytes() if target.exists() else None
     try:
-        gh.provision_local(account,value(revision),providers(),runner=adapter(mode,revision),prompt=False)
+        gh.provision_local(account,access_value(revision),providers(),runner=adapter(mode,revision),prompt=False)
     except StateError:
         pass
     else:
@@ -121,12 +121,12 @@ def removed():
 LOCAL_INITIALIZE = CLIENT + """
 refused('fallback',1)
 refused('login-failure',1)
-gh.provision_local(account,value(1),providers(),runner=adapter('ok',1),prompt=False)
+gh.provision_local(account,access_value(1),providers(),runner=adapter('ok',1),prompt=False)
 verify(1)
 refused('fallback',1)
 refused('wrong-account',1)
 verify(1)
-gh.provision_local(account,value(2),providers(),runner=adapter('ok',2),prompt=False)
+gh.provision_local(account,access_value(2),providers(),runner=adapter('ok',2),prompt=False)
 verify(2)
 """
 LOCAL_REOPEN = CLIENT + """

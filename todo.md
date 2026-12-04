@@ -8,3 +8,5 @@
 - [ ] Execute exact-SHA F/L/U, fix failures and record evidence. P13 owns enforcing Fedora regression; actual authorized token and live GitHub remain O.
 
 Next: inspect exact candidate F/L/U. CI 79 fast failed because the prior checkpoint expected auth refresh to be unavailable; corrected test to require root and no mutation. Production P10 is implemented, new real adapter/Git tests unverified. P09 regression identities explicitly use only the lower-level identity stage in fixtures, never a public production bypass.
+
+CI 80 F and identity L passed; correct a fixture namespace collision between the existing P09 keyring value and P10 synthetic access-token function before final qualification.

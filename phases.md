@@ -185,8 +185,8 @@ Earlier [failed V run](https://github.com/Neb963/agy-box-cli/actions/runs/474049
 
 ## P16 — Candidate qualification
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P15 closed; full exact-byte candidate qualification pending.
 
 - [ ] Build exact installable RPM.
 - [ ] run full automated regression, real Fedora install/upgrade/uninstall and end-to-end two-box workflows. Reconcile each SPEC §11 row against automated evidence and explicit operator residual.

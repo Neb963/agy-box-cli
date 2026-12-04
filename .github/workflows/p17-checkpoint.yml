@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: full # every required suite on one exact RPM and installer
+      suite: full # repeat exact qualification after test helper import-scope correction

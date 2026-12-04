@@ -516,7 +516,6 @@ def main():
         try:
             anchor, command = fixture_tls(directory)
             if os.environ.get("AGY_BOX_DEVTOOLS_CI") == "1":
-                import runpy
                 runpy.run_path(str(Path(__file__).with_name("devtools_ci.py")))["prepare_registry"](directory)
             configure_peer(directory)
             # No fixture default route: the synthetic public address is local

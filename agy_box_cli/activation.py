@@ -233,6 +233,7 @@ def diagnose(box):
         _block(record)
         raise StateError("Runtime relay differs from canonical assignment")
     try:
+        gateway.verify_enforcement(load_tunnel())
         gate.verify(record)
         worker = reserve_worker(box.id, resolver=True)
         if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
@@ -254,20 +255,34 @@ def stop_box(box_id):
     if record is None:
         return
     _block(record)
-    gateway.Network(load_tunnel()).stop_box(box_id)
+    network = gateway.Network(load_tunnel())
+    network.stop_box(box_id)
+    owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+    if owner is not None and not gateway._boxes(owner):
+        network.stop()
 
 
 def status(box, *, fresh=None):
     """A listing is not a new verification; show last observation separately."""
     if not box.relay_endpoint:
-        return ("STOPPED", "UNVERIFIED", "-", "-", "no", "UNASSIGNED")
+        return ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", "UNASSIGNED")
     record = _runtime(box.id)
     old = fresh if fresh is not None else observation(box)
     runtime = "STOPPED" if record is None else ("READY" if record.ready else "ERROR")
     enabled = bool(record is not None and record.ready and record.gate_mode == "online")
     state = "UNVERIFIED" if old is None else old.state
+    if enabled:
+        try:
+            owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+            if owner is None:
+                raise StateError("Missing gateway")
+            gateway._verify_gateway(owner)
+            gate.verify(record)
+        except (StateError, NativeError, OSError, ValueError):
+            runtime, state, enabled = "ERROR", "UNVERIFIED", False
     if state == "ONLINE" and (fresh is None or not enabled):
         state = "UNVERIFIED"
     return (runtime, state, old.address if old and old.address else "-",
-            str(old.checked_at) if old else "-", "yes" if enabled else "no",
+            str(old.checked_at) if old else "-", str(old.observed_at) if old and old.observed_at else "-",
+            "yes" if enabled else "no",
             old.detail if old else "CHECK_FAILED")

@@ -5,7 +5,8 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-test "$2" = package
+[[ $2 == package || $2 == network ]]
+suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
 (cd "$candidate" && sha256sum -c agy-box-cli.rpm.sha256)
@@ -146,7 +147,12 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
-ssh_guest 900 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest'" <<'GUEST'
+if [[ $suite == network ]]; then
+  for file in network_ci.py network_fixture.py; do
+    ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
+  done
+fi
+ssh_guest 1200 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
 test "$ID" = fedora && test "$VERSION_ID" = 43
@@ -164,9 +170,15 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
+if [[ $3 == network ]]; then
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux
+  modprobe wireguard
+  AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
+  echo "PASS: real network and DNS suite on Fedora enforcing guest"
+fi
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
 echo "guest_package_tests_seconds=$((SECONDS-start))"
 echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enforcing"
 GUEST
-echo "PASS: P01 package guest checkpoint commit=$GITHUB_SHA rpm_sha256=$rpm_digest accelerator=$accelerator"
+echo "PASS: selected guest checkpoint suite=$suite commit=$GITHUB_SHA rpm_sha256=$rpm_digest accelerator=$accelerator"

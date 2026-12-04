@@ -9,6 +9,7 @@ on:
         type: choice
         options:
           - package
+          - network
 permissions:
   contents: read
 concurrency:
@@ -16,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   package:
-    name: Fedora 43 boot, RPM install, SELinux baseline (V)
+    name: Fedora 43 boot, installed RPM and selected enforcing suite (V)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
@@ -27,7 +28,7 @@ jobs:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          test "$SUITE" = package
+          [[ $SUITE == package || $SUITE == network ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE"
           python3 -m scripts.fast_checks

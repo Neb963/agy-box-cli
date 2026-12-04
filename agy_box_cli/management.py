@@ -228,6 +228,9 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
             raise StateError(f"Creation incomplete; run create --resume {box_id} after resolving: "
                              + (str(error) if not isinstance(error, OSError)
                                 else "protected filesystem or native account failure")) from None
+        if box.relay_endpoint:
+            from .activation import activate
+            activate(box)
         return box
 
 
@@ -265,7 +268,7 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
                 stop_box(box.id)
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
-        if changed_relay and was_running:
+        if relay is not None and updated.relay_endpoint:
             from .activation import activate
             activate(updated)
         return updated
@@ -279,7 +282,7 @@ def list_boxes(*, network=False):
         result = []
         for box_id in sorted(records.keys() | pending.keys()):
             if box_id in pending:
-                result.append((pending[box_id], "CREATING", ("STOPPED", "UNVERIFIED", "-", "-", "no", "CREATING"))
+                result.append((pending[box_id], "CREATING", ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", "CREATING"))
                               if network else (pending[box_id], "CREATING"))
                 continue
             box = records[box_id]

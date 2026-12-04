@@ -16,3 +16,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - Use multiline nftables test transactions as in the actual policy generator. Run 20 passed real gateway traffic and restriction tests but the independent one-line relay-fault table failed parsing at its closing brace. Namespace inode IDs may be reused after deletion; assert verified absence before recreating rather than relying on inequality alone.
 
 - Run 21: a WireGuard interface being set up after administrative down did not restore the tested transparent path. Link-up is not evidence that proxy routes, listener state and policy are usable. Verify the managed teardown/rebuild and actual traffic; leave explicit offline activation/recovery verification to P04.
+
+- A box-local nftables OUTPUT drop can return EPERM to a UDP send (run 26), unlike downstream gateway drop. Both safe local rejection and silent drop are allowed; verify independent observations/captures, do not require that the send syscall succeeds. A negative assertion must still reject any external arrival.

@@ -7,6 +7,7 @@ execution paths. No public command permits arbitrary network or process launch.
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import fcntl
+import hashlib
 import ipaddress as ip
 import json
 import os
@@ -37,6 +38,7 @@ class GatewayRecord:
     device: int
     inode: int
     ready: bool
+    policy_digest: str = ""
 
     def __post_init__(self):
         validate_box_id(self.token)
@@ -44,6 +46,9 @@ class GatewayRecord:
                 or min(self.device, self.inode) < 0 or type(self.ready) is not bool
                 or self.ready and not self.inode):
             raise ConfigError("Invalid gateway ownership record")
+        if not isinstance(self.policy_digest, str) or (self.policy_digest and
+                re.fullmatch(r"[0-9a-f]{64}", self.policy_digest) is None):
+            raise ConfigError("Invalid gateway policy digest")
 
     @property
     def alias(self):
@@ -72,8 +77,8 @@ class BoxNetwork:
                 or min(self.device, self.inode) < 0 or type(self.ready) is not bool
                 or self.ready and not self.inode):
             raise ConfigError("Invalid box-network ownership record")
-        if self.gate_mode not in ("offline", "probe", "online") or (self.gate_digest and
-                (not isinstance(self.gate_digest, str) or re.fullmatch(r"[0-9a-f]{64}", self.gate_digest) is None)):
+        if (self.gate_mode not in ("offline", "probe", "online") or not isinstance(self.gate_digest, str)
+                or self.gate_digest and re.fullmatch(r"[0-9a-f]{64}", self.gate_digest) is None):
             raise ConfigError("Invalid box network gate record")
 
     @property
@@ -193,6 +198,16 @@ def _host_networks():
                          _ip("-j", "-4", "route", "show", "table", "all"))
 
 
+def _policy_digest():
+    # Stateless nft output excludes changing packet/byte counters.
+    entries = json.loads(_ns(GATEWAY, Tool.NFT, "-s", "-j", "list", "table", "inet", TABLE))["nftables"]
+    if not any(item.get("table", {}).get("name") == TABLE for item in entries):
+        raise StateError("Missing gateway policy")
+    return hashlib.sha256(json.dumps(
+        [item for item in entries if "metainfo" not in item],
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def _apply_policy(gateway, tunnel, records):
     _owned_namespace(GATEWAY, gateway)
     # This namespace is exclusively owned by the manager. Do not touch host
@@ -203,6 +218,13 @@ def _apply_policy(gateway, tunnel, records):
                    for entry in tables["nftables"])
     policy = ruleset(tunnel.ipv4.ip, [r.link for r in records], _host_networks(), replace=existing)
     _ns(GATEWAY, Tool.NFT, "-f", "-", input_data=policy)
+    current = _read(GATEWAY_RECORD, GatewayRecord)
+    if current is None or (current.token, current.device, current.inode) != (
+            gateway.token, gateway.device, gateway.inode):
+        raise StateError("Gateway ownership changed during policy installation")
+    updated = replace(current, policy_digest=_policy_digest())
+    _write(GATEWAY_RECORD, updated)
+    return updated
 
 
 def _verify_gateway(record):
@@ -217,13 +239,51 @@ def _verify_gateway(record):
     expected = {"lo", WG, *(box.link.interface for box in _boxes(record))}
     if set(_links(GATEWAY)) - expected:
         raise StateError("Unexpected interface in the managed gateway")
+    for box in _boxes(record):
+        if box.ready and not _owned_link(GATEWAY, box.link.interface, box.alias):
+            raise StateError("Missing owned gateway link")
+    if not record.policy_digest or _policy_digest() != record.policy_digest:
+        raise StateError("Gateway firewall differs from enforced policy")
+    if _ip("-n", GATEWAY, "-4", "route", "show", "default").strip():
+        raise StateError("Unexpected gateway default route")
     return record
+
+
+def verify_enforcement(tunnel):
+    """Refuse invalid shared enforcement and deny owned box paths.
+
+    Administrative recovery is explicit; never silently enable a path whose
+    firewall/namespace was changed behind the manager's back.
+    """
+    owner = _read(GATEWAY_RECORD, GatewayRecord)
+    if owner is None:
+        raise StateError("Missing gateway ownership record")
+    try:
+        return _verify_gateway(owner)
+    except (StateError, NativeError, OSError, ValueError):
+        from .gate import set_mode
+        records = _boxes(owner)
+        unblocked = []
+        for record in records:
+            try:
+                set_mode(record, "offline", recover=True)
+            except (StateError, NativeError, OSError, ValueError):
+                unblocked.append(record)
+        # Reinstall the restrictive shared policy only in a verified owned
+        # namespace. A path whose local gate cannot be verified stays blocked
+        # at the gateway until teardown.
+        _owned_namespace(GATEWAY, owner)
+        _apply_policy(owner, tunnel, [record for record in records
+                                      if record.ready and record not in unblocked])
+        for record in unblocked:
+            _write(record.filename, replace(record, ready=False))
+        raise StateError("Invalid gateway enforcement; owned box paths blocked") from None
 
 
 def _create_gateway(tunnel):
     existing = _read(GATEWAY_RECORD, GatewayRecord)
     if existing is not None:
-        return _verify_gateway(existing)
+        return verify_enforcement(tunnel)
     if _namespace_identity(GATEWAY) is not None or WG in _links():
         raise StateError("Unexpected gateway namespace or WireGuard link collision")
     record = GatewayRecord(secrets.token_hex(8), 0, 0, False)
@@ -234,7 +294,7 @@ def _create_gateway(tunnel):
     _write(GATEWAY_RECORD, record)
     # No interface is brought up until the default-deny policy exists.
     _ns(GATEWAY, Tool.SYSCTL, "-q", "-w", "net.ipv4.ip_forward=0")
-    _apply_policy(record, tunnel, [])
+    record = _apply_policy(record, tunnel, [])
     _ip("-n", GATEWAY, "link", "set", "lo", "up")
     # WireGuard's encrypted UDP socket remains in the creation namespace.
     _ip("link", "add", "name", WG, "type", "wireguard")
@@ -447,7 +507,10 @@ class Network:
         try:
             verify(record)
         except (StateError, NativeError, OSError, ValueError):
-            set_mode(record, "offline", recover=True)
+            try:
+                set_mode(record, "offline", recover=True)
+            except (StateError, NativeError, OSError, ValueError):
+                _block_box(gateway, self.tunnel, record)
             raise StateError("Invalid box network enforcement; external traffic blocked") from None
         record = set_mode(record, "offline")
         if not _owned_unit(record) or _unit_info(record.link).get("ActiveState") != "active":

@@ -35,7 +35,8 @@ class Upstream:
             values = self.endpoints.split(",")
             addresses = [ip.IPv4Address(x) for x in values]
             if (not 1 <= len(addresses) <= 4 or len(set(addresses)) != len(addresses)
-                    or any(not a.is_global or str(a) != v for a, v in zip(addresses, values))):
+                    or any(not a.is_global or a.is_multicast or a.is_reserved or str(a) != v
+                           for a, v in zip(addresses, values))):
                 raise ValueError
             if (not isinstance(self.auth_name, str) or len(self.auth_name) > 253
                     or len(self.auth_name.split(".")) < 2 or any(

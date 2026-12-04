@@ -179,6 +179,18 @@ def unavailable(record, account):
     as_identity(record.link.namespace, account.pw_uid, account.pw_gid, UNAVAILABLE, TARGET, PORT)
 
 
+UDP_DENIAL = r"""
+import errno, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    try:
+        sock.sendto(b'fixture', (sys.argv[1], int(sys.argv[2])))
+    except OSError as error:
+        # A local OUTPUT policy may reject the send synchronously. Packet
+        # capture and independent SOCKS observations still assert no leakage.
+        assert error.errno in (errno.EPERM, errno.EACCES)
+"""
+
+
 def fixture_account(name):
     cmd("/usr/sbin/useradd", "--no-create-home", "--user-group", "--shell",
         "/usr/sbin/nologin", "--expiredate", "1970-01-02", "--password", "!", "--", name)
@@ -274,9 +286,9 @@ import os, socket, struct
 assert open('/etc/resolv.conf').read().splitlines()[0] == 'nameserver 127.0.0.1'
 assert 'hosts: files dns' in open('/etc/nsswitch.conf').read().splitlines()
 assert socket.getaddrinfo('localhost', 0, socket.AF_INET)[0][4][0] == '127.0.0.1'
-assert socket.getaddrinfo('native-check.example', 0, socket.AF_INET)[0][4][0] == '93.184.216.34'
+assert socket.getaddrinfo('native-check.agy-ci.net', 0, socket.AF_INET)[0][4][0] == '93.184.216.34'
 for mode in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
-    name = b'\x06direct\x07example\x00'
+    name = b'\x06direct\x06agy-ci\x03net\x00'
     query = struct.pack('!HHHHHH', 12345, 0x0100, 1, 0, 0, 0) + name + b'\x00\x01\x00\x01'
     with socket.socket(socket.AF_INET, mode) as s:
         s.settimeout(5)
@@ -383,13 +395,28 @@ def p04(directory, a_user, b_user):
     before = len(observe(directory))
     denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, EP_B, 1080)
     # Independent SOCKS observations must contain no unencrypted DNS fallback.
-    as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid,
-                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                "s.sendto(b'fixture',('1.1.1.1',53)); s.close()")
+    as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid, UDP_DENIAL, "1.1.1.1", "53")
     check(len(observe(directory)) == before, "External UDP or private proxy reached SOCKS")
     check(all(line.split()[-1] in ("853", "443", str(PORT)) for line in observe(directory)),
           "Unexpected cleartext DNS or fallback connection")
     print("PASS: TLS-name mismatch is offline, no cleartext fallback; retry restores verified DNS", flush=True)
+    # Detect shared firewall changes before allowing workloads; restore only a
+    # safe policy and refuse this activation, then require an explicit retry.
+    ns(gateway.GATEWAY, NFT, "delete", "table", "inet", "agy_box_cli")
+    with mutation_lock():
+        try:
+            activation.activate(a_box)
+        except StateError as error:
+            check("Invalid gateway enforcement" in str(error), "Incorrect integrity failure")
+        else:
+            raise AssertionError("Missing gateway policy was accepted")
+        check(activation._runtime(BOX_A).gate_mode == activation._runtime(BOX_B).gate_mode == "offline",
+              "Gateway policy tampering did not block both boxes")
+    unavailable(a, a_user)
+    unavailable(b, b_user)
+    a = activate_box(a_box)
+    b = activate_box(b_box)
+    print("PASS: missing shared policy detected, both paths blocked, explicit retry restores enforcement", flush=True)
 
 
 def main():
@@ -458,9 +485,7 @@ def main():
             ipcmd("-n", a.link.namespace, "address", "add", "198.18.0.99/32", "dev", a.link.peer)
             denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, PORT, "198.18.0.99")
             ipcmd("-n", a.link.namespace, "address", "delete", "198.18.0.99/32", "dev", a.link.peer)
-            as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid,
-                        "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                        f"s.sendto(b'fixture',('{TARGET}',443)); s.close()")
+            as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid, UDP_DENIAL, TARGET, "443")
             check(observe(directory) == before, "Denied traffic reached a synthetic exit")
             print("PASS: direct listener/transit/private/public host/LAN, wrong worker UID and endpoint, spoofed source denied", flush=True)
 

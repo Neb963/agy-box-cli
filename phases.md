@@ -233,9 +233,20 @@ The full qualification succeeded on attempt 1; superseded push CI runs were not 
 **Status:** ACTIVE — operator acceptance blocked  
 **Evidence:** Operator started acceptance of the P16 candidate. Initial infrastructure setup succeeded; first box provisioning remains incomplete because live resolver verification failed. A native SELinux domain-transition conflict is also confirmed; causality between the transition conflict and resolver failure has not been established. NET-03, AUTH-02 and HOST-01 are not accepted. No remaining operator row is claimed passed. Operator reported first-run usability deficiencies (WireGuard import guidance, separate maintenance steps and mandatory manual color codes). Diagnose and correct these defects; preserve enforcing policy and fail-closed DNS, and requalify any changed candidate before resuming acceptance.
 
-- [ ] Execute residual account/provider/desktop checks from SPEC §11 using candidate, record sanitized results.
-- [ ] fix defects with focused regression and requalify changed candidate.
-- [ ] publish tested artifact and checksum.
+**Pre-fix audit (source and prior qualification evidence):**
+
+- Confirmed UI defects: no root-level installer, separate RPM/init/binary-promotion operations, mandatory manual RGB on both interactive creation paths, raw relay catalog and ID transcription. Operator explicitly requires a single installer interface and private pasted WireGuard configuration; SPEC §3.2 and SETUP-01 now define the replacement contract.
+- Confirmed diagnostic defect: `management.diagnose` skips fresh activation diagnostics for pending creation and replaces the network detail with `GITHUB_INCOMPLETE`; `execution.github_locked` drops the activation's actual failure detail. Host checks establish configuration and enforcing mode, not working resolution or service domain. A successful `doctor` exit is only report completion. Retain independent network/provisioning states and distinguish historical observations from current results; do not probe by bypassing excluded work.
+- Confirmed resolver test gap: `resolver.start` requests NoNewPrivileges, tests only active service and listener readiness, and network guest tests emit resolver/AVC diagnostics only on failed expectations. Reopened P16 V-C/V-D/V-L/V-U logs: synthetic authenticated DoT and TLS-name-failure tests did pass in enforcing guests, but actual Unbound process domain and absence of relevant AVCs were not asserted. Domain-transition conflict and provider reachability must be investigated independently; no broad SELinux exceptions.
+- Confirmed setup-test gap: guest/userspace scripts explicitly preinstall Node/npm/pip and other tooling beyond the shipped RPM; menu tests assert dispatch, not full usable setup. Check actual dependencies/versions, secure backend startup, native prompts and first-run/recovery on the supported desktop. The operator's valid GitHub source login does not certify destination provisioning.
+- Additional recovery risks for focused reproduction: blank workspace on repeated init uses the hardcoded default rather than the stored workspace; pending creation cannot use ordinary relay reassignment; reactivation restarts the resolver, and the synthetic provider has low-latency fixed TLS/DNS responses. Verify changed/missing relay endpoint, intermittent/delayed DoT, provider errors, policy-version variance, timeout and interrupted setup/reinstall before choosing a correction. These are inspection findings/test hypotheses, not confirmed additional target failures.
+
+- [x] Record operator requirements and complete initial source/qualification audit before implementation changes.
+- [ ] Reproduce relevant native domains, policy/AVC and network failures in a disposable enforcing guest; audit analogous paths and distinguish live provider-only limitations. No runtime patch until findings are evaluated.
+- [ ] Implement the minimal corrections and installer/operator UX; add mandatory regressions including SETUP-01.
+- [ ] Requalify the exact changed distribution and RPM across full F/L/U/V.
+- [ ] Execute remaining SPEC §11 operator acceptance, including SETUP-01; record sanitized results.
+- [ ] Publish exact accepted distribution and checksum after owner authorization.
 
 **Required checks:** O plus any affected F/L/U/V; every mandatory acceptance row passes on the target workstation. Release exact verified artifact only.
 

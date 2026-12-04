@@ -22,3 +22,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - Run 28: Ubuntu native Unbound AppArmor profile denied reads under `/run/credentials/agy-box-cli-dns-*.service/`. Service-specific read-only bind over its standard configuration pathname can satisfy path-based MAC without weakening policy or modifying host configuration. The config has no keys or credentials. Verify the same approach on SELinux Fedora rather than inferring label-based access from Ubuntu success.
 
 - Run 29: Unbound's interface discovery uses getifaddrs, which needs AF_NETLINK even with an explicit IPv4 listener. Permit that socket family in the namespace while retaining no network administration capability and default-deny nftables; do not broaden TCP/UDP egress.
+
+- Run 30: renaming a synthetic DNS query in a workload requires updating the exact independent upstream log assertion too; JS string replace changes only the first occurrence. Assert exact per-exit observations, not merely successful client lookups.

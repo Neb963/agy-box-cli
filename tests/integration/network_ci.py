@@ -385,11 +385,13 @@ def p04(directory, a_user, b_user):
     workload(a, a_user, DNS_CLIENT)
     workload(b, b_user, DNS_CLIENT)
     dns_log = (directory / "dns-observed").read_text()
+    print("Synthetic DoT observations:", dns_log.splitlines(), flush=True)
     for source in (EXIT_A, EXIT_B):
-        check(source + " native-check.example 1" in dns_log, "DoT NSS lookup did not use assigned exit")
-    check(all(any(f"{source} " in line for source in (EXIT_A, EXIT_B))
-              for line in (directory / "https-observed").read_text().splitlines()),
-          "Unexpected HTTPS source")
+        check(source + " native-check.agy-ci.net 1" in dns_log, "DoT NSS lookup did not use assigned exit")
+    https_log = (directory / "https-observed").read_text().splitlines()
+    check(set(https_log) == {f"{EXIT_A} 45.67.89.11 se-got-wg-001",
+                            f"{EXIT_B} 45.67.89.12 se-got-wg-002"},
+          "Unexpected HTTPS observations")
     print("PASS: authenticated TLS resolver + HTTPS exit check, actual NSS and local UDP/TCP DNS via both exits", flush=True)
     # New collision must not evict an existing healthy path.
     with mutation_lock():

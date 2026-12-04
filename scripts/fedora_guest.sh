@@ -312,8 +312,9 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   trap audit_report EXIT
   modprobe wireguard
   if [[ $3 == upgrade ]]; then
-    AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/baseline/network_ci.py
-    echo "PASS: previous RPM prepared real two-box state and native retired identities"
+    # The upgrade fixture constructs the required genuine P16 state itself.
+    # Re-running the old full regression would require known-broken native
+    # refresh/removal paths to pass before testing the corrected package.
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --upgrade "$rpm" "$1" "$2"
   else
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py

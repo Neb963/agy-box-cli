@@ -559,6 +559,82 @@ lifecycle.uninstall()
         fixture.cmd("/usr/bin/update-ca-trust")
 
 
+def prepare_upgrade_state(fixture, Session, credential, github):
+    """Prepare real P16 state without requalifying the known-defective old RPM.
+
+    Use the pinned baseline's external-provider fixtures and actual installed
+    production creation, credential, authorization, deletion and AGY paths.
+    No successful baseline refresh or removal is needed to prepare the
+    two surviving identities; the corrected candidate's full suites test
+    those mutations independently.
+    """
+    from agy_box_cli import github as native_github, relay
+    root = Path(__file__).parent / "baseline"
+    baseline_execution = runpy.run_path(str(root / "execution_ci.py"))
+    operator_name = baseline_execution["OPERATOR"]
+    fixture.cmd("/usr/sbin/useradd", "--no-create-home", "--no-log-init",
+                "--user-group", "--shell", "/bin/bash", "--", operator_name, timeout=90)
+    operator = pwd.getpwnam(operator_name)
+    Path(operator.pw_dir).mkdir(mode=0o700)
+    os.chown(operator.pw_dir, operator.pw_uid, operator.pw_gid)
+    cfg = management.initialize(operator_name, baseline_execution["WORKSPACE"], False, False)
+    runpy.run_path(str(root / "baseline_ci.py"))["adopt"](cfg)
+    env = native_github.clean_env({"HOME": operator.pw_dir, "USER": operator.pw_name,
+                                  "LOGNAME": operator.pw_name})
+    who = {"user": operator.pw_uid, "group": operator.pw_gid, "extra_groups": [cfg.project_gid]}
+    account = github["ACCOUNT"]
+    for key, value in (("user.name", account.name), ("user.email", account.email)):
+        native_github.quiet([native_github.GIT, "config", "--global", key, value], env, who=who)
+
+    def assigned(name, tunnel):
+        endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B,
+                    "se-got-wg-003": fixture.EP_C}[name]
+        return relay.Assignment(name, relay.socks_hostname(name), endpoint)
+
+    source = native_github.source
+    worker = github["fixture_worker"](execution.auth_arguments, credential, "ok", 1)
+    with patch.object(relay, "resolve_assignment", side_effect=assigned), \
+         patch.object(native_github, "source", side_effect=lambda config: source(
+             config, runner=github["source_runner"](1, config))), \
+         patch.object(execution, "auth_arguments", side_effect=worker):
+        for name, color, selected in (("Upgrade Alpha", "#123456", "se-got-wg-001"),
+                                      ("Upgrade Beta", "#234567", "se-got-wg-002")):
+            github["public"]("create", "--name", name, "--color", color, "--relay", selected)
+    active, pending = management._all_records()
+    check(len(active) == 2 and not pending, "Baseline creation did not complete")
+    for box in active.values():
+        check(native_github.status(box.id) == "PROVISIONED_UNVERIFIED",
+              "Baseline provisioning not durable")
+        session = Session(box, cfg)
+        try:
+            session.run(github["CLIENT"] + "\nverify(1)", timeout=35)
+            if box.relay == "se-got-wg-002":
+                # Same real P07 native encrypted secret used by open_persisted.
+                session.run(credential["code"](
+                    "assert c.collection_status() == 'UNLOCKED'\nstore()\nlookup()\nassert_encrypted()"),
+                    timeout=35)
+        finally:
+            management.stop(box.id)
+            session.close()
+        no_runtime(box)
+
+    # Real reserved identities and actual retained/purged private data.
+    # An incomplete identity is deliberately retired through the public
+    # deletion command, as in the original P16 lifecycle fixture.
+    for decision in ("retain", "purge"):
+        with patch.object(relay, "resolve_assignment", side_effect=assigned), mutation_lock():
+            retired = management._create_identity_locked(
+                cfg, "Upgrade " + decision, "#345678", "se-got-wg-003")
+        private_fixture(cfg, retired)
+        if decision == "retain":
+            cli("delete", retired.id, "--retain")
+        else:
+            cli("delete", retired.id, "--purge", "--confirm", retired.id)
+        reserved(cfg, retired, retained=decision == "retain")
+    print("PASS: exact historical RPM prepared two native credential identities, "
+          "retained/purged numeric reservations and shared/private state", flush=True)
+
+
 def upgrade(rpm_path, candidate_sha, candidate_digest):
     """Actual upgrade from the original P16 acceptance RPM with protected data and live workloads.
 
@@ -576,21 +652,23 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
           "Upgrade did not start with the actual P16 RPM")
     check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,
           "Upgrade input has wrong RPM release")
-    cfg = management.ensure_initialized()
-    active, pending = management._all_records()
-    check(not pending and len(active) == 2, "Unexpected upgrade box population")
-    beta = next(box for box in active.values() if box.relay == "se-got-wg-002")
-    other = next(box for box in active.values() if box.id != beta.id)
-    boxes = (beta, other)
-    retired = list(lifecycle.records().values())
-    check({entry.decision for entry in retired} == {"retain", "purge"},
-          "Missing retired identity upgrade fixtures")
     fixture, Session, credential, github = fixture_modules(Path(__file__).parent / "baseline")
     REBOOT_DIR.mkdir(mode=0o700)
     peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=True)
     credential["pam_fixture"]()
     sessions = []
+    boxes = ()
     try:
+        prepare_upgrade_state(fixture, Session, credential, github)
+        cfg = management.ensure_initialized()
+        active, pending = management._all_records()
+        check(not pending and len(active) == 2, "Unexpected upgrade box population")
+        beta = next(box for box in active.values() if box.relay == "se-got-wg-002")
+        other = next(box for box in active.values() if box.id != beta.id)
+        boxes = (beta, other)
+        retired = list(lifecycle.records().values())
+        check({entry.decision for entry in retired} == {"retain", "purge"},
+              "Missing retired identity upgrade fixtures")
         sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
                          open_persisted(Session, cfg, other, credential, github)))
         pids = []

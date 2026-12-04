@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: full # repeat after live-upgrade diagnostic and native container DNS deadline corrections
+      suite: full # exact candidate qualification with purpose-built historical upgrade fixture

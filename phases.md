@@ -77,7 +77,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P08 — Shared AGY and development baseline
 
 **Status:** ACTIVE  
-**Evidence:** P07 closure and final regression verified. Shared binary transaction and launch/environment integration implemented. Initial F passed; production-path P08 fixtures now wired into F/L/U and the future V checkpoint. Exact candidate verification pending.
+**Evidence:** P07 closure and final regression verified. Shared binary transaction and launch/environment integration implemented. Initial [CI run](https://github.com/Neb963/agy-box-cli/actions/runs/47327312326) passed F/U/identity L but network L correctly rejected an untrusted writable system directory before PTY launch. Production-path P08 fixtures wired into F/L/U and future V checkpoint; narrowly tighten known root-owned executable-path directories on disposable hosted runners, without weakening production trust checks. Exact candidate verification pending.
 
 - [ ] Adopt administrator-local AGY into trusted shared path, box-only update opt-out, user-local package configuration, safe manual central upgrade/rollback procedure.
 - [ ] verify installed shared executable and clean state.

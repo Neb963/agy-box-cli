@@ -8,4 +8,4 @@
 - [x] Add real UID, installed binary, package and interrupted update fixtures to F/L/U; wire same suite into future Fedora guest checkpoint.
 - [ ] Inspect exact-SHA F/L/U runs, fix failures, record evidence and operator residuals. P09 enforcing guest and P17 real AGY remain pending.
 
-Next: inspect CI for this candidate; do not close P08 until all mandatory checks execute and pass.
+Initial CI run 58 passed F/U/identity L but network L rejected a writable system executable-path directory on the hosted runner. Tighten only known root-owned /usr/local ancestors in disposable CI, retain production checks. Next: inspect exact candidate CI, resolve failures and close P08 only after all mandatory checks pass.

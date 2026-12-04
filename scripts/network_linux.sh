@@ -3,6 +3,21 @@
 set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+# GitHub-hosted runner images may make /usr/local/bin world-writable.
+# P08 requires a genuinely trusted shared executable ancestry. Correct only
+# these known root-owned directories on the disposable runner, not production.
+for directory in /usr/local /usr/local/bin; do
+  sudo test -d "$directory"
+  sudo test ! -L "$directory"
+  test "$(sudo stat -c '%u:%g' "$directory")" = "0:0"
+  mode=$(sudo stat -c '%a' "$directory")
+  [[ $mode =~ ^[0-7]{3}$ ]]
+  if (( (8#$mode & 8#022) != 0 )); then
+    [[ $mode == 775 || $mode == 777 ]]
+    echo "Tightening disposable runner $directory mode $mode to 0755"
+    sudo chmod 0755 "$directory"
+  fi
+done
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip
 if ! command -v npm >/dev/null || ! command -v node >/dev/null; then

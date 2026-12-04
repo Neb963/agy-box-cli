@@ -1,0 +1,139 @@
+"""Private per-box runtime mount sources; never expose host /run or temp IPC."""
+
+import os
+from pathlib import Path
+import shutil
+import stat
+
+from .config import RUNTIME_DIR, MAX_CONFIG_BYTES, validate_box_id
+from .resolver import RESOLV, NSS
+from .state import StateError, atomic_write, open_trusted_directory, read_private_file
+
+
+def name(box):
+    return "exec-" + validate_box_id(box.id)
+
+
+def path(box):
+    return RUNTIME_DIR + "/" + name(box)
+
+
+def _directory(parent, name, mode, uid=0, gid=0):
+    """Fixed child of a verified manager-owned directory; no link traversal."""
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        created = True
+    except FileExistsError:
+        created = False
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        expected = (uid, gid, mode)
+        actual = (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
+        if created or actual == (0, 0, 0o700) and not os.listdir(fd):
+            os.fchmod(fd, mode)
+            os.fchown(fd, uid, gid)
+            os.fsync(fd)
+            os.fsync(parent)
+        elif actual != expected:
+            raise StateError("Unsafe private runtime directory ownership or mode")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _fixed_file(fd, filename, content):
+    try:
+        old = read_private_file(fd, filename, MAX_CONFIG_BYTES, mode=0o644)
+    except FileNotFoundError:
+        atomic_write(fd, filename, content, mode=0o644)
+    else:
+        if old != content:
+            raise StateError("Unexpected private runtime resolver configuration")
+
+
+def prepare(box):
+    with open_trusted_directory(RUNTIME_DIR) as parent:
+        root = _directory(parent, name(box), 0o700)
+        try:
+            run = _directory(root, "run", 0o755)
+            try:
+                user = _directory(run, "user", 0o755)
+                try:
+                    os.close(_directory(user, str(box.uid), 0o700, box.uid, box.gid))
+                finally:
+                    os.close(user)
+                systemd = _directory(run, "systemd", 0o755)
+                try:
+                    resolved = _directory(systemd, "resolve", 0o755)
+                    try:
+                        for filename in ("stub-resolv.conf", "resolv.conf"):
+                            _fixed_file(resolved, filename, RESOLV)
+                        if set(os.listdir(resolved)) != {"stub-resolv.conf", "resolv.conf"}:
+                            raise StateError("Unexpected socket or file in private resolver directory")
+                    finally:
+                        os.close(resolved)
+                finally:
+                    os.close(systemd)
+                os.close(_directory(run, "lock", 0o1777))
+                if set(os.listdir(run)) != {"user", "systemd", "lock"}:
+                    raise StateError("Unexpected private /run contents")
+            finally:
+                os.close(run)
+            for filename in ("tmp", "var-tmp", "shm"):
+                os.close(_directory(root, filename, 0o1777))
+            _fixed_file(root, "nsswitch.conf", NSS)
+            if set(os.listdir(root)) != {"run", "tmp", "var-tmp", "shm", "nsswitch.conf"}:
+                raise StateError("Unexpected private runtime resources")
+        finally:
+            os.close(root)
+
+
+def mount_properties(box):
+    base = path(box)
+    # Whole prepopulated /run bind, never a partial mask of a host IPC socket.
+    # Both supported distro symlink targets already exist in the private tree.
+    binds = [base + "/run:/run", base + "/tmp:/tmp",
+             base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"]
+    readonly = [base + "/nsswitch.conf:/etc/nsswitch.conf"]
+    target = os.path.realpath("/etc/resolv.conf")
+    if target not in ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf"):
+        if target.startswith("/run/"):
+            # Other distro resolv.conf symlinks must be handled explicitly.
+            raise StateError("Unsupported host resolver configuration symlink")
+        readonly.append(base + "/run/systemd/resolve/stub-resolv.conf:/etc/resolv.conf")
+    return ("--property=BindPaths=" + " ".join(binds),
+            "--property=BindReadOnlyPaths=" + " ".join(readonly),
+            "--property=InaccessiblePaths=-/var/lib/sss/pipes -/var/spool -/var/lib/docker "
+            "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd",
+            "--property=PrivateMounts=yes", "--property=PrivateIPC=yes",
+            "--property=ProtectProc=invisible", "--property=ProtectSystem=full",
+            "--property=ProtectKernelTunables=yes", "--property=ProtectKernelModules=yes")
+
+
+def remove(box):
+    """After every owned process exits; delete only the fixed private root."""
+    target = path(box)
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise StateError("Safe descriptor-relative runtime cleanup unavailable")
+    # Child user namespaces cannot propagate mounts to the host; nevertheless
+    # refuse administrator-created mounts inside the managed tree.
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        mount = line.split()[4]
+        if mount == target or mount.startswith(target + "/"):
+            raise StateError("Unexpected mount inside private runtime")
+    with open_trusted_directory(RUNTIME_DIR) as parent:
+        try:
+            fd = os.open(name(box), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        except FileNotFoundError:
+            return
+        try:
+            info = os.fstat(fd)
+            if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o700):
+                raise StateError("Refusing to remove unexpected private runtime root")
+        finally:
+            os.close(fd)
+        shutil.rmtree(name(box), dir_fd=parent)
+        os.fsync(parent)

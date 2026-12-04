@@ -1,0 +1,345 @@
+"""Authorized PTY workload services, launch exclusion and owned lifecycle."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import syslog
+import time
+
+from . import activation, gate, gateway, host_guard, management, runtime
+from .config import STATE_DIR, SUBID_COUNT, validate_box_id
+from .identity import check_box_identity
+from .native import NativeError, Tool, run_tool
+from .state import StateError, mutation_lock
+from .workspace import verify_workdir
+
+
+@dataclass(frozen=True)
+class Intent:
+    id: str
+    nonce: str
+
+    def __post_init__(self):
+        validate_box_id(self.id)
+        validate_box_id(self.nonce)
+
+
+def _intent_name(box_id, kind):
+    if kind not in ("start", "stop"):
+        raise ValueError("Invalid execution intent")
+    return kind + "-" + validate_box_id(box_id) + ".toml"
+
+
+def _intent(box_id, kind):
+    record = management._read(STATE_DIR, _intent_name(box_id, kind), Intent, optional=True)
+    if record is not None and record.id != box_id:
+        raise StateError("Execution intent ID mismatch")
+    return record
+
+
+def _save(intent, kind):
+    management._write(STATE_DIR, _intent_name(intent.id, kind), intent)
+
+
+def _clear(box_id, kind):
+    if _intent(box_id, kind) is not None:
+        management._remove(STATE_DIR, _intent_name(box_id, kind))
+
+
+def excluded(box_id):
+    return _intent(box_id, "start") is not None or _intent(box_id, "stop") is not None
+
+
+def _log(operation, box, result, nonce):
+    syslog.openlog("agy-box-cli")
+    syslog.syslog(syslog.LOG_INFO, f"operation={operation} box={box.id} component=execution result={result} correlation={nonce}")
+
+
+def slice_name(box_id):
+    return "agybox-" + validate_box_id(box_id) + ".slice"
+
+
+def cgroup(box_id):
+    return "/agybox.slice/" + slice_name(box_id)
+
+
+def unit_name(intent):
+    return "agy-box-cli-shell-" + intent.id + "-" + intent.nonce + ".service"
+
+
+def description(intent):
+    return "agy-box-cli shell " + intent.id + " " + intent.nonce
+
+
+def _info(unit):
+    result = run_tool(Tool.SYSTEMCTL, ("show", unit,
+                      "--property=LoadState,ActiveState,Description,User,Group,Slice,NetworkNamespacePath,Transient,ControlGroup,FreezerState,MainPID"),
+                      allow_missing_unit=True)
+    data = dict(line.split("=", 1) for line in result.decode().splitlines() if "=" in line)
+    if "LoadState" not in data:
+        raise StateError("Cannot determine execution unit state")
+    return data
+
+
+def _owned(box, unit, info):
+    if info["LoadState"] == "not-found":
+        return False
+    match = re.fullmatch(r"agy-box-cli-shell-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+    if match is None:
+        raise StateError("Unexpected execution unit name")
+    intent = Intent(box.id, match[1])
+    if (info.get("Transient") != "yes" or info.get("Description") != description(intent)
+            or info.get("User") != str(box.uid) or info.get("Group") != str(box.gid)
+            or info.get("Slice") != slice_name(box.id)
+            or info.get("NetworkNamespacePath") != gateway.NETNS_DIR + "/agy-box-cli-" + box.id
+            or info.get("ControlGroup") not in ("", cgroup(box.id) + "/" + unit)):
+        raise StateError("Unexpected execution service ownership")
+    return True
+
+
+def units(box):
+    pattern = "agy-box-cli-shell-" + box.id + "-*.service"
+    result = run_tool(Tool.SYSTEMCTL, ("list-units", "--all", "--type=service", "--plain",
+                      "--no-legend", "--no-pager", pattern))
+    owned = []
+    for line in result.decode().splitlines():
+        if not line.strip():
+            continue
+        unit = line.split()[0]
+        info = _info(unit)
+        if _owned(box, unit, info):
+            owned.append((unit, info))
+    return owned
+
+
+def _proc_group(pid):
+    with open(f"/proc/{pid}/cgroup", encoding="ascii") as stream:
+        groups = [line.strip().split(":", 2) for line in stream]
+    unified = [entry[2] for entry in groups if entry[:2] == ["0", ""]]
+    if len(unified) != 1:
+        raise StateError("Unified systemd cgroup hierarchy is required")
+    return unified[0]
+
+
+def verify_processes(box, owned):
+    """Never adopt or kill an arbitrary same-UID host process."""
+    prefixes = [cgroup(box.id) + "/" + unit for unit, _ in owned]
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            with (entry / "status").open(encoding="utf-8") as stream:
+                row = next(line for line in stream if line.startswith("Uid:"))
+            ids = [int(value) for value in row.split()[1:]]
+            if not any(value == box.uid or box.subuid <= value < box.subuid + SUBID_COUNT for value in ids):
+                continue
+            group = _proc_group(entry.name)
+        except (FileNotFoundError, ProcessLookupError, StopIteration):
+            continue
+        if not any(group == prefix or group.startswith(prefix + "/") for prefix in prefixes):
+            raise StateError("Unmanaged process with box or subordinate UID; stop it before activation")
+    # A delegated service may have children in nested cgroups, but no sibling
+    # may be silently adopted as a manager-owned workload.
+    directory = Path("/sys/fs/cgroup" + cgroup(box.id))
+    if directory.exists():
+        known = {unit for unit, _ in owned}
+        if any(child.is_dir() and child.name not in known for child in directory.iterdir()):
+            raise StateError("Unexpected service or subgroup in managed box slice")
+
+
+def lifecycle(box):
+    if not host_guard.running_systemd():
+        return "STOPPED"
+    try:
+        if _intent(box.id, "stop") is not None:
+            return "ERROR"
+        if _intent(box.id, "start") is not None:
+            return "STARTING"
+        owned = units(box)
+        verify_processes(box, owned)
+        if any(info.get("ActiveState") == "failed" for _, info in owned):
+            return "ERROR"
+        return "RUNNING" if any(info.get("ActiveState") in ("active", "activating", "deactivating")
+                                for _, info in owned) else "STOPPED"
+    except (StateError, NativeError, OSError, ValueError):
+        return "ERROR"
+
+
+def clean_environment(box, term="xterm-256color"):
+    if not isinstance(term, str) or re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,63}", term) is None:
+        term = "xterm-256color"
+    home = box.home
+    return {"HOME": home, "USER": box.account, "LOGNAME": box.account, "SHELL": "/bin/bash",
+            "PATH": "/usr/local/bin:" + home + "/.local/bin:/usr/bin:/usr/sbin",
+            "LANG": "C.UTF-8", "TERM": term, "XDG_RUNTIME_DIR": f"/run/user/{box.uid}",
+            "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
+            "XDG_DATA_HOME": home + "/.local/share", "XDG_STATE_HOME": home + "/.local/state",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+
+
+def shell_arguments(box, record, intent, term):
+    environment = clean_environment(box, term)
+    return (Tool.SYSTEMD_RUN.value, "--quiet", "--pty", "--wait", "--collect",
+            "--unit=" + unit_name(intent), "--description=" + description(intent),
+            "--slice=" + slice_name(box.id), "--service-type=exec",
+            "--uid=" + str(box.uid), "--gid=" + str(box.gid),
+            "--working-directory=" + box.workdir.replace("%", "%%"),
+            "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
+            "--property=ExitType=cgroup", "--property=KillMode=control-group",
+            "--property=Delegate=yes", "--property=Restart=no", "--property=TimeoutStopSec=5s",
+            "--property=UMask=0002",
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-start "
+            + intent.id + " " + intent.nonce,
+            *runtime.mount_properties(box),
+            "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
+            "/bin/bash", "--noprofile", "--norc", "-i")
+
+
+def check_start(intent):
+    """Root-only systemd ExecStartPre: reject late requests after interrupted stop.
+
+    The launcher owns the global lock until the exec start is acknowledged.
+    Never take that lock again in this fixed pre-start command.
+    """
+    if os.geteuid() != 0 or _intent(intent.id, "start") != intent or _intent(intent.id, "stop") is not None:
+        raise StateError("Execution start is excluded or no longer authorized")
+    if management.pending_create(intent.id) is not None:
+        raise StateError("Box creation is incomplete")
+    box = management.load_box(intent.id)
+    host_guard.verify()
+    record = activation._runtime(box.id)
+    if record is None or not record.ready or record.endpoint != box.relay_endpoint or record.gate_mode not in ("offline", "online"):
+        raise StateError("Box network is not prepared for ordinary execution")
+    owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+    if owner is None:
+        raise StateError("Missing owned gateway")
+    gateway._verify_gateway(owner)
+    gate.verify(record)
+
+
+def activate_locked(box, owned):
+    """Exclude running ordinary workloads during trusted re-verification."""
+    frozen = any(info.get("ActiveState") in ("active", "activating", "deactivating")
+                 for _, info in owned)
+    if frozen:
+        run_tool(Tool.SYSTEMCTL, ("freeze", slice_name(box.id)), timeout=20)
+        if _info(slice_name(box.id)).get("FreezerState") != "frozen":
+            raise StateError("Cannot exclude existing ordinary workloads")
+    try:
+        return activation.activate(box, allow_rebuild=not frozen)
+    finally:
+        if frozen:
+            run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
+
+
+def launch_locked(box, config, term):
+    """Start under the global lock; caller waits for the PTY outside it."""
+    if excluded(box.id):
+        raise StateError("Interrupted execution operation; run stop before opening")
+    if check_box_identity(box, config.project_gid) != box:
+        raise StateError("Box identity differs from canonical configuration")
+    verify_workdir(config, box.workdir)
+    if not box.relay_endpoint:
+        raise StateError("Select a published relay explicitly before network activation")
+    if not os.isatty(0) or not os.isatty(1):
+        raise StateError("Open requires an interactive terminal; no changes made")
+    host_guard.refresh()
+    owned = units(box)
+    verify_processes(box, owned)
+    intent = Intent(box.id, secrets.token_hex(8))
+    _save(intent, "start")
+    proc = None
+    try:
+        observation = activate_locked(box, owned)
+        record = activation._runtime(box.id)
+        if record is None or not record.ready or record.gate_mode not in ("offline", "online"):
+            raise StateError("Unsafe network; refusing shell")
+        runtime.prepare(box)
+        host_guard.verify()
+        print(f"{box.name}: {observation.state} ({observation.detail})", flush=True)
+        args = shell_arguments(box, record, intent, term)
+        proc = subprocess.Popen(args, cwd="/", close_fds=True,
+                                env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8",
+                                     "TERM": clean_environment(box, term)["TERM"]})
+        deadline = time.monotonic() + 25
+        unit = unit_name(intent)
+        while time.monotonic() < deadline:
+            info = _info(unit)
+            if _owned(box, unit, info) and info.get("ActiveState") == "active":
+                _clear(box.id, "start")
+                _log("open", box, observation.state, intent.nonce)
+                return proc
+            if proc.poll() is not None:
+                if proc.returncode == 0:
+                    # An immediately exited, successfully started PTY is legal.
+                    _clear(box.id, "start")
+                    return proc
+                raise StateError("Interactive systemd service failed to start")
+            time.sleep(0.1)
+        raise StateError("Interactive systemd service start timed out")
+    except BaseException:
+        # Keep the durable intent. Stop will deny, invalidate it and recover
+        # only owned units; a delayed ExecStartPre cannot launch after stop.
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        _log("open", box, "ERROR", intent.nonce)
+        raise
+
+
+def stop_locked(box):
+    """Persist exclusion first; block network, stop all cgroups, then teardown."""
+    intent = _intent(box.id, "stop") or Intent(box.id, secrets.token_hex(8))
+    _save(intent, "stop")
+    _clear(box.id, "start")
+    try:
+        if host_guard.running_systemd():
+            record = activation._runtime(box.id)
+            if record is not None:
+                activation._block(record)
+            owned = units(box)
+            verify_processes(box, owned)
+            if owned:
+                if _info(slice_name(box.id)).get("FreezerState") != "running":
+                    run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
+                run_tool(Tool.SYSTEMCTL, ("stop", *(unit for unit, _ in owned)), timeout=30)
+            remaining = units(box)
+            verify_processes(box, remaining)
+            if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
+                raise StateError("Box execution services are still active")
+            directory = Path("/sys/fs/cgroup" + cgroup(box.id))
+            if directory.exists():
+                events = (directory / "cgroup.events").read_text().splitlines()
+                if "populated 0" not in events:
+                    raise StateError("Box execution cgroup is still populated")
+                run_tool(Tool.SYSTEMCTL, ("stop", slice_name(box.id)), timeout=30)
+            activation.stop_box(box.id)
+            runtime.remove(box)
+        elif activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box)):
+            raise StateError("Booted systemd host required for runtime teardown")
+        _clear(box.id, "stop")
+        _log("stop", box, "STOPPED", intent.nonce)
+    except BaseException:
+        _log("stop", box, "ERROR", intent.nonce)
+        raise
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] != "check-start":
+        raise SystemExit(3)
+    try:
+        check_start(Intent(sys.argv[2], sys.argv[3]))
+    except (StateError, NativeError, OSError, ValueError):
+        raise SystemExit(3) from None
+
+
+if __name__ == "__main__":
+    main()

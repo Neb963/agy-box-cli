@@ -67,6 +67,24 @@ def main(argv=None):
     if args.command is None:
         cli.print_help()
     try:
+        if args.command == "open":
+            from .authorization import LAUNCHER
+            from .config import validate_box_id
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise StateError("Open requires an interactive terminal; no changes made")
+            if os.geteuid() == 0:
+                from . import management, authorization
+                from .state import mutation_lock
+                with mutation_lock():
+                    management.ensure_initialized()
+                    records, pending = management._all_records()
+                    box_id = management._resolve(args.box, records, pending)
+                return authorization.main(["open", box_id])
+            try:
+                box_id = validate_box_id(args.box)
+            except ConfigError:
+                raise StateError("Use immutable box ID for passwordless open, or sudo agy-box-cli open NAME") from None
+            os.execv("/usr/bin/sudo", ("sudo", "-n", "--", LAUNCHER, "open", box_id))
         if args.command == "relays":
             from .relay import catalog
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):
@@ -100,9 +118,9 @@ def main(argv=None):
                             import_tunnel(tunnel)
                         if dns is not None:
                             configure_dns(dns)
-                    print("Network configuration imported; application execution remains unavailable.")
+                    print("Network configuration imported; open requires a verified execution boundary.")
                 else:
-                    print("Identity foundation initialized; VPN and execution remain unavailable.")
+                    print("Identity foundation initialized; select/import network configuration before opening.")
                 return 0
             if args.command == "create":
                 if args.resume is None and sys.stdin.isatty():
@@ -110,7 +128,7 @@ def main(argv=None):
                         if getattr(args, field) is None:
                             setattr(args, field, input(field + ": ").strip())
                 box = management.create(args.name, args.color, args.relay, args.workdir, args.resume)
-                print(f"{box.id}: identity provisioned; box creation incomplete, launch unavailable.")
+                print(f"{box.id}: identity provisioned; box creation incomplete (credential and desktop provisioning pending).")
                 return 3
             if args.command == "config":
                 box = management.configure(args.box, name=args.name, color=args.color,
@@ -119,7 +137,7 @@ def main(argv=None):
                 return 0
             if args.command == "stop":
                 management.stop(args.box)
-                print("Owned network runtime stopped.")
+                print("Owned execution and network runtime stopped.")
                 return 0
             if args.command == "doctor":
                 print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDETAIL")

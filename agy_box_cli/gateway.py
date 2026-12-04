@@ -490,17 +490,21 @@ class Network:
                 _block_box(gateway, self.tunnel, record)
             raise
 
-    def prepare(self, box_id, endpoint):
+    def prepare(self, box_id, endpoint, *, allow_rebuild=True):
         """Refresh owned infrastructure without a provider lookup. Never enable the gate."""
         from .gate import set_mode, verify
         validate_box_id(box_id)
         gateway = _create_gateway(self.tunnel)
         record = _read("net-box-" + box_id + ".toml", BoxNetwork)
         if record is None:
+            if not allow_rebuild:
+                raise StateError("Missing namespace for existing workloads; stop before recovery")
             return self.start_box(box_id, endpoint)
         if record.endpoint != endpoint or record.token != gateway.token:
             raise StateError("Runtime relay differs from canonical assignment; stop before reconfiguration")
         if not record.ready:
+            if not allow_rebuild:
+                raise StateError("Incomplete network with existing workloads; stop before recovery")
             self.stop_box(box_id)
             return self.start_box(box_id, endpoint)
         _owned_namespace(record.link.namespace, record)
@@ -514,6 +518,10 @@ class Network:
             raise StateError("Invalid box network enforcement; external traffic blocked") from None
         record = set_mode(record, "offline")
         if not _owned_unit(record) or _unit_info(record.link).get("ActiveState") != "active":
+            if not allow_rebuild:
+                # Existing workloads retain their namespace; trusted check
+                # will fail closed until explicit recovery is possible.
+                return record
             self.stop_box(box_id)
             return self.start_box(box_id, endpoint)
         if not _owned_link(GATEWAY, record.link.interface, record.alias):

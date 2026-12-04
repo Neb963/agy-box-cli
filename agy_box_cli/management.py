@@ -250,6 +250,9 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         if box_id in pending:
             raise StateError("Resume incomplete creation before editing box metadata")
         box = records[box_id]
+        from .execution import excluded
+        if excluded(box_id):
+            raise StateError("Interrupted execution operation; run stop before configuring")
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")
         changes = {key: value for key, value in
@@ -264,20 +267,18 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         _unique(updated, records, pending)
         changed_relay = (box.relay, box.relay_hostname, box.relay_endpoint) != (
             updated.relay, updated.relay_hostname, updated.relay_endpoint)
-        was_running = False
         if changed_relay:
             if box.relay_endpoint and not confirm:
                 raise StateError("Relay change requires --confirm")
-            from .gateway import _read as read_runtime, BoxNetwork
-            was_running = read_runtime("net-box-" + box.id + ".toml", BoxNetwork) is not None
-            if was_running:
-                from .activation import stop_box
-                stop_box(box.id)
+            from .execution import stop_locked
+            stop_locked(box)
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
         if relay is not None and updated.relay_endpoint:
-            from .activation import activate
-            activate(updated)
+            from .execution import activate_locked, units, verify_processes
+            owned = units(updated)
+            verify_processes(updated, owned)
+            activate_locked(updated, owned)
         return updated
 
 
@@ -301,7 +302,9 @@ def list_boxes(*, network=False):
             provisioning = "IDENTITY_READY" if verified else "IDENTITY_ERROR"
             if network:
                 from .activation import status
-                result.append((box, provisioning, status(box)))
+                from .execution import lifecycle
+                network_status = status(box)
+                result.append((box, provisioning, (lifecycle(box), *network_status[1:])))
             else:
                 result.append((box, provisioning))
         return result
@@ -321,17 +324,23 @@ def diagnose(reference=None):
             box = records[box_id]
             if check_box_identity(box, config.project_gid) != box:
                 raise StateError("Box identity differs from canonical configuration")
-            result.append((box, status(box, fresh=check(box))))
+            from .execution import lifecycle, excluded
+            state = lifecycle(box)
+            observed = status(box, fresh=None if excluded(box.id) else check(box))
+            result.append((box, (state, *observed[1:])))
         return result
 
 
 def stop(reference):
     _root()
     with mutation_lock():
-        ensure_initialized()
+        config = ensure_initialized()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
         if box_id in pending:
             raise StateError("Box creation is incomplete")
-        from .activation import stop_box
-        stop_box(box_id)
+        box = records[box_id]
+        if check_box_identity(box, config.project_gid) != box:
+            raise StateError("Box identity differs from canonical configuration")
+        from .execution import stop_locked
+        stop_locked(box)

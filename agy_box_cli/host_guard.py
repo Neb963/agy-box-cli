@@ -126,6 +126,8 @@ def mask_accounts(accounts):
 
 def refresh():
     """Caller holds global mutation lock; replace only our own table atomically."""
+    if os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino:
+        raise StateError("Host guard must run in the initial network namespace")
     accounts, intervals = ranges()
     exists = _entries() is not None
     run_tool(Tool.NFT, ("-f", "-"), input_data=policy(intervals, replace=exists))

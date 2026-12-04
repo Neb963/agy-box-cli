@@ -79,9 +79,11 @@ def main(argv=None):
             box_id = validate_launch(argv, os.environ, config, os.geteuid())
             if pending_create(box_id) is not None:
                 raise StateError("Box creation is incomplete")
-            load_box(box_id)
-            # P05 and later phases must implement and verify the actual boundary.
-            raise StateError("Box launch unavailable: execution boundary is not implemented")
+            box = load_box(box_id)
+            from .execution import launch_locked
+            process = launch_locked(box, config, os.environ.get("TERM", "xterm-256color"))
+        # Never retain the mutation lock for a live terminal or detached job.
+        return process.wait()
     except (StateError, ConfigError, NativeError, OSError) as error:
         print("agy-box-cli-launch: " + (str(error) if not isinstance(error, OSError)
                                         else "Protected state unavailable"), file=sys.stderr)

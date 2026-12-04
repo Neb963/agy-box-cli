@@ -197,7 +197,7 @@ def _finish(box, record, result, *, previously_online, enable):
     return saved
 
 
-def activate(box):
+def activate(box, *, allow_rebuild=True):
     """Caller holds global mutation lock and excludes ordinary workload starts.
 
     Always use the persisted assignment; no live catalog or host DNS lookup.
@@ -211,7 +211,7 @@ def activate(box):
     previous = _runtime(box.id)
     was_online = previous is not None and previous.gate_mode == "online"
     network = gateway.Network(load_tunnel())
-    record = network.prepare(box.id, box.relay_endpoint)
+    record = network.prepare(box.id, box.relay_endpoint, allow_rebuild=allow_rebuild)
     try:
         upstream = resolver.load_upstream()
         worker = resolver.start(record, upstream)

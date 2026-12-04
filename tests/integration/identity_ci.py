@@ -302,7 +302,7 @@ def main():
     # Actual sudo invocation, not merely a string or visudo syntax test.
     sudo = ["/usr/bin/sudo", "-n", "--", LAUNCHER]
     execute([*sudo, "open", first.id], account=operator, groups=(gid,),
-            code=3, contains="execution boundary is not implemented")
+            code=3, contains="Select a published relay")
     for account, groups, argv in (
         (outsider, (), ["open", first.id]),
         (a, (gid,), ["open", first.id]),
@@ -318,7 +318,7 @@ def main():
     execute([LAUNCHER, "open", first.id], code=3, contains="not the designated operator")
     execute([LAUNCHER, "open", first.id, "extra"], code=3, contains="only open")
     command("open", first.id, code=3, contains="no changes made")
-    print("PASS: real sudo passwordless operator-only fixed action, malformed arguments denied, no launch",
+    print("PASS: real sudo passwordless operator-only fixed action, malformed arguments denied, unassigned launch refused",
           flush=True)
 
 

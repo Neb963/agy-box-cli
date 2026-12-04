@@ -230,8 +230,8 @@ The full qualification succeeded on attempt 1; superseded push CI runs were not 
 
 ## P17 — Operator acceptance and release
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE — operator acceptance blocked  
+**Evidence:** Operator started acceptance of the P16 candidate. Initial infrastructure setup succeeded; first box provisioning remains incomplete because live resolver verification failed. A native SELinux domain-transition conflict is also confirmed; causality between the transition conflict and resolver failure has not been established. NET-03, AUTH-02 and HOST-01 are not accepted. No remaining operator row is claimed passed. Operator reported first-run usability deficiencies (WireGuard import guidance, separate maintenance steps and mandatory manual color codes). Diagnose and correct these defects; preserve enforcing policy and fail-closed DNS, and requalify any changed candidate before resuming acceptance.
 
 - [ ] Execute residual account/provider/desktop checks from SPEC §11 using candidate, record sanitized results.
 - [ ] fix defects with focused regression and requalify changed candidate.

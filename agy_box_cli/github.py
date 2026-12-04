@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 from . import credentials
 from .config import STATE_DIR, validate_box_id
@@ -313,9 +314,20 @@ def check_stage(stage, token):
 
 def keyring_items(login):
     """Inspect only Secret Service item paths, never values."""
-    raw = credentials._bus("call", credentials.SECRET, credentials.ROOT,
-                           "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2",
-                           "service", SERVICE, "username", login)
+    # A busy native provider can temporarily refuse a metadata read. Retry
+    # only this read-only call, never a credential write or a mismatched
+    # result. The enclosing verifier still requires the original bus and
+    # provider owners and matching persistent items.
+    for attempt in range(3):
+        try:
+            raw = credentials._bus("call", credentials.SECRET, credentials.ROOT,
+                                   "org.freedesktop.Secret.Service", "SearchItems", "a{ss}", "2",
+                                   "service", SERVICE, "username", login)
+            break
+        except StateError:
+            if attempt == 2:
+                raise
+            time.sleep(0.15 * (attempt + 1))
     try:
         parts = shlex.split(raw.decode("ascii"))
         if parts.pop(0) != "aoao":

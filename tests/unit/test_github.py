@@ -118,3 +118,16 @@ class GitHubTests(unittest.TestCase):
             with self.assertRaises(StateError):
                 github.verify_secure(self.account, self.token, {}, (1, 2),
                                      lambda *args: b"another-token")
+
+    def test_metadata_retry_is_bounded_and_fail_closed(self):
+        item = "/org/freedesktop/secrets/collection/login/1"
+        with patch("agy_box_cli.github.time.sleep"), \
+             patch("agy_box_cli.credentials._bus", side_effect=[
+                 StateError("busy"), ('aoao 1 "' + item + '" 0').encode()]) as bus:
+            self.assertEqual(github.keyring_items(self.account.login), ([item], []))
+            self.assertEqual(bus.call_count, 2)
+        with patch("agy_box_cli.github.time.sleep"), \
+             patch("agy_box_cli.credentials._bus", side_effect=StateError("unavailable")) as bus:
+            with self.assertRaises(StateError):
+                github.keyring_items(self.account.login)
+            self.assertEqual(bus.call_count, 3)

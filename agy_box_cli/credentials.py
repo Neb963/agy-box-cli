@@ -94,12 +94,27 @@ def _bus(*args):
             env={"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8",
                  "LC_ALL": "C.UTF-8", "HOME": os.environ.get("HOME", "/")},
             cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=4, check=False,
+            stderr=subprocess.PIPE, timeout=4, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         raise StateError("Private credential bus unavailable") from None
     if result.returncode:
-        raise StateError("Private credential service unavailable or request refused")
+        # Never forward native output. Classify only known transport errors
+        # so a failed read is distinguishable from a policy refusal.
+        detail = result.stderr.lower()
+        reason = "request refused"
+        for fragment, label in ((b"too many", "connection limit"),
+                                (b"limits exceeded", "connection limit"),
+                                (b"access denied", "access denied"),
+                                (b"connection reset", "connection reset"),
+                                (b"timed out", "request timed out"),
+                                (b"no reply", "no reply"),
+                                (b"serviceunknown", "service unavailable"),
+                                (b"not provided", "service unavailable")):
+            if fragment in detail:
+                reason = label
+                break
+        raise StateError("Private credential service unavailable or " + reason)
     return result.stdout.strip()
 
 

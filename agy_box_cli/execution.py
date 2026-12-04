@@ -455,7 +455,7 @@ def inspect_locked(box, config):
     """Read-only worker under the global lock, tracked until acknowledged exit."""
     import json
     from .agy_binary import require_clear
-    from .conversations import MAX_OUTPUT
+    from .conversations import MAX_OUTPUT, validate_result
     require_clear()
     if excluded(box.id):
         raise StateError("Interrupted execution operation; run stop before listing")
@@ -488,9 +488,7 @@ def inspect_locked(box, config):
             raise StateError("Conversation inspection refused; verify AGY version and private metadata")
         if result.returncode or len(result.stdout) > MAX_OUTPUT + 1:
             raise StateError("Conversation worker failed; run stop before retrying")
-        data = json.loads(result.stdout)
-        if not isinstance(data, dict) or set(data) != {"initialized", "conversations"}:
-            raise StateError("Invalid conversation worker output")
+        data = validate_result(json.loads(result.stdout))
         _clear(box.id, "inspect")
         _log("conversations", box, "OK", intent.nonce)
         return data

@@ -140,7 +140,7 @@ def _workspaces(value):
     return list(dict.fromkeys(workspace_uri(uri) for uri in entries))
 
 
-def summary(root, ids):
+def summary(root):
     """Observed conversation_summaries columns; never query previews or bodies."""
     try:
         with closing(_open_db(root / "conversation_summaries.db")) as db:
@@ -239,7 +239,15 @@ def conversation_workspace(path, identifier):
         return None
 
 
-def dependencies(index, identifier, available):
+def dependency_links(index):
+    links = {}
+    for child, (_, _, parent) in (index or {}).items():
+        if parent:
+            links.setdefault(parent, []).append(child)
+    return links
+
+
+def dependencies(index, identifier, available, links=None):
     """Return identifiable descendant UUIDs, never assert completeness.
 
     Native clean preview on the tested synthetic child fixture did not
@@ -248,10 +256,7 @@ def dependencies(index, identifier, available):
     """
     if index is None or identifier not in index:
         return None
-    links = {}
-    for child, (_, _, parent) in index.items():
-        if parent:
-            links.setdefault(parent, []).append(child)
+    links = dependency_links(index) if links is None else links
     seen = {identifier}
     todo = list(links.get(identifier, ()))
     found = []
@@ -308,8 +313,10 @@ def inspect(home):
             _regular(entry)
     rows = native_list()
     ids = {row.id for row in rows}
-    index = summary(root, ids)
+    index = summary(root)
+    links = dependency_links(index)
     result = []
+    output_size = 0
     for row in rows:
         meta = index.get(row.id) if index is not None else None
         paths = meta[1] if meta else None
@@ -319,8 +326,52 @@ def inspect(home):
             meta[0] if meta and meta[0] else None)
         result.append({"id": row.id, "title": title, "workspace": paths,
                        "modified": row.modified, "status": row.status, "size": row.size,
-                       "children": dependencies(index, row.id, ids)})
+                       "children": dependencies(index, row.id, ids, links)})
+        output_size += len(json.dumps(result[-1], ensure_ascii=True))
+        if output_size > MAX_OUTPUT:
+            raise StateError("Conversation listing exceeds safe output bound")
     return {"initialized": True, "conversations": result}
+
+
+def validate_result(data):
+    """Validate the untrusted service response before root renders fields."""
+    if (not isinstance(data, dict) or set(data) != {"initialized", "conversations"}
+            or type(data["initialized"]) is not bool or not isinstance(data["conversations"], list)
+            or (not data["initialized"] and data["conversations"])):
+        raise StateError("Invalid conversation worker output")
+    seen = set()
+    for row in data["conversations"]:
+        if not isinstance(row, dict) or set(row) != {
+                "id", "title", "workspace", "modified", "status", "size", "children"}:
+            raise StateError("Invalid conversation worker row")
+        identifier = validate_id(row["id"])
+        if identifier in seen or row["status"] not in ("idle", "active"):
+            raise StateError("Invalid conversation worker identity or status")
+        seen.add(identifier)
+        if (not isinstance(row["size"], str) or not re.fullmatch(SIZE, row["size"])
+                or not isinstance(row["modified"], str)
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}", row["modified"])
+                or (row["title"] is not None and not isinstance(row["title"], str))):
+            raise StateError("Invalid conversation worker scalar")
+        paths = row["workspace"]
+        if paths is not None and (not isinstance(paths, list) or not paths
+                                  or any(not isinstance(path, str) or not path.startswith("/")
+                                         or "\x00" in path for path in paths)):
+            raise StateError("Invalid conversation worker workspace")
+        children = row["children"]
+        if children is not None:
+            if not isinstance(children, list):
+                raise StateError("Invalid conversation worker dependencies")
+            child_ids = set()
+            for child in children:
+                if (not isinstance(child, dict) or set(child) != {"id", "present"}
+                        or type(child["present"]) is not bool):
+                    raise StateError("Invalid conversation worker dependency")
+                child_id = validate_id(child["id"])
+                if child_id == identifier or child_id in child_ids:
+                    raise StateError("Invalid conversation worker dependency identity")
+                child_ids.add(child_id)
+    return data
 
 
 def main():

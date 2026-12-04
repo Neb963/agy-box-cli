@@ -1,0 +1,206 @@
+"""P11 real native AGY and SQLite, synthetic homes only.
+
+The official 1.5.24 archive SHA-512 and extracted SHA-256 were independently
+observed in run 47364492934. No binary is committed, cached or uploaded.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+from agy_box_cli import activation, execution, management, runtime
+from agy_box_cli.state import StateError, mutation_lock
+
+ARCHIVE = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz"
+ARCHIVE_HASH = "00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4"
+BINARY_HASH = "4ac9bb6eb4814e0e9ecaa24b0b053214274cf17913e0395b288ed787f7fb29b9"
+SHARED = Path("/usr/local/bin/agy")
+FIXTURE = Path(__file__).with_name("conversation_fixture.py")
+
+
+def check(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+def download(directory):
+    archive = directory / "archive"
+    digest = hashlib.sha512()
+    with urllib.request.urlopen(ARCHIVE, timeout=30) as response, archive.open("xb") as output:
+        check(response.geturl() == ARCHIVE, "Unexpected vendor archive redirect")
+        total = 0
+        while data := response.read(1024 * 1024):
+            total += len(data)
+            check(total <= 200 * 1024 * 1024, "Vendor archive exceeded bound")
+            digest.update(data)
+            output.write(data)
+    check(digest.hexdigest() == ARCHIVE_HASH, "Vendor archive digest mismatch")
+    candidate = directory / "candidate"
+    with tarfile.open(archive, "r:gz") as source:
+        entries = [item for item in source if item.name.removeprefix("./") == "antigravity"]
+        check(len(entries) == 1 and entries[0].isfile()
+              and 0 < entries[0].size < 500 * 1024 * 1024, "Unexpected vendor archive member")
+        with source.extractfile(entries[0]) as stream, candidate.open("xb") as output:
+            shutil.copyfileobj(stream, output)
+    with candidate.open("rb") as stream:
+        check(hashlib.file_digest(stream, "sha256").hexdigest() == BINARY_HASH,
+              "Vendor executable digest mismatch")
+    candidate.chmod(0o755)
+    return candidate
+
+
+def as_box(cfg, box, args, data=None):
+    return subprocess.run(args, cwd="/", input=data, capture_output=True, timeout=45,
+                          user=box.uid, group=box.gid, extra_groups=[cfg.project_gid],
+                          env=execution.clean_environment(box), umask=0o077)
+
+
+def make_fixture(cfg, box):
+    result = as_box(cfg, box, [sys.executable, "-I", "-", box.home], FIXTURE.read_bytes())
+    check(result.returncode == 0, "Synthetic native metadata fixture failed")
+    return Path(box.home) / ".gemini" / "antigravity-cli"
+
+
+def snapshot(root):
+    result = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as stream:
+                result[str(path.relative_to(root))] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return result
+
+
+def direct(cfg, box):
+    result = as_box(cfg, box, [sys.executable, "-I", "-m", "agy_box_cli.conversations"])
+    check(result.returncode == 0, "Installed worker failed as real box UID")
+    return json.loads(result.stdout)
+
+
+def cli(box, expected=0):
+    result = subprocess.run(["/usr/bin/agy-box-cli", "conversations", box.id],
+                            cwd="/", capture_output=True, text=True, timeout=75)
+    check(result.returncode == expected, "Public conversation command failed: " + result.stderr[:300])
+    return result.stdout
+
+
+def exercise(cfg, a, b, *, service=False):
+    check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
+    for box in (a, b):
+        check(not (Path(box.home) / ".gemini").exists(), "Unexpected existing AGY fixture data")
+    if service:
+        check("Uninitialized" in cli(a), "Public uninitialized result missing")
+        check(activation._runtime(a.id) is None and not Path(runtime.path(a)).exists(),
+              "Listing activated stopped runtime")
+    else:
+        check(direct(cfg, a) == {"initialized": False, "conversations": []},
+              "Uninitialized worker result missing")
+    check(not (Path(a.home) / ".gemini").exists(), "Inspection initialized AGY")
+    root = make_fixture(cfg, a)
+    ids = runpy.run_path(str(FIXTURE))
+    first, second, child, other = (ids[key] for key in ("A", "B", "C", "D"))
+    expected = {first, second, child, other}
+    before = snapshot(root)
+    with tempfile.TemporaryDirectory(dir=SHARED.parent) as temp:
+        directory = Path(temp)
+        candidate = download(directory)
+        original = directory / "original"
+        # Test fixture only: preserve the previous synthetic baseline
+        # executable and atomically install the independently verified vendor
+        # binary at the real production path. Never publish it in an artifact.
+        os.replace(SHARED, original)
+        try:
+            if service:
+                probe = directory / "probe"
+                probe.write_text("""#!/usr/bin/python3 -I
+import os, socket, sys
+from pathlib import Path
+assert os.geteuid() != 0 and sys.argv[1:] == ['conversations','list','--limit','0']
+assert not Path('/run/systemd/private').exists()
+assert 'nameserver 127.0.0.1' in Path('/etc/resolv.conf').read_text()
+assert not os.access(Path.home()/'.gemini', os.W_OK)
+try:
+    socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+except OSError:
+    pass
+else:
+    raise AssertionError('Network socket was allowed')
+print('Saved conversations: 1 (total 1 B)')
+print('ID SIZE MODIFIED STATUS TITLE')
+print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
+""")
+                probe.chmod(0o755)
+                os.replace(probe, SHARED)
+                check("probe" in cli(a), "Actual inspection isolation probe failed")
+            os.replace(candidate, SHARED)
+            if service:
+                check(execution.lifecycle(a) == "STOPPED", "Inspection left active runtime")
+                result = cli(a)
+                rows = {}
+                for line in result.splitlines()[1:]:
+                    identifier, title, workspace, modified, status, size, children = line.split("\t")
+                    rows[identifier] = {"title": json.loads(title) if title != "unknown" else None,
+                                        "workspace": json.loads(workspace) if workspace != "unknown" else None,
+                                        "status": status, "modified": modified, "size": size,
+                                        "children": json.loads(children) if children != "unknown" else None}
+                check("Uninitialized" in cli(b), "Other box inventory leaked")
+                check(activation._runtime(a.id) is None and not Path(runtime.path(a)).exists(),
+                      "Native listing started a stopped box")
+            else:
+                data = direct(cfg, a)
+                check(data["initialized"], "Initialized worker result missing")
+                rows = {row["id"]: row for row in data["conversations"]}
+                check(direct(cfg, b) == {"initialized": False, "conversations": []},
+                      "Other UID inventory leaked")
+            check(set(rows) == expected, "Native inventory does not include every history")
+            check(rows[first]["title"] == "First fixture" and rows[second]["title"] == "Second fixture",
+                  "Native picker title metadata missing")
+            check(rows[first]["workspace"] == rows[second]["workspace"] == ["/srv/projects/alpha"]
+                  and rows[other]["workspace"] == ["/srv/projects/beta"], "Incorrect workspace scoping")
+            check(rows[first]["children"] == [{"id": child, "present": True}],
+                  "Identifiable child dependency missing")
+            check(all(row["status"] == "idle" and row["size"].endswith(" KB")
+                      and row["modified"] for row in rows.values()), "Native scalar fields missing")
+            check(snapshot(root) == before, "Read-only inspection modified native fixture bytes")
+            # An absent picker index must not hide native conversations;
+            # per-history metadata provides known workspace when available.
+            index = root / "conversation_summaries.db"
+            os.rename(index, index.with_suffix(".hidden"))
+            try:
+                if service:
+                    output = cli(a)
+                    check(first in output and '["/srv/projects/alpha"]' in output
+                          and "unknown" in output, "Native workspace fallback missing")
+                else:
+                    fallback = {row["id"]: row for row in direct(cfg, a)["conversations"]}
+                    check(fallback[first]["workspace"] == ["/srv/projects/alpha"]
+                          and fallback[first]["children"] is None, "Metadata fallback incorrect")
+            finally:
+                os.rename(index.with_suffix(".hidden"), index)
+            check(snapshot(root) == before, "Fallback inspection modified native state")
+            if service:
+                intent = execution.Intent(a.id, "0123456789abcdef")
+                with mutation_lock():
+                    execution._save(intent, "inspect")
+                cli(a, expected=3)
+                management.stop(a.id)
+                check(not execution.excluded(a.id), "Stop did not recover inspection intent")
+                denied = subprocess.run([sys.executable, "-I", "-m", "agy_box_cli.execution",
+                                         "check-inspect", intent.id, intent.nonce],
+                                        capture_output=True, timeout=5)
+                check(denied.returncode == 3, "Late inspection start allowed")
+            print("PASS: actual digest-pinned AGY 1.5.24 listing, real SQLite workspace/title/child metadata, "
+                  "unknown fallback, source hashes and UID separation" +
+                  (", actual read-only offline systemd service and recovery" if service else
+                   ", installed unprivileged worker (userspace)") , flush=True)
+        finally:
+            os.replace(original, SHARED)
+    # Only the disposable synthetic test data is removed, never operator data.
+    shutil.rmtree(Path(a.home) / ".gemini")

@@ -76,8 +76,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P08 — Shared AGY and development baseline
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P07 closure and final regression verified; P08 checks not yet run.
 
 - [ ] Adopt administrator-local AGY into trusted shared path, box-only update opt-out, user-local package configuration, safe manual central upgrade/rollback procedure.
 - [ ] verify installed shared executable and clean state.

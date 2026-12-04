@@ -1,7 +1,10 @@
 # Current work
 
-**Active phase:** none.
+**Active phase:** P08 — Shared AGY and development baseline.
 
-P07 — Private credential environment COMPLETE. Exact tested code `c1bc3f9e70297b5837965fe952815063480f1e98`: [CI 56](https://github.com/Neb963/agy-box-cli/actions/runs/47323631121) all F/L/U passed (45 fast tests), including actual private native D-Bus/GNOME Keyring pairs in real box boundaries, encrypted synthetic libsecret storage, locked restart/unlock, provider-death refusal and stop/recovery. [Documentation regression CI 57](https://github.com/Neb963/agy-box-cli/actions/runs/47324289491) all four jobs passed on `45a2888a4b17a4f0858f8a4bbaff0beea6076489`. P09 retains mandatory enforcing Fedora guest, actual GUI prompting and browser qualification; P14 retains reboot lifecycle checks. Actual Google OAuth/AGY persistence operator-only as recorded in phases.md.
+- [ ] Adopt verified administrator-local AGY into root-owned shared executable; serialize promotion and rollback with the mutation lock, refuse running/incomplete runtimes.
+- [ ] Keep box-only updater opt-out and configure private user-local npm/Python package environments; preserve clean AGY state.
+- [ ] Document manual candidate validation, protected backup, compatible rollback and scoped workspace repair.
+- [ ] Qualify installed executable, real UID/package installs, active and interrupted update exclusion and recovery in F/L/U; defer enforcing guest to P09 and real account checks to P17.
 
-**Next eligible phase:** P08 — Shared AGY and development baseline. Start only on subsequent operator instruction. Read AGENTS.md, SPEC.md, phases.md, this file and ci-guidelines.md first. No intermediate RPM installation on the operator workstation.
+P07 verified COMPLETE at `00cd2f32b06a27172b3c7f27a2496d11271ceb6c`; CI 56 and 57 passed. Next: implement P08 and exercise exact candidate.

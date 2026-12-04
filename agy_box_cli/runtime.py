@@ -62,7 +62,7 @@ def _fixed_file(fd, filename, content):
         atomic_write(fd, filename, content, mode=0o644)
     else:
         if old != content:
-            raise StateError("Unexpected private runtime resolver configuration")
+            raise StateError("Unexpected private runtime configuration")
 
 
 def prepare(box):

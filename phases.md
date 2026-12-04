@@ -133,7 +133,7 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 ## P13 — Rootless development tooling
 
 **Status:** ACTIVE  
-**Evidence:** P12 CI 94 passed on the recorded implementation. P13 started: native rootless defaults and delegated workload subgroup, required RPM tools and combined devtools/credential guest selection. No P13 verification claimed.
+**Evidence:** P12 CI 94 passed on the recorded implementation. P13 started: native rootless defaults and delegated workload subgroup, required RPM tools and combined devtools/credential guest selection. Added actual static synthetic OCI registry served over the existing authenticated TLS/SOCKS fixture, native box PTY pull/build/run, default pasta and host-mode, independent exit/DNS/packet observations, shared keep-id/:z and approved repair, detached lifecycle, initial host denial and tunnel-loss tests. Guest harness transfers all integration sources (including P11/P12); qualification pending.
 
 - [ ] Rootless Podman mappings, cgroup placement, network helpers, resolver and local ports.
 - [ ] verify npm/pip/Git under ordinary user.

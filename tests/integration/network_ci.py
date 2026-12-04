@@ -235,7 +235,7 @@ def fixture_tls(directory):
         "-subj", "/CN=one.one.one.one", "-keyout", str(directory / "server.key"),
         "-out", str(directory / "server.csr"))
     extensions = directory / "extensions"
-    extensions.write_text("subjectAltName=DNS:one.one.one.one,DNS:ipv4.am.i.mullvad.net,DNS:github.com\n"
+    extensions.write_text("subjectAltName=DNS:one.one.one.one,DNS:ipv4.am.i.mullvad.net,DNS:github.com,DNS:registry.p13.invalid\n"
                           "extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
     cmd("/usr/bin/openssl", "x509", "-req", "-in", str(directory / "server.csr"),
         "-CA", str(ca), "-CAkey", str(directory / "ca.key"), "-CAcreateserial",
@@ -475,6 +475,9 @@ def main():
         anchor = command = None
         try:
             anchor, command = fixture_tls(directory)
+            if os.environ.get("AGY_BOX_DEVTOOLS_CI") == "1":
+                import runpy
+                runpy.run_path(str(Path(__file__).with_name("devtools_ci.py")))["prepare_registry"](directory)
             configure_peer(directory)
             # No fixture default route: the synthetic public address is local
             # to the isolated peer, never sent to the real internet.

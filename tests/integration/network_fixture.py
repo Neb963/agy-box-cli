@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import ssl
 import socket
 import socketserver
@@ -159,6 +160,43 @@ def git_http(connection, directory, request, source):
             log.write(source+" "+method+" "+target.path.rsplit("/",1)[1]+"\n")
 
 
+def registry_http(connection, directory, request, source):
+    """A fixed read-only OCI distribution fixture with actual digest blobs."""
+    method, path, _ = request.split(b"\r\n", 1)[0].decode("ascii").split(" ")
+    registry = directory / "p13-registry"
+    media = "application/json"
+    kind, digest = "ping", None
+    if method not in ("GET", "HEAD") or not registry.is_dir():
+        return
+    if path == "/v2/":
+        body = b"{}"
+    else:
+        match = re.fullmatch(r"/v2/p13/fixture/(manifests|blobs)/(sha256:[0-9a-f]{64})", path)
+        if not match:
+            return
+        digest = match[2]
+        kind = "manifest" if match[1] == "manifests" else "blob"
+        if kind == "manifest":
+            if digest != (registry / "manifest-digest").read_text():
+                return
+            media = "application/vnd.oci.image.manifest.v1+json"
+        else:
+            media = "application/octet-stream"
+        blob = registry / digest
+        if not blob.is_file():
+            return
+        body = blob.read_bytes()
+        if "sha256:" + hashlib.sha256(body).hexdigest() != digest:
+            return
+    header = ("HTTP/1.1 200 OK\r\nDocker-Distribution-Api-Version: registry/2.0\r\n"
+              f"Content-Type: {media}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n")
+    if digest:
+        header += "Docker-Content-Digest: " + digest + "\r\n"
+    connection.sendall((header + "\r\n").encode() + (body if method == "GET" else b""))
+    with open(directory / "registry-observed", "a", encoding="ascii") as log:
+        log.write(f"{source} {method} {kind}\n")
+
+
 class ConnectionCheck(socketserver.BaseRequestHandler):
     def handle(self):
         try:
@@ -166,6 +204,9 @@ class ConnectionCheck(socketserver.BaseRequestHandler):
             while b"\r\n\r\n" not in request and len(request) < 8192:
                 request += exact(self.request, 1)
             source = self.client_address[0]
+            if request.startswith((b"GET /v2/", b"HEAD /v2/")):
+                registry_http(self.request, self.server.directory, request, source)
+                return
             if not request.startswith(b"GET /json HTTP/"):
                 if request.startswith((b"GET /p10-ci.git/",b"POST /p10-ci.git/")):
                     git_http(self.request,self.server.directory,request,source)

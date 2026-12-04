@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 
-from . import credentials
+from . import credentials, display
 from .config import RUNTIME_DIR, MAX_CONFIG_BYTES, validate_box_id
 from .resolver import RESOLV, NSS
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file
@@ -79,6 +79,7 @@ def prepare(box):
                 finally:
                     os.close(systemd)
                 os.close(_directory(run, "lock", 0o1777))
+                os.close(_directory(run, "agy-box-display", 0o755))
                 private_bus = _directory(run, credentials.DIRECTORY, 0o755)
                 try:
                     _fixed_file(private_bus, "session.conf", credentials.bus_configuration(box))
@@ -95,7 +96,7 @@ def prepare(box):
                         raise StateError("Unexpected private bus configuration")
                 finally:
                     os.close(private_bus)
-                if set(os.listdir(run)) != {"user", "systemd", "lock", credentials.DIRECTORY}:
+                if set(os.listdir(run)) != {"user", "systemd", "lock", "agy-box-display", credentials.DIRECTORY}:
                     raise StateError("Unexpected private /run contents")
             finally:
                 os.close(run)
@@ -115,6 +116,8 @@ def mount_properties(box):
     binds = [base + "/run:/run", base + "/tmp:/tmp",
              base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"]
     readonly = [base + "/nsswitch.conf:/etc/nsswitch.conf"]
+    if os.path.isdir(display.path(box.id)):
+        readonly.append(display.path(box.id) + ":" + display.MOUNT)
     target = os.path.realpath("/etc/resolv.conf")
     if target not in ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf"):
         if target.startswith("/run/"):

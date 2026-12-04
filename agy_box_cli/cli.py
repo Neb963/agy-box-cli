@@ -37,6 +37,7 @@ def parser():
     commands.add_parser("relays", help="List supported exit relays")
     for name, description in (
         ("open", "Open a box terminal"),
+        ("desktop-open", "Open the native box Konsole shortcut"),
         ("config", "Configure a box"),
         ("conversations", "List conversations"),
         ("stop", "Stop a box runtime"),
@@ -75,6 +76,9 @@ def main(argv=None):
     if args.command is None:
         cli.print_help()
     try:
+        if args.command == "desktop-open":
+            from .display import open_desktop
+            open_desktop(args.box)
         if args.command == "open":
             from .authorization import LAUNCHER
             from .config import validate_box_id

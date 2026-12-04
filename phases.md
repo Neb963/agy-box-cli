@@ -87,7 +87,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P09 — Browser and native desktop
 
 **Status:** ACTIVE  
-**Evidence:** P08 closure confirmed. Operator-owned launcher/profile/icon generation implemented; restricted display and browser, tests and required F/L/U/V still pending.
+**Evidence:** P08 closure confirmed. Operator-owned launcher/profile/icon generation and per-box nested Weston display lifecycle implemented. KWin 6.7.6 source review found its security-context filtering does not cover all desktop-control and data-control globals; use the approved native nested compositor rather than raw parent socket. Actual installed restricted display and clipboard qualification, Chromium and F/L/U/V still pending.
 
 - [ ] Restricted KWin/Wayland access or approved existing nested compositor, Chromium secure backend/profile/sandbox, prompt activation environment, Konsole profiles, XDG launchers, colored icons, Clone Tab, local previews.
 

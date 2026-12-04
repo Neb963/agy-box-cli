@@ -40,7 +40,7 @@ def render(box_id, name, color):
             marker + "[Desktop Entry]\nType=Application\n"
             "Name=AGY: " + name + "\n"
             "Comment=Open the isolated AGY box\n"
-            "Exec=/usr/bin/konsole --separate --profile " + stem + "\n"
+            "Exec=/usr/bin/agy-box-cli desktop-open " + box_id + "\n"
             "Icon=" + stem + "\nTerminal=false\nCategories=Development;System;\n"
         ),
         "konsole/" + stem + ".profile": (

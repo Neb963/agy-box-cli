@@ -170,7 +170,8 @@ for name in ('org.freedesktop.systemd1','org.freedesktop.portal.Desktop','org.fr
     else:
         assert name == c.SECRET and c.provider_pid() > 0, 'Host service activated'
 # No display inherited; only a validated private pathname may be published.
-assert 'DISPLAY' not in os.environ and 'WAYLAND_DISPLAY' not in os.environ
+assert 'DISPLAY' not in os.environ and 'WAYLAND_SOCKET' not in os.environ
+assert os.environ['WAYLAND_DISPLAY'] == '/run/agy-box-display/wayland-agy'
 for path in ('../outside','/run/host/wayland-0','missing-wayland-socket'):
     try: c.configure_prompt(path)
     except (StateError,OSError): pass

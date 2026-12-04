@@ -169,9 +169,13 @@ def configure_prompt(display):
     Do not copy the host environment. Only these native Wayland variables
     are published to the private bus's activation environment.
     """
-    if not isinstance(display, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}", display):
+    from .display import BOX_DISPLAY
+    if display == BOX_DISPLAY:
+        path = Path(BOX_DISPLAY)
+    elif isinstance(display, str) and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}", display):
+        path = Path(f"/run/user/{positive_id(os.getuid())}") / display
+    else:
         raise StateError("Invalid restricted Wayland socket name")
-    path = Path(f"/run/user/{positive_id(os.getuid())}") / display
     if not stat.S_ISSOCK(path.lstat().st_mode):
         raise StateError("Restricted Wayland socket is unavailable")
     _daemon("UpdateActivationEnvironment", "a{ss}", "3",

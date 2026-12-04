@@ -10,7 +10,7 @@ import sys
 import syslog
 import time
 
-from . import activation, credentials, gate, gateway, host_guard, management, runtime
+from . import activation, credentials, display, gate, gateway, host_guard, management, runtime
 from .config import STATE_DIR, SUBID_COUNT, validate_box_id
 from .identity import check_box_identity
 from .native import NativeError, Tool, run_tool
@@ -185,6 +185,8 @@ def clean_environment(box, term="xterm-256color"):
             "LANG": "C.UTF-8", "TERM": term, "XDG_RUNTIME_DIR": f"/run/user/{box.uid}",
             "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
             "XDG_DATA_HOME": home + "/.local/share", "XDG_STATE_HOME": home + "/.local/state",
+            "WAYLAND_DISPLAY": display.BOX_DISPLAY, "GDK_BACKEND": "wayland",
+            "XDG_SESSION_TYPE": "wayland",
             "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
             "NPM_CONFIG_PREFIX": home + "/.local", "NPM_CONFIG_CACHE": home + "/.cache/npm",
             "PIP_CACHE_DIR": home + "/.cache/pip", "PIP_REQUIRE_VIRTUALENV": "true",
@@ -275,6 +277,9 @@ def launch_locked(box, config, term):
         if record is None or not record.ready or record.gate_mode not in ("offline", "online"):
             raise StateError("Unsafe network; refusing shell")
         runtime.prepare(box)
+        graphical = display.ensure_locked(box, config)
+        if not graphical:
+            print("Restricted display unavailable; shell remains available.", flush=True)
         host_guard.verify()
         owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
         if owner is None:
@@ -351,8 +356,10 @@ def stop_locked(box):
             if block_error is not None:
                 raise StateError("Workloads stopped; invalid network enforcement requires recovery") from block_error
             activation.stop_box(box.id)
+            display.stop_locked(box)
             runtime.remove(box)
-        elif activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box)):
+        elif (activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box))
+              or os.path.lexists(display.path(box.id))):
             raise StateError("Booted systemd host required for runtime teardown")
         _clear(box.id, "stop")
         _log("stop", box, "STOPPED", intent.nonce)

@@ -252,7 +252,7 @@ def _finish(directory, state, intent):
 
 
 def _quiescent(config):
-    from . import activation, execution, host_guard, runtime
+    from . import activation, display, execution, host_guard, runtime
 
     boxes, creating = management._all_records()
     if creating:
@@ -263,7 +263,8 @@ def _quiescent(config):
         if execution.excluded(box.id):
             raise StateError("Recover interrupted box operation with stop before changing shared AGY")
         owned = execution.units(box) if host_guard.running_systemd() else []
-        if owned or activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box)):
+        if (owned or activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box))
+                or os.path.lexists(display.path(box.id))):
             raise StateError("Stop all box runtimes before changing shared AGY")
         execution.verify_processes(box, [])
 

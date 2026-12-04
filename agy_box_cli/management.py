@@ -108,7 +108,7 @@ def initialize(operator_name, workspace, approved, repair_existing):
             raise StateError("Initialization incomplete; repeat the exact approved init command")
         if existing is not None and pending is None and not approved:
             _verify_operator_group(existing)
-            _verify_authorization(existing)
+            install_authorization(existing)
             verify_workdir(existing, workspace)
             return existing
         if pending is None:

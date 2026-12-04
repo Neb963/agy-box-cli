@@ -30,6 +30,9 @@ Requires:       gnome-keyring
 Requires:       gcr3
 Requires:       libsecret
 Requires:       libselinux-utils
+Requires:       weston
+Requires:       wayland-utils
+Requires:       konsole
 Requires(post): systemd
 
 %description

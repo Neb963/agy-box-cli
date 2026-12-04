@@ -14,11 +14,12 @@ SUDO_DIR = "/etc/sudoers.d"
 SUDO_NAME = "agy-box-cli"
 
 
-def sudoers_rule(uid):
+def sudoers_rule(uid, *, legacy=False):
     if type(uid) is not int or not 1 <= uid <= 4294967294:
         raise StateError("Invalid designated operator UID")
+    actions = "open" if legacy else "(open|desktop)"
     return (f"#{uid} ALL=(root) NOPASSWD: NOSETENV: "
-            f"{LAUNCHER} ^open [0-9a-f]{{16}}$\n").encode("ascii")
+            f"{LAUNCHER} ^{actions} [0-9a-f]{{16}}$\n").encode("ascii")
 
 
 def install_authorization(config):
@@ -36,15 +37,17 @@ def install_authorization(config):
                     current = read_private_file(directory, SUDO_NAME, MAX_CONFIG_BYTES, mode=0o440)
                 except FileNotFoundError:
                     current = None
-                if current is not None and current != expected:
+                if current not in (None, expected, sudoers_rule(config.operator_uid, legacy=True)):
                     raise StateError("Refusing to overwrite an unexpected sudoers policy")
-                if current is None:
+                if current != expected:
                     atomic_write(directory, SUDO_NAME, expected, mode=0o440)
                 try:
                     run_tool(Tool.VISUDO, ("-c",))
                 except BaseException as error:
                     if current is None:
                         remove_private_file(directory, SUDO_NAME, mode=0o440)
+                    elif current != expected:
+                        atomic_write(directory, SUDO_NAME, current, mode=0o440)
                     if isinstance(error, NativeError):
                         raise StateError("Complete installed sudoers policy failed visudo validation") from None
                     raise
@@ -55,8 +58,8 @@ def install_authorization(config):
 def validate_launch(argv, environ, config, euid):
     if euid != 0:
         raise StateError("Launcher must be invoked via authorized sudo")
-    if len(argv) != 2 or argv[0] != "open":
-        raise StateError("Launcher accepts only open and one immutable box ID")
+    if len(argv) != 2 or argv[0] not in ("open", "desktop"):
+        raise StateError("Launcher accepts only open or desktop and one immutable box ID")
     box_id = validate_box_id(argv[1])
     if (environ.get("SUDO_UID") != str(config.operator_uid)
             or environ.get("SUDO_USER") != config.operator):
@@ -70,8 +73,8 @@ def main(argv=None):
     try:
         if os.geteuid() != 0:
             raise StateError("Launcher must be invoked via authorized sudo")
-        if len(argv) != 2 or argv[0] != "open":
-            raise StateError("Launcher accepts only open and one immutable box ID")
+        if len(argv) != 2 or argv[0] not in ("open", "desktop"):
+            raise StateError("Launcher accepts only open or desktop and one immutable box ID")
         validate_box_id(argv[1])
         with mutation_lock():
             from .management import load_box, pending_create, ensure_initialized
@@ -80,6 +83,19 @@ def main(argv=None):
             if pending_create(box_id) is not None:
                 raise StateError("Box creation is incomplete")
             box = load_box(box_id)
+            if argv[0] == "desktop":
+                from .agy_binary import require_clear, verify_installed
+                from .identity import check_box_identity
+                from .execution import excluded
+                from .display import ensure_locked
+                require_clear()
+                if excluded(box_id):
+                    raise StateError("Interrupted execution operation; run stop before opening")
+                if check_box_identity(box, config.project_gid) != box:
+                    raise StateError("Box identity differs from canonical configuration")
+                verify_installed()
+                ensure_locked(box, config, required=True)
+                return 0
             from .execution import launch_locked
             process = launch_locked(box, config, os.environ.get("TERM", "xterm-256color"))
         # Never retain the mutation lock for a live terminal or detached job.

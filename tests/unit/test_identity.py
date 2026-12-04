@@ -119,4 +119,6 @@ class LauncherTests(unittest.TestCase):
                 authorization.validate_launch(args, caller, record, uid)
         rule = authorization.sudoers_rule(1000)
         self.assertIn(b"#1000 ALL=(root) NOPASSWD: NOSETENV:", rule)
-        self.assertTrue(rule.endswith(b"^open [0-9a-f]{16}$\n"))
+        self.assertTrue(rule.endswith(b"^(open|desktop) [0-9a-f]{16}$\n"))
+        with patch("agy_box_cli.authorization.operator_account"):
+            self.assertEqual(authorization.validate_launch(["desktop", box_id], env, record, 0), box_id)

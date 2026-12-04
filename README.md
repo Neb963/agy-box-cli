@@ -48,3 +48,48 @@ Chromium retains its own native profile-lock protection. If the workstation host
 Initialize/import the WireGuard tunnel before creating a box. The designated administrator must already have an authorized `gh` login for github.com in the normal private configuration. `sudo agy-box-cli create --name NAME --color '#RRGGBB' --relay RELAY` creates the identity, checks the assigned exit, initializes or unlocks the private keyring through its native Wayland prompt when required, and provisions GitHub without another GitHub login. The manager reads the administrator's current access token through a private pipe, never copies a host credential directory or refresh token, and verifies the native destination secure-storage result. Incompatible token types/scopes, an unavailable provider or plaintext fallback leave creation explicitly incomplete; resolve the problem and run `sudo agy-box-cli auth refresh BOX`. If identity allocation itself failed, use `sudo agy-box-cli create --resume ID`. An interrupted runtime can be recovered with `sudo agy-box-cli stop BOX`, including a published incomplete identity.
 
 The per-box Git configuration uses the authorized account's author details (administrator's configured name/email, or verified GitHub login/noreply email if absent), GitHub-only HTTPS credentials and GitHub-only SSH-to-HTTPS URL rewriting; shared remotes are unchanged. GitHub provisioning is not a continuous online/expiry check. Refresh stale copies with `auth refresh BOX` after the administrator has restored their existing login. A copied access token shares its permissions, expiration and revocation; an administrator refresh can invalidate the copy. Never use ordinary `gh auth logout` in a box: supported modern versions may revoke the shared OAuth token. Local deletion uses native local-only removal, never remote revocation. No fresh GitHub 2FA is automated.
+
+
+### Conversation transfer and recovery
+
+Stop both boxes explicitly (`sudo agy-box-cli stop BOX`) before copying.
+Run `sudo agy-box-cli copy SRC DST ID` with the complete conversation UUID.
+The destination must already have initialized AGY. Use `--overwrite` only
+after authorizing replacement of the selected root and identifiable children.
+Review reported unresolved dependency IDs; repeat with `--allow-incomplete`
+only if you accept incomplete portability. The manager never launches AGY
+during transfer, copies its global index, or rewrites conversation IDs.
+Resume normally from the reported source workspace using `agy -r ID`.
+
+An interrupted transfer excludes both boxes from launch, configuration and
+shared AGY maintenance. Run `sudo agy-box-cli copy --recover`. Before the
+durable commit it restores the prior artifact set; after commit it retains the
+new data and completes bookkeeping. Do not manually remove a pending marker or
+stage. If recovery refuses, keep both boxes stopped and preserve the state.
+
+An authorized overwrite retains the complete old selected artifact set in
+`~/.gemini/antigravity-cli/.agy-box-cli-transfer-<nonce>/old/` in the
+**destination** home. The private sibling `manifest.json` records ordered
+`ids`, original parent presence and old/new flags. Numeric slots correspond
+to, in order, for each ID: `conversations/ID.db`, `ID.db-wal`, `ID.db-shm`,
+`ID.db-journal`; then `brain/ID` for each ID; then
+`annotations/ID.pbtxt` for each ID. Never mix a database with sidecars from
+another version.
+
+To restore a retained backup, first ensure no transfer is pending and explicitly
+stop the destination. Using the administrator's authorized local data access,
+archive the current selected paths (including all their sidecars) into a separate
+private directory on the same filesystem. Review the manifest and verify the
+backup is intact before any rename. Move the current selected paths out of their
+visible locations, then restore each slot marked `old: true` to its original path;
+leave paths marked `old: false` absent. Restore ownership and private permissions
+under the destination identity; do not recursively chown an untrusted tree.
+Keep the current archive and backup until ordinary native AGY resumption is
+verified. Only then deliberately remove the retained backup directory as the
+destination identity with the box stopped. Never remove unrelated AGY state or
+overwrite the global index. No automatic backup expiry or restore daemon.
+
+The operation is bounded to 128 conversation IDs, 100,000 inspected entries,
+16 GiB of staged/exported bytes and ten minutes per worker; a larger operation
+is refused before publication or left recoverable. These are safety bounds,
+not a storage or box-count limit.

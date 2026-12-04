@@ -51,7 +51,9 @@ def _clear(box_id, kind):
 
 
 def excluded(box_id):
-    return any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect"))
+    from .transfer import excluded as transfer_excluded
+    return (any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect"))
+            or transfer_excluded(box_id))
 
 
 def _log(operation, box, result, nonce):
@@ -68,7 +70,7 @@ def cgroup(box_id):
 
 
 def unit_name(intent, purpose="shell"):
-    if purpose not in ("shell", "auth", "inspect"):
+    if purpose not in ("shell", "auth", "inspect", "transfer"):
         raise ValueError("Invalid execution service purpose")
     return "agy-box-cli-" + purpose + "-" + intent.id + "-" + intent.nonce + ".service"
 
@@ -95,16 +97,17 @@ def _owned(box, unit, info):
     if kind is not None:
         expected = credentials.description(box.id, kind)
     else:
-        match = re.fullmatch(r"agy-box-cli-(shell|auth|inspect)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+        match = re.fullmatch(r"agy-box-cli-(shell|auth|inspect|transfer)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
         if match is None:
             raise StateError("Unexpected execution unit name")
         expected = description(Intent(box.id, match[2]), match[1])
+    offline = unit.startswith(("agy-box-cli-inspect-", "agy-box-cli-transfer-"))
     if (info.get("Transient") != "yes" or info.get("Description") != expected
             or info.get("User") != str(box.uid) or info.get("Group") != str(box.gid)
             or info.get("Slice") != slice_name(box.id)
-            or (info.get("NetworkNamespacePath") != ("" if unit.startswith("agy-box-cli-inspect-")
+            or (info.get("NetworkNamespacePath") != ("" if offline
                                                     else gateway.NETNS_DIR + "/agy-box-cli-" + box.id))
-            or (unit.startswith("agy-box-cli-inspect-") and info.get("PrivateNetwork") != "yes")
+            or (offline and info.get("PrivateNetwork") != "yes")
             or info.get("ControlGroup") not in ("", cgroup(box.id) + "/" + unit)):
         raise StateError("Unexpected execution service ownership")
     return True
@@ -116,6 +119,7 @@ def units(box):
                       "--no-legend", "--no-pager", pattern,
                       "agy-box-cli-auth-" + box.id + "-*.service",
                       "agy-box-cli-inspect-" + box.id + "-*.service",
+                      "agy-box-cli-transfer-" + box.id + "-*.service",
                       *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
     owned = []
     for line in result.decode().splitlines():
@@ -167,6 +171,9 @@ def lifecycle(box):
     if not host_guard.running_systemd():
         return "STOPPED"
     try:
+        from .transfer import excluded as transfer_excluded
+        if transfer_excluded(box.id):
+            return "TRANSFER_PENDING"
         if _intent(box.id, "stop") is not None:
             return "ERROR"
         if any(_intent(box.id, kind) is not None for kind in ("start", "auth", "inspect")):
@@ -225,6 +232,9 @@ def check_start(intent, *, auth=False, inspect=False):
     The launcher owns the global lock until the exec start is acknowledged.
     Never take that lock again in this fixed pre-start command.
     """
+    from .transfer import excluded as transfer_excluded
+    if transfer_excluded(intent.id):
+        raise StateError("Conversation transfer incomplete; run copy --recover")
     kind = "inspect" if inspect else "auth" if auth else "start"
     if (os.geteuid() != 0 or _intent(intent.id, kind) != intent
             or any(_intent(intent.id, other) is not None for other in ("start", "auth", "inspect", "stop") if other != kind)):
@@ -265,7 +275,7 @@ def launch_locked(box, config, term):
     from .agy_binary import require_clear, verify_installed
     require_clear()
     if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop before opening")
+        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before opening")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir)
@@ -368,7 +378,7 @@ def github_locked(box, config, data, *, action="provision"):
     if action not in ("provision", "remove") or not isinstance(data, bytes):
         raise StateError("Invalid GitHub provisioning operation")
     if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop before GitHub refresh")
+        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before GitHub refresh")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir)
@@ -458,7 +468,7 @@ def inspect_locked(box, config):
     from .conversations import MAX_OUTPUT, refusal_reason, validate_result
     require_clear()
     if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop before listing")
+        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before listing")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     if not host_guard.running_systemd():
@@ -507,6 +517,9 @@ def inspect_locked(box, config):
 
 def stop_locked(box):
     """Persist exclusion first; block network, stop all cgroups, then teardown."""
+    from .transfer import excluded as transfer_excluded
+    if transfer_excluded(box.id):
+        raise StateError("Conversation transfer incomplete; run copy --recover")
     intent = _intent(box.id, "stop") or Intent(box.id, secrets.token_hex(8))
     _save(intent, "stop")
     _clear(box.id, "start")

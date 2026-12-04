@@ -56,3 +56,23 @@ status, disk usage and identifiable descendants. It does not initialize AGY,
 activate a stopped network, or modify its state. Titles and paths are escaped
 as JSON strings; unknown metadata and incomplete dependency information
 must not be treated as an empty transfer set. Listing is not a transfer lock.
+
+.SH CONVERSATION TRANSFER
+Explicitly stop both affected boxes before transfer. Use
+.B sudo agy-box-cli copy SRC DST ID
+with the full UUID. A destination must first have initialized AGY itself.
+Use
+.B --overwrite
+only to replace all colliding selected artifacts, including stale database
+sidecars. Unresolved dependency IDs are reported before publication; only
+.B --allow-incomplete
+acknowledges them. No AGY process is launched by transfer. Resume manually
+in the source workspace using agy -r ID. The manager does not copy global
+indexes, credentials, settings, project files or unrelated records.
+.PP
+If interrupted, run
+.B sudo agy-box-cli copy --recover
+before using either affected box. Recovery rolls back uncommitted changes
+or completes bookkeeping after a durable commit. Do not remove the protected
+transfer marker or staging directory while recovery is pending. See the README
+for retained overwrite backup restoration and cleanup.

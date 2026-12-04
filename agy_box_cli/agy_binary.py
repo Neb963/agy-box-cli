@@ -254,6 +254,9 @@ def _finish(directory, state, intent):
 def _quiescent(config):
     from . import activation, display, execution, host_guard, runtime
 
+    from .transfer import pending as transfer_pending
+    if transfer_pending() is not None:
+        raise StateError("Recover conversation transfer with copy --recover before changing shared AGY")
     boxes, creating = management._all_records()
     if creating:
         raise StateError("Finish incomplete box creation before changing shared AGY")

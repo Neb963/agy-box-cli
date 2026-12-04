@@ -1,0 +1,398 @@
+"""Root-only conversation transaction coordination, no native data parsing.
+
+One operation marker covers both identities and every worker authorization.
+Data crosses a private, anonymous root-owned spool as bytes only. All native
+filesystem/SQLite/archive operations run under the corresponding box UID.
+"""
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+from . import activation, display, execution, host_guard, management, runtime
+from .agy_binary import require_clear
+from .config import STATE_DIR, validate_box_id
+from .conversations import validate_id
+from .identity import check_box_identity
+from .native import Tool, run_tool
+from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file, remove_private_file
+from .transfer_worker import MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_valid, stage_name, validate_manifest
+
+MARKER = "conversation-transfer.json"
+PHASES = ("started", "prepared", "committed", "rolledback")
+ACTIONS = ("plan", "export", "stage", "publish", "rollback", "discard", "finish")
+TIMEOUT = 600
+# Only exact, nonsecret worker diagnostics may cross the privileged boundary.
+REASONS = {
+    "AGY conversation store is not initialized",
+    "Requested source conversation does not exist",
+    "Unsafe private home",
+    "Unsafe transfer ownership, type, link or mount",
+    "Unsafe special file or symlink in transfer tree",
+    "Unsafe transfer path component",
+    "Private transfer filesystem, archive or SQLite operation refused",
+    "Invalid SQLite database header",
+    "SQLite integrity check failed",
+    "Unexpected SQLite rollback journal; recover AGY before copying",
+    "SQLite snapshot timed out",
+    "Cannot produce self-contained SQLite snapshot",
+    "SQLite snapshot retained a sidecar",
+    "Destination collision; use --overwrite only after reviewing the transfer set",
+    "Transfer dependency count exceeds bound",
+    "Transfer exceeds size or entry bound",
+    "Transfer tree nesting exceeds bound",
+    "Unexpected transfer rename collision",
+    "Unexpected destination collision during publication",
+    "Invalid transfer database/sidecar manifest",
+    "Committed overwrite backup is inconsistent",
+    "Committed overwrite backup is missing",
+    "Committed overwrite backup is incomplete",
+    "Committed destination artifact is inconsistent",
+}
+
+
+def validate_marker(value):
+    keys = {"version", "src", "dst", "id", "nonce", "phase", "manifest", "worker"}
+    if not isinstance(value, dict) or set(value) != keys or type(value["version"]) is not int or value["version"] != 1:
+        raise StateError("Invalid conversation transfer marker")
+    for key in ("src", "dst", "nonce"):
+        validate_box_id(value[key])
+    validate_id(value["id"])
+    if value["src"] == value["dst"] or value["phase"] not in PHASES:
+        raise StateError("Invalid conversation transfer identities or phase")
+    manifest = value["manifest"]
+    if value["phase"] == "started":
+        if manifest is not None:
+            raise StateError("Unexpected unpublished transfer manifest")
+    else:
+        validate_manifest(manifest)
+        if manifest["ids"][0] != value["id"]:
+            raise StateError("Conversation transfer manifest root mismatch")
+    worker = value["worker"]
+    if worker is not None:
+        if not isinstance(worker, dict) or set(worker) != {"box", "nonce", "action"}:
+            raise StateError("Invalid transfer worker authorization")
+        validate_box_id(worker["nonce"])
+        action = worker["action"]
+        phase = value["phase"]
+        allowed = {"started": ("plan", "export", "stage", "discard"),
+                   "prepared": ("publish", "rollback"),
+                   "committed": ("finish",), "rolledback": ("discard",)}[phase]
+        if action not in allowed or worker["box"] != value["src" if action in ("plan", "export") else "dst"]:
+            raise StateError("Invalid transfer worker phase or identity")
+    return value
+
+
+def pending():
+    with open_trusted_directory(STATE_DIR) as fd:
+        try:
+            raw = read_private_file(fd, MARKER, MAX_CONTROL)
+        except FileNotFoundError:
+            return None
+    try:
+        return validate_marker(json.loads(raw))
+    except (ValueError, TypeError, KeyError) as error:
+        raise StateError("Invalid protected conversation transfer marker") from error
+
+
+def excluded(box_id):
+    validate_box_id(box_id)
+    marker = pending()
+    return marker is not None and box_id in (marker["src"], marker["dst"])
+
+
+def save(marker):
+    raw = json.dumps(validate_marker(marker), ensure_ascii=True, separators=(",", ":")).encode()
+    if len(raw) > MAX_CONTROL:
+        raise StateError("Transfer marker exceeds safe bound")
+    with open_trusted_directory(STATE_DIR) as fd:
+        atomic_write(fd, MARKER, raw)
+
+
+def clear():
+    with open_trusted_directory(STATE_DIR) as fd:
+        remove_private_file(fd, MARKER)
+
+
+def validate_plan(plan, identifier):
+    if not isinstance(plan, dict) or set(plan) != {"ids", "workspace", "unresolved"}:
+        raise StateError("Invalid source transfer plan")
+    ids = ids_valid(plan["ids"])
+    if ids[0] != identifier:
+        raise StateError("Source transfer plan root mismatch")
+    paths = plan["workspace"]
+    if paths is not None and (
+            not isinstance(paths, list) or not 1 <= len(paths) <= 64
+            or any(not isinstance(path, str) or not path.startswith("/")
+                   or len(path) > 16384 or "\x00" in path for path in paths)):
+        raise StateError("Invalid source transfer workspace")
+    unresolved = plan["unresolved"]
+    if not isinstance(unresolved, list) or len(unresolved) > 3 * MAX_IDS:
+        raise StateError("Invalid unresolved dependency report")
+    for entry in unresolved:
+        if not isinstance(entry, str) or ":" not in entry:
+            raise StateError("Invalid unresolved dependency")
+        kind, identifier = entry.split(":", 1)
+        if kind not in ("lineage", "cycle", "database", "brain"):
+            raise StateError("Invalid unresolved dependency kind")
+        validate_id(identifier)
+    return plan
+
+
+def check_worker(box_id, nonce, action):
+    """Fixed root ExecStartPre; deny late submission after lease revocation."""
+    if os.geteuid() != 0:
+        raise StateError("Transfer pre-start requires root")
+    validate_box_id(box_id)
+    validate_box_id(nonce)
+    require_clear()
+    marker = pending()
+    if marker is None or marker["worker"] != {"box": box_id, "nonce": nonce, "action": action}:
+        raise StateError("Transfer worker no longer authorized")
+    if management.pending_create(box_id) is not None:
+        raise StateError("Transfer worker box creation incomplete")
+    if any(execution._intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect")):
+        raise StateError("Transfer worker execution excluded")
+    management.load_box(box_id)
+
+
+def arguments(box, marker, action, payload):
+    """No ordinary activation, host IPC, credentials or inherited environment."""
+    if action not in ACTIONS:
+        raise StateError("Invalid transfer action")
+    intent = execution.Intent(box.id, marker["worker"]["nonce"])
+    env = execution.clean_environment(box)
+    for name in ("DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "WAYLAND_DISPLAY"):
+        env.pop(name, None)
+    env["TMPDIR"] = "/tmp"
+    raw = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+    if len(raw) > 65536:
+        raise StateError("Transfer worker arguments exceed bound")
+    return (Tool.SYSTEMD_RUN.value, "--quiet", "--pipe", "--wait", "--collect",
+            "--unit=" + execution.unit_name(intent, "transfer"),
+            "--description=" + execution.description(intent, "transfer"),
+            "--slice=" + execution.slice_name(box.id), "--service-type=exec",
+            "--uid=" + str(box.uid), "--gid=" + str(box.gid), "--working-directory=/",
+            "--property=PrivateNetwork=yes", "--property=RestrictAddressFamilies=AF_UNIX",
+            "--property=RestrictNamespaces=yes", "--property=NoNewPrivileges=yes",
+            "--property=KillMode=control-group", "--property=Restart=no",
+            "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=" + str(TIMEOUT) + "s",
+            "--property=LimitCORE=0", "--property=UMask=0077",
+            "--property=LimitFSIZE=" + str(MAX_BYTES + 1024 * 1024 * 1024),
+            "--property=ProtectHome=read-only",
+            *((("--property=ReadWritePaths=" + box.home),) if action not in ("plan", "export") else ()),
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.transfer check-worker "
+            + box.id + " " + intent.nonce + " " + action,
+            *runtime.mount_properties(box),
+            "/usr/bin/env", "-i", *(f"{name}={value}" for name, value in env.items()),
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.transfer_worker",
+            action, marker["nonce"], raw)
+
+
+def check_identity(box, config):
+    if check_box_identity(box, config.project_gid) != box:
+        raise StateError("Box identity differs from canonical configuration")
+
+
+def stopped(box):
+    """Verify kernel process exclusion, not a native AGY idle flag."""
+    if execution.excluded(box.id):
+        raise StateError("Box operation incomplete; recover it before transfer")
+    if (execution.units(box) or activation._runtime(box.id) is not None
+            or os.path.lexists(runtime.path(box)) or os.path.lexists(display.path(box.id))):
+        raise StateError("Both boxes must be stopped; explicitly stop running boxes before copying")
+    execution.verify_processes(box, [])
+
+
+def worker_cleanup(box):
+    """Revoke authorization before stopping only our verified transfer units."""
+    owned = execution.units(box)
+    if any(not unit.startswith("agy-box-cli-transfer-" + box.id + "-") for unit, _ in owned):
+        raise StateError("Non-transfer execution unit appeared during exclusion")
+    execution.verify_processes(box, owned)
+    for unit, info in owned:
+        if info.get("ActiveState") not in ("inactive", "failed"):
+            run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+    remaining = execution.units(box)
+    if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
+        raise StateError("Transfer worker remains active")
+    execution.verify_processes(box, [])
+    if activation._runtime(box.id) is not None or os.path.lexists(display.path(box.id)):
+        raise StateError("Unexpected runtime during conversation transfer")
+    if os.path.lexists(runtime.path(box)):
+        runtime.remove(box)
+
+
+def run_worker(box, marker, action, payload=None, *, input_file=None, output_file=None):
+    """Authorise exactly one transient worker. Revoke before any next action."""
+    if marker["worker"] is not None:
+        raise StateError("Transfer worker authorization still active")
+    worker_cleanup(box)
+    marker["worker"] = {"box": box.id, "nonce": secrets.token_hex(8), "action": action}
+    save(marker)
+    runtime.prepare(box)
+    args = arguments(box, marker, action, payload)
+    # No raw stderr or conversation content goes into the journal.
+    with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as control:
+        try:
+            result = subprocess.run(args, cwd="/", close_fds=True,
+                                    stdin=input_file if input_file is not None else subprocess.DEVNULL,
+                                    stdout=output_file if output_file is not None else control,
+                                    stderr=err, timeout=TIMEOUT + 30,
+                                    env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
+        except subprocess.TimeoutExpired:
+            raise StateError("Conversation transfer worker timed out; run copy --recover") from None
+        marker["worker"] = None
+        save(marker)
+        worker_cleanup(box)
+        if result.returncode:
+            err.seek(0)
+            lines = err.read(4096).decode("ascii", errors="replace").splitlines()
+            reason = next((line for line in lines if line in REASONS), None)
+            raise StateError(reason or f"Conversation transfer {action} worker refused (exit {result.returncode})")
+        if output_file is not None:
+            output_file.flush()
+            if output_file.tell() > MAX_BYTES + 1024 * 1024 * 1024:
+                raise StateError("Conversation transfer stream exceeds bound")
+            return None
+        control.seek(0)
+        data = control.read(MAX_CONTROL + 1)
+        if len(data) > MAX_CONTROL:
+            raise StateError("Transfer worker control output exceeds bound")
+        try:
+            return json.loads(data)
+        except (ValueError, TypeError):
+            raise StateError("Invalid transfer worker control response") from None
+
+
+def boxes_for(marker, config):
+    boxes = tuple(management.load_box(marker[key]) for key in ("src", "dst"))
+    for box in boxes:
+        check_identity(box, config)
+        if management.pending_create(box.id) is not None:
+            raise StateError("Transfer box creation is incomplete")
+    if boxes[0].uid == boxes[1].uid:
+        raise StateError("Transfer identities are not distinct")
+    return boxes
+
+
+def recover_locked(config, marker):
+    """Before durable commit restore prior paths; after commit keep publication."""
+    require_clear()
+    if not host_guard.running_systemd():
+        raise StateError("Booted systemd host required for transfer recovery")
+    src, dst = boxes_for(marker, config)
+    host_guard.refresh()
+    # Persist revocation before stopping an interrupted service; a delayed
+    # ExecStartPre cannot run after the transaction has advanced.
+    marker["worker"] = None
+    save(marker)
+    for box in (src, dst):
+        if any(execution._intent(box.id, kind) is not None for kind in ("start", "stop", "auth", "inspect")):
+            raise StateError("Unexpected execution intent during transfer recovery")
+        worker_cleanup(box)
+    phase = marker["phase"]
+    if phase == "prepared":
+        run_worker(dst, marker, "rollback", marker["manifest"])
+        marker["phase"] = "rolledback"
+        save(marker)
+    if phase == "committed":
+        run_worker(dst, marker, "finish", marker["manifest"])
+    else:
+        run_worker(dst, marker, "discard")
+    clear()
+    execution._log("copy", dst, "COMMITTED" if phase == "committed" else "ROLLED_BACK", marker["nonce"])
+    return phase == "committed"
+
+
+def recover():
+    management._root()
+    with mutation_lock():
+        config = management.ensure_initialized()
+        marker = pending()
+        if marker is None:
+            raise StateError("No interrupted conversation transfer to recover")
+        return recover_locked(config, marker)
+
+
+def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=False):
+    management._root()
+    validate_id(identifier)
+    with mutation_lock():
+        config = management.ensure_initialized()
+        require_clear()
+        if pending() is not None:
+            raise StateError("Conversation transfer incomplete; run copy --recover")
+        if not host_guard.running_systemd():
+            raise StateError("Booted systemd host required for conversation transfer")
+        records, creating = management._all_records()
+        ids = [management._resolve(reference, records, creating) for reference in (src_ref, dst_ref)]
+        if ids[0] == ids[1] or any(value in creating for value in ids):
+            raise StateError("Transfer requires two distinct, fully created boxes")
+        src, dst = (records[value] for value in ids)
+        for box in (src, dst):
+            check_identity(box, config)
+            stopped(box)
+        host_guard.refresh()
+        marker = {"version": 1, "src": src.id, "dst": dst.id, "id": identifier,
+                  "nonce": secrets.token_hex(8), "phase": "started", "manifest": None, "worker": None}
+        save(marker)
+        try:
+            plan = validate_plan(run_worker(src, marker, "plan", identifier), identifier)
+            if plan["unresolved"] and not allow_incomplete:
+                raise StateError("Unresolved dependencies: " + ", ".join(plan["unresolved"])
+                                 + "; review and use --allow-incomplete to acknowledge")
+            # Root transports opaque bytes only; anonymous spool cannot
+            # survive coordinator death or be opened by either box identity.
+            with tempfile.TemporaryFile(dir=STATE_DIR) as archive:
+                run_worker(src, marker, "export", plan["ids"], output_file=archive)
+                archive.seek(0)
+                manifest = validate_manifest(run_worker(dst, marker, "stage",
+                    {"ids": plan["ids"], "overwrite": overwrite}, input_file=archive))
+            if manifest["ids"] != plan["ids"] or (any(manifest["old"]) and not overwrite):
+                raise StateError("Destination stage manifest differs from authorized transfer")
+            # The root-owned prepared marker contains every old/new pathname
+            # (derived from ID + fixed slot order), including absent entries.
+            marker["manifest"] = manifest
+            marker["phase"] = "prepared"
+            save(marker)
+            run_worker(dst, marker, "publish", manifest)
+            marker["phase"] = "committed"
+            save(marker)
+            run_worker(dst, marker, "finish", manifest)
+            clear()
+            execution._log("copy", dst, "COMMITTED", marker["nonce"])
+            return {**plan, "backup": stage_name(marker["nonce"]) if any(manifest["old"]) else None}
+        except BaseException as error:
+            # Reload durable truth; a failed write may have published a new
+            # marker before reporting failure. Never guess which phase won.
+            current = pending()
+            if current is None:
+                raise
+            try:
+                committed = recover_locked(config, current)
+            except BaseException:
+                execution._log("copy", dst, "RECOVERY_REQUIRED", marker["nonce"])
+                raise StateError("Conversation transfer interrupted; run copy --recover before using either box") from None
+            if committed:
+                raise StateError("Conversation transfer committed and recovered; inspect destination before retrying") from None
+            if isinstance(error, (StateError, KeyboardInterrupt, OSError)):
+                raise error
+            raise StateError("Conversation transfer refused; prior state restored") from None
+
+
+def main():
+    if len(sys.argv) != 5 or sys.argv[1] != "check-worker":
+        return 3
+    try:
+        check_worker(*sys.argv[2:])
+        return 0
+    except (StateError, OSError, ValueError):
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

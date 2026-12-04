@@ -207,6 +207,9 @@ def activate(box, *, allow_rebuild=True):
         raise StateError("Network activation requires root")
     from .agy_binary import require_clear
     require_clear()
+    from .transfer import excluded as transfer_excluded
+    if transfer_excluded(box.id):
+        raise StateError("Conversation transfer incomplete; run copy --recover")
     if not box.relay_endpoint:
         raise StateError("Select a published relay explicitly before network activation")
     Assignment(box.relay, box.relay_hostname, box.relay_endpoint)

@@ -124,7 +124,7 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 ## P12 — Conversation transfer
 
 **Status:** ACTIVE  
-**Evidence:** P11 exact implementation CI 91 passed all four F/L/U jobs. P12 implementation started; no transfer verification claimed.
+**Evidence:** P11 exact implementation CI 91 passed all four F/L/U jobs. Source/destination descriptor-relative worker and root-owned durable transfer coordination implemented. Fixed offline per-UID service, late start exclusion, explicit dependency acknowledgement, SQLite/WAL snapshots, private staged artifact manifest and pre/post-commit recovery. No P12 verification claimed.
 
 - [ ] Explicit ID, quiescent runtime exclusion, staged SQLite backup/WAL, brain/annotation/dependency copy, safe user-context I/O, explicit overwrite, durable recovery and source preservation.
 

@@ -50,10 +50,13 @@ def parser():
                 command.add_argument("--" + option)
             command.add_argument("--confirm", action="store_true", help="Confirm explicit relay reassignment")
     copy = commands.add_parser("copy", help="Transfer an individual conversation")
-    copy.add_argument("src", metavar="SRC")
-    copy.add_argument("dst", metavar="DST")
-    copy.add_argument("id", metavar="ID")
+    copy.add_argument("src", metavar="SRC", nargs="?")
+    copy.add_argument("dst", metavar="DST", nargs="?")
+    copy.add_argument("id", metavar="ID", nargs="?")
     copy.add_argument("--overwrite", action="store_true")
+    copy.add_argument("--allow-incomplete", action="store_true",
+                      help="Explicitly acknowledge reported unresolved dependencies")
+    copy.add_argument("--recover", action="store_true", help="Recover the interrupted transfer")
     auth = commands.add_parser("auth", help="Manage GitHub credential provisioning")
     refresh = auth.add_subparsers(dest="action", required=True).add_parser("refresh")
     refresh.add_argument("box", metavar="BOX")
@@ -75,6 +78,12 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.command is None:
         cli.print_help()
+    if args.command == "copy":
+        if args.recover:
+            if any((args.src, args.dst, args.id, args.overwrite, args.allow_incomplete)):
+                cli.error("copy --recover accepts no other arguments")
+        elif not all((args.src, args.dst, args.id)):
+            cli.error("copy requires SRC DST ID or --recover")
     try:
         if args.command == "desktop-open":
             from .display import open_desktop
@@ -97,6 +106,24 @@ def main(argv=None):
             except ConfigError:
                 raise StateError("Use immutable box ID for passwordless open, or sudo agy-box-cli open NAME") from None
             os.execv("/usr/bin/sudo", ("sudo", "-n", "--", LAUNCHER, "open", box_id))
+        if args.command == "copy":
+            import json
+            from . import transfer
+            if args.recover:
+                committed = transfer.recover()
+                print("Committed transfer retained." if committed else "Interrupted transfer rolled back.")
+            else:
+                result = transfer.copy(args.src, args.dst, args.id,
+                                       overwrite=args.overwrite, allow_incomplete=args.allow_incomplete)
+                print("Copied IDs: " + ", ".join(result["ids"]))
+                print("Source workspace: " + (json.dumps(result["workspace"], ensure_ascii=True)
+                      if result["workspace"] is not None else "unknown"))
+                if result["unresolved"]:
+                    print("Acknowledged unresolved dependencies: " + ", ".join(result["unresolved"]))
+                print("Identified dependencies only; complete lineage is not guaranteed.")
+                if result["backup"]:
+                    print("Private overwrite backup: ~/.gemini/antigravity-cli/" + result["backup"])
+            return 0
         if args.command == "agy-binary":
             from .agy_binary import update
             digest = update(args.binary_action, getattr(args, "sha256", None),

@@ -219,7 +219,7 @@ class Tree:
 
 
 @contextmanager
-def app_tree(home):
+def app_tree(home, *, optional=False):
     if os.geteuid() == 0:
         fail("Transfer worker must never execute as root")
     fd = os.open(home, DIR)
@@ -227,9 +227,12 @@ def app_tree(home):
         private = Tree(fd)
         if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
             fail("Unsafe private home")
-        with private.opened((".gemini", "antigravity-cli"), True) as app:
+        with private.opened((".gemini", "antigravity-cli"), True, missing=optional) as app:
+            if app is None:
+                yield None
+                return
             tree = Tree(app)
-            if not tree.exists(("conversations",), True):
+            if not optional and not tree.exists(("conversations",), True):
                 fail("AGY conversation store is not initialized")
             yield tree
     finally:
@@ -362,22 +365,21 @@ def source_plan(tree, identifier):
         ids = [identifier]
         if meta is None:
             unresolved.append("lineage:" + identifier)
-        else:
-            seen = {identifier}
-            queue = list(links.get(identifier, ()))
-            while queue:
-                child = queue.pop()
-                if child in seen:
-                    unresolved.append("cycle:" + child)
-                    continue
-                seen.add(child)
-                if len(seen) > MAX_IDS:
-                    fail("Transfer dependency count exceeds bound")
-                if tree.exists(("conversations", child + ".db"), False):
-                    ids.append(child)
-                else:
-                    unresolved.append("database:" + child)
-                queue.extend(links.get(child, ()))
+        seen = {identifier}
+        queue = list(links.get(identifier, ()))
+        while queue:
+            child = queue.pop()
+            if child in seen:
+                unresolved.append("cycle:" + child)
+                continue
+            seen.add(child)
+            if len(seen) > MAX_IDS:
+                fail("Transfer dependency count exceeds bound")
+            if tree.exists(("conversations", child + ".db"), False):
+                ids.append(child)
+            else:
+                unresolved.append("database:" + child)
+            queue.extend(links.get(child, ()))
         ids = [identifier, *sorted(ids[1:])]
         for item in ids:
             if not tree.exists(("brain", item), True):
@@ -620,7 +622,7 @@ def finish(tree, nonce, manifest):
 
 def worker(action, nonce, payload, home, stdin, stdout):
     stage_name(nonce)
-    with app_tree(home) as tree:
+    with app_tree(home, optional=action == "discard") as tree:
         if action == "plan":
             result = source_plan(tree, payload)
         elif action == "export":
@@ -634,7 +636,8 @@ def worker(action, nonce, payload, home, stdin, stdout):
             {"publish": publish, "rollback": rollback, "finish": finish}[action](tree, nonce, payload)
             result = None
         elif action == "discard" and payload is None:
-            discard(tree, nonce)
+            if tree is not None:
+                discard(tree, nonce)
             result = None
         else:
             fail("Invalid transfer worker action")

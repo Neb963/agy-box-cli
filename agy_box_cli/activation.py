@@ -205,6 +205,8 @@ def activate(box, *, allow_rebuild=True):
     """
     if os.geteuid() != 0:
         raise StateError("Network activation requires root")
+    from .agy_binary import require_clear
+    require_clear()
     if not box.relay_endpoint:
         raise StateError("Select a published relay explicitly before network activation")
     Assignment(box.relay, box.relay_hostname, box.relay_endpoint)

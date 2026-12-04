@@ -29,6 +29,7 @@ Requires:       dbus-daemon
 Requires:       gnome-keyring
 Requires:       gcr3
 Requires:       libsecret
+Requires:       libselinux-utils
 Requires(post): systemd
 
 %description

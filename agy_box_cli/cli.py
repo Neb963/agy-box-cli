@@ -56,6 +56,14 @@ def parser():
     auth = commands.add_parser("auth", help="Manage GitHub credential provisioning")
     refresh = auth.add_subparsers(dest="action", required=True).add_parser("refresh")
     refresh.add_argument("box", metavar="BOX")
+    binary = commands.add_parser("agy-binary", help="Manually promote or recover the shared AGY executable")
+    actions = binary.add_subparsers(dest="binary_action", required=True)
+    promote = actions.add_parser("promote")
+    promote.add_argument("--sha256", required=True)
+    rollback = actions.add_parser("rollback")
+    rollback.add_argument("--sha256", required=True)
+    rollback.add_argument("--compatible-state", action="store_true")
+    actions.add_parser("resume")
     doctor = commands.add_parser("doctor", help="Diagnose configuration and runtime")
     doctor.add_argument("box", metavar="BOX", nargs="?")
     return cli
@@ -85,6 +93,12 @@ def main(argv=None):
             except ConfigError:
                 raise StateError("Use immutable box ID for passwordless open, or sudo agy-box-cli open NAME") from None
             os.execv("/usr/bin/sudo", ("sudo", "-n", "--", LAUNCHER, "open", box_id))
+        if args.command == "agy-binary":
+            from .agy_binary import update
+            digest = update(args.binary_action, getattr(args, "sha256", None),
+                            compatible=getattr(args, "compatible_state", False))
+            print("Shared AGY installed: sha256=" + digest)
+            return 0
         if args.command == "relays":
             from .relay import catalog
             for relay in sorted(catalog().values(), key=lambda entry: entry.id):

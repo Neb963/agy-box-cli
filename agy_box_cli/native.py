@@ -33,6 +33,7 @@ class Tool(Enum):
     KEYRING = "/usr/bin/gnome-keyring-daemon"
     GCR_PROMPTER = "/usr/libexec/gcr-prompter"
     SECRET_TOOL = "/usr/bin/secret-tool"
+    MATCHPATHCON = "/usr/sbin/matchpathcon"
 
 
 def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None, allow_missing_unit=False):

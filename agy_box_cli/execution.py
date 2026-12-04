@@ -185,7 +185,10 @@ def clean_environment(box, term="xterm-256color"):
             "LANG": "C.UTF-8", "TERM": term, "XDG_RUNTIME_DIR": f"/run/user/{box.uid}",
             "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
             "XDG_DATA_HOME": home + "/.local/share", "XDG_STATE_HOME": home + "/.local/state",
-            "AGY_CLI_DISABLE_AUTO_UPDATE": "true", **credentials.environment(box.uid)}
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+            "NPM_CONFIG_PREFIX": home + "/.local", "NPM_CONFIG_CACHE": home + "/.cache/npm",
+            "PIP_CACHE_DIR": home + "/.cache/pip", "PIP_REQUIRE_VIRTUALENV": "true",
+            **credentials.environment(box.uid)}
 
 
 def shell_arguments(box, record, intent, term, credential_pids):
@@ -215,6 +218,8 @@ def check_start(intent):
     """
     if os.geteuid() != 0 or _intent(intent.id, "start") != intent or _intent(intent.id, "stop") is not None:
         raise StateError("Execution start is excluded or no longer authorized")
+    from .agy_binary import require_clear
+    require_clear()
     if management.pending_create(intent.id) is not None:
         raise StateError("Box creation is incomplete")
     # This command can already have the service's private mount/network
@@ -246,6 +251,8 @@ def activate_locked(box, owned):
 
 def launch_locked(box, config, term):
     """Start under the global lock; caller waits for the PTY outside it."""
+    from .agy_binary import require_clear, verify_installed
+    require_clear()
     if excluded(box.id):
         raise StateError("Interrupted execution operation; run stop before opening")
     if check_box_identity(box, config.project_gid) != box:
@@ -253,6 +260,7 @@ def launch_locked(box, config, term):
     verify_workdir(config, box.workdir)
     if not box.relay_endpoint:
         raise StateError("Select a published relay explicitly before network activation")
+    verify_installed()
     if not os.isatty(0) or not os.isatty(1):
         raise StateError("Open requires an interactive terminal; no changes made")
     host_guard.refresh()

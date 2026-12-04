@@ -189,6 +189,8 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
     _root()
     with mutation_lock():
         config = ensure_initialized()
+        from .agy_binary import require_clear
+        require_clear()
         records, pending = _all_records()
         if resume is not None:
             box_id = validate_box_id(resume)
@@ -245,6 +247,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
     _root()
     with mutation_lock():
         config = ensure_initialized()
+        from .agy_binary import require_clear
+        require_clear()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
         if box_id in pending:

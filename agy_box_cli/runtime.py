@@ -8,6 +8,7 @@ import stat
 from . import credentials, display
 from .config import RUNTIME_DIR, MAX_CONFIG_BYTES, validate_box_id
 from .resolver import RESOLV, NSS
+from .native import Tool, run_tool
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file
 
 
@@ -18,7 +19,8 @@ CONTAINERS_NAME = "agy-box-containers.conf"
 CONTAINERS_PATH = "/run/" + CONTAINERS_NAME
 CONTAINERS_CONF = (b'[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nremote = false\n'
                    b'[containers]\nlog_driver = "k8s-file"\n'
-                   b'[network]\ndefault_rootless_network_cmd = "pasta"\n')
+                   b'[network]\ndefault_rootless_network_cmd = "pasta"\n'
+                   b'pasta_options = ["--dns-host", "127.0.0.1"]\n')
 
 
 def name(box):
@@ -53,6 +55,21 @@ def _directory(parent, name, mode, uid=0, gid=0):
     except BaseException:
         os.close(fd)
         raise
+
+
+def _label_mount_source(fd, destination):
+    # A bind mount retains the source inode's SELinux context. The private
+    # /tmp source must have the normal /tmp label, not an inherited /run
+    # label: confined pasta mounts its own empty sandbox tmpfs there.
+    # Label only this checked root-owned directory, never its contents.
+    if os.path.exists("/sys/fs/selinux/enforce"):
+        context = run_tool(Tool.MATCHPATHCON, ("-n", destination)).strip()
+        if not context or b"\n" in context:
+            raise StateError("Cannot determine private mount SELinux context")
+        if os.getxattr(fd, "security.selinux").rstrip(b"\0") != context:
+            os.setxattr(fd, "security.selinux", context + b"\0")
+        if os.getxattr(fd, "security.selinux").rstrip(b"\0") != context:
+            raise StateError("Cannot verify private mount SELinux context")
 
 
 def _fixed_file(fd, filename, content):
@@ -112,8 +129,13 @@ def prepare(box):
                     raise StateError("Unexpected private /run contents")
             finally:
                 os.close(run)
-            for filename in ("tmp", "var-tmp", "shm"):
-                os.close(_directory(root, filename, 0o1777))
+            for filename, destination in (("tmp", "/tmp"), ("var-tmp", "/var/tmp"),
+                                          ("shm", "/dev/shm")):
+                fd = _directory(root, filename, 0o1777)
+                try:
+                    _label_mount_source(fd, destination)
+                finally:
+                    os.close(fd)
             _fixed_file(root, "nsswitch.conf", NSS)
             if set(os.listdir(root)) != {"run", "tmp", "var-tmp", "shm", "nsswitch.conf"}:
                 raise StateError("Unexpected private runtime resources")

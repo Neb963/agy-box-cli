@@ -42,7 +42,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(defaults, {"engine": {"cgroup_manager": "cgroupfs",
                                              "events_logger": "file", "remote": False},
                                     "containers": {"log_driver": "k8s-file"},
-                                    "network": {"default_rootless_network_cmd": "pasta"}})
+                                    "network": {"default_rootless_network_cmd": "pasta",
+                                                "pasta_options": ["--dns-host", "127.0.0.1"]}})
         intent = execution.Intent(self.box.id, "fedcba9876543210")
         record = SimpleNamespace(link=SimpleNamespace(namespace="agy-box-cli-" + self.box.id))
         with patch("agy_box_cli.runtime.mount_properties", return_value=()):

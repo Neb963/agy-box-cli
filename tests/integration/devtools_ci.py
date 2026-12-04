@@ -26,7 +26,7 @@ from agy_box_cli.network_policy import WG
 
 PORT = 38113
 HOST_PORT = 38114
-REGISTRY = "registry.p13.invalid/p13/fixture"
+REGISTRY = "registry.p13.agy-ci.net/p13/fixture"
 
 
 def check(ok, message):
@@ -256,6 +256,15 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
     thread.start()
     outer = inner = box_capture = None
     try:
+        if Path("/sys/fs/selinux/enforce").exists():
+            for box in (a, b):
+                for name, destination in (("tmp", "/tmp"), ("var-tmp", "/var/tmp"), ("shm", "/dev/shm")):
+                    expected = subprocess.check_output(["/usr/sbin/matchpathcon", "-n", destination],
+                                                       timeout=10).strip()
+                    actual = label(Path(runtime.path(box)) / name)
+                    check(actual is not None and actual.rstrip(b"\\0") == expected,
+                          "Private mount source lacks stock SELinux context: " + name)
+            print("PASS: verified stock private temp mount labels under enforcing SELinux", flush=True)
         with socket.create_connection(("127.0.0.1", PORT), timeout=2) as connection:
             check(connection.recv(32) == b"initial-host\n", "Initial host positive listener unavailable")
         check(host.hits == 1, "Initial host listener observation missing")
@@ -282,7 +291,7 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
         dns = dns_file.read_text().splitlines()[dns_prior:]
         for source, tag in ((fixture.EXIT_C, "alpha"), (fixture.EXIT_B, "beta")):
             for kind in ("pasta", "host", "build", "live-pasta", "live-host"):
-                check(any(row == f"{source} p13-{kind}-{tag}.invalid 1" for row in dns),
+                check(any(row == f"{source} p13-{kind}-{tag}.agy-ci.net 1" for row in dns),
                       f"Independent authenticated DNS observation missing for {kind}-{tag}")
         flows = fixture.observe(directory)[prior:]
         for endpoint in (fixture.EP_C, fixture.EP_B):
@@ -373,6 +382,16 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
         work(sb, script, "reopen")
         print("PASS: actual detached container survival, tunnel-loss fail-closed and independent captures, "
               "full owned stop and private image storage reuse after reopen", flush=True)
+    except BaseException:
+        # Only the disposable synthetic guest/runner is inspected. Bounded
+        # relevant AVCs help diagnose native policy without disabling it.
+        if Path("/sys/fs/selinux/enforce").exists():
+            for argv in (["/usr/bin/journalctl", "--no-pager", "-k", "-g", "avc:.*denied", "-n", "30"],
+                         ["/usr/bin/journalctl", "--no-pager", "_TRANSPORT=audit", "-g",
+                          "avc:.*denied", "-n", "30"]):
+                result = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+                print("Synthetic native-policy diagnostics:", result.stdout[-8000:], flush=True)
+        raise
     finally:
         fixture.terminate(box_capture)
         fixture.terminate(inner)

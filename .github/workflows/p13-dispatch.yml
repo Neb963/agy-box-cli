@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Requalify Fedora devtools and credentials after transfer stream isolation
+      - name: Requalify Fedora devtools and credentials with canonical private mount labels and explicit pasta DNS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

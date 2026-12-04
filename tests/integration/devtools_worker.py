@@ -75,15 +75,15 @@ def pull(image, tag, exit_address):
     require(command("run", "--rm", "--pull=never", image, "version").strip() == "p13-static-fixture",
             "Actual pulled image did not execute")
     command("run", "--rm", "--pull=never", image,
-            "fetch", f"p13-pasta-{tag}.invalid", "18080", exit_address)
+            "fetch", f"p13-pasta-{tag}.agy-ci.net", "18080", exit_address)
     command("run", "--rm", "--pull=never", "--network=host", image,
-            "fetch", f"p13-host-{tag}.invalid", "18080", exit_address)
+            "fetch", f"p13-host-{tag}.agy-ci.net", "18080", exit_address)
     # Native Buildah-backed build uses the same rootless storage and boundary.
     context = Path.home() / "p13-build-context"
     context.mkdir(mode=0o700)
     (context / "Containerfile").write_text(
         "FROM " + image + "\nRUN " +
-        json.dumps(["/probe", "fetch", f"p13-build-{tag}.invalid", "18080", exit_address]) +
+        json.dumps(["/probe", "fetch", f"p13-build-{tag}.agy-ci.net", "18080", exit_address]) +
         "\nLABEL org.opencontainers.image.title=P13-built-fixture\n")
     command("build", "--pull=never", "--no-cache", "--tag", IMAGE, str(context), timeout=180)
     require(command("run", "--rm", "--pull=never", IMAGE, "version").strip() == "p13-static-fixture",
@@ -113,7 +113,7 @@ def network(tag, exit_address, other_address):
     line(PORT, tag)
     line(HOST_PORT, "host-" + tag)
     for name, kind in (("p13-pasta", "pasta"), ("p13-host", "host")):
-        command("exec", name, "/probe", "fetch", f"p13-live-{kind}-{tag}.invalid", "18080", exit_address)
+        command("exec", name, "/probe", "fetch", f"p13-live-{kind}-{tag}.agy-ci.net", "18080", exit_address)
         for address in ("44.55.66.1", "192.0.2.1", other_address):
             command("exec", name, "/probe", "deny", address, str(PORT), timeout=20)
         command("exec", name, "/probe", "udp", "93.184.216.34", "443")
@@ -137,7 +137,7 @@ def shared(project):
 def offline(tag):
     for name in ("p13-pasta", "p13-host"):
         command("exec", name, "/probe", "deny", "93.184.216.34", "18080", timeout=20)
-        command("exec", name, "/probe", "deny-dns", "p13-offline-" + name + "-" + tag + ".invalid",
+        command("exec", name, "/probe", "deny-dns", "p13-offline-" + name + "-" + tag + ".agy-ci.net",
                 timeout=25)
     line(PORT, tag)
     line(HOST_PORT, "host-" + tag)

@@ -40,6 +40,8 @@ class Observation:
                 or not 0 <= self.observed_at <= self.checked_at
                 or self.state not in STATES or self.detail not in DETAILS):
             raise ConfigError("Invalid network observation")
+        if not isinstance(self.address, str):
+            raise ConfigError("Invalid observed IPv4 type")
         if self.address:
             if public_ipv4(self.address) != self.address or not self.observed_at:
                 raise ConfigError("Invalid observed IPv4")
@@ -158,7 +160,11 @@ def _other_active(box):
         except (StateError, NativeError, OSError, ValueError):
             _block(record)
             raise StateError("Another active runtime has invalid network enforcement") from None
-        result.append((other, record, observation(other)))
+        saved = observation(other)
+        if saved is None or saved.state != "ONLINE" or not _matches(other, saved.hostname):
+            _block(record)
+            raise StateError("Another enabled path has no valid exit observation")
+        result.append((other, record, saved))
     return result
 
 

@@ -83,8 +83,10 @@ def parse_catalog(data):
 
 def catalog():
     # Fixed HTTPS origin, authenticated TLS, no redirects or environment proxy.
-    connection = http.client.HTTPSConnection(CATALOG_HOST, timeout=8,
-                                             context=ssl.create_default_context())
+    from .resolver import ca_bundle
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=ca_bundle())
+    connection = http.client.HTTPSConnection(CATALOG_HOST, timeout=8, context=context)
     try:
         connection.request("GET", CATALOG_PATH, headers={"Accept": "application/json",
                                                        "Connection": "close"})

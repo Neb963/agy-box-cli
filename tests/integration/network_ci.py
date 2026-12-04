@@ -265,6 +265,19 @@ def persisted_box(box_id, account, relay, endpoint):
     return box
 
 
+def resolver_diagnostics(record):
+    # Synthetic test service only; do not dump host configuration or credentials.
+    for args in (("journalctl", "--no-pager", "-n", "40", "-u", resolver._unit(record)),
+                 ("systemctl", "show", resolver._unit(record),
+                  "--property=Result,ExecMainCode,ExecMainStatus,LoadState,ActiveState"),
+                 ("journalctl", "--no-pager", "-k", "-n", "200")):
+        result = cmd("/usr/bin/" + args[0], *args[1:], success=False).stdout.decode(errors="replace")
+        if "-k" in args:
+            result = "\n".join(line for line in result.splitlines()
+                               if "unbound" in line and ("DENIED" in line or "avc:" in line))
+        print(result[-4500:], flush=True)
+
+
 def activate_box(box, expected="ONLINE", detail=None):
     with mutation_lock():
         result = activation.activate(box)
@@ -273,9 +286,7 @@ def activate_box(box, expected="ONLINE", detail=None):
             print("Activation result:", result.state, result.detail, flush=True)
             record = activation._runtime(box.id)
             if record:
-                log = cmd("/usr/bin/journalctl", "--no-pager", "-n", "25", "-u",
-                          resolver._unit(record), success=False).stdout
-                print(log.decode(errors="replace")[-3500:], flush=True)
+                resolver_diagnostics(record)
         check(result.state == expected and (detail is None or result.detail == detail),
               f"Unexpected activation state: {result.state}/{result.detail}")
         return activation._runtime(box.id)
@@ -329,7 +340,11 @@ def p04(directory, a_user, b_user):
         a = network.start_box(BOX_A, EP_A)
     denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
     with mutation_lock():
-        worker = resolver.start(a, resolver.load_upstream())
+        try:
+            worker = resolver.start(a, resolver.load_upstream())
+        except Exception:
+            resolver_diagnostics(a)
+            raise
         a = gate.set_mode(a, "probe", worker.uid, resolver.load_upstream().addresses)
     denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
     print("PASS: new and preactivation kernel gates deny ordinary UID traffic", flush=True)

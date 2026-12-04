@@ -99,8 +99,8 @@ def _filename(record, suffix):
 
 def mount_properties(record):
     """Use identically for trusted probes and later ordinary execution."""
-    return ("--property=BindReadOnlyPaths=" + RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":/etc/resolv.conf",
-            "--property=BindReadOnlyPaths=" + RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf",
+    return ("--property=BindReadOnlyPaths=" + RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":/etc/resolv.conf "
+            + RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf",
             "--property=InaccessiblePaths=" + " ".join(MASKED),
             "--property=PrivateMounts=yes")
 

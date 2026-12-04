@@ -1,9 +1,10 @@
 # Current work
 
-**Active phase:** none — P09 complete.
+**Active phase:** P10 — GitHub provisioning.
 
-- [x] P09 implementation, exact-SHA F/L/U/V qualification and evidence committed: [CI 76](https://github.com/Neb963/agy-box-cli/actions/runs/47346368134), [V22](https://github.com/Neb963/agy-box-cli/actions/runs/47346383695), tested `d7eeb8cd956358272deec1af78bcd380fbfed287`.
-- [x] Temporary guest dispatcher removed and [cleanup CI 77](https://github.com/Neb963/agy-box-cli/actions/runs/47348812317) passed at `524e06e3b883b1edf532202b0bc6aaac8852bb7b`.
-- [x] Operator-only residuals recorded in phases.md.
+- [x] Implement native GitHub CLI source and destination adapter, secure provider preflight, ephemeral staging and strict secure-storage/account verification, scoped Git setup and local-only deletion.
+- [ ] Integrate fixed noninteractive box service, durable incomplete creation and explicit refresh/status/recovery.
+- [ ] Add actual native provider/controlled external GitHub adapter and Git integration tests, including fallback, wrong account, interrupted creation, refresh and local-only removal.
+- [ ] Execute exact-SHA F/L/U, fix failures and record evidence. P13 owns enforcing Fedora regression; actual authorized token and live GitHub remain O.
 
-Next eligible phase: P10 (see phases.md). Not started; await the operator's next continuation instruction.
+Next: integrate the fixed provisioning service and lifecycle; qualify before P10 closure.

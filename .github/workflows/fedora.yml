@@ -1,4 +1,5 @@
 name: Fedora guest
+# P06 exact candidate: kernel-reserved transport port and immediate capture.
 on:
   push:
     branches: [main]

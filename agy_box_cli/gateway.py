@@ -302,11 +302,15 @@ def _create_gateway(tunnel):
     _ip("link", "add", "name", WG, "type", "wireguard")
     _ip("link", "set", "dev", WG, "alias", record.alias)
     _ip("link", "set", "dev", WG, "netns", GATEWAY)
-    _ns(GATEWAY, Tool.WG, "setconf", WG, "/dev/stdin", input_data=tunnel.native_config())
-    transport.create(record, tunnel)
+    # Reserve the actual kernel UDP socket before selecting a transport guard.
+    # A peerless interface under the default-deny gateway cannot send tunnel
+    # packets, even if the eventual imported peer has a keepalive configured.
     for address in tunnel.addresses:
         _ip("-n", GATEWAY, "address", "add", str(address), "dev", WG)
     _ip("-n", GATEWAY, "link", "set", "dev", WG, "mtu", str(tunnel.mtu), "up")
+    outer = transport.create(record, tunnel)
+    _ns(GATEWAY, Tool.WG, "setconf", WG, "/dev/stdin",
+        input_data=tunnel.native_config(listen_port=outer.port, fwmark=outer.mark))
     record = replace(record, ready=True)
     _write(GATEWAY_RECORD, record)
     return _verify_gateway(record)

@@ -79,10 +79,19 @@ class Tunnel:
                 and address != self.ipv4.ip
                 and any(n.version == 4 and address in n for n in self.allowed_ips))
 
-    def native_config(self):
+    def native_config(self, *, listen_port=None, fwmark=None):
         # Only wg(8) fields; no addresses, routes, DNS, shell or host policy.
-        lines = ["[Interface]", "PrivateKey = " + self.private_key,
-                 "[Peer]", "PublicKey = " + self.public_key,
+        # Socket identity is selected internally, not from an imported file.
+        lines = ["[Interface]", "PrivateKey = " + self.private_key]
+        if listen_port is not None:
+            if type(listen_port) is not int or not 1024 <= listen_port <= 65535:
+                raise ConfigError("Invalid native listen port")
+            lines.append(f"ListenPort = {listen_port}")
+        if fwmark is not None:
+            if type(fwmark) is not int or not 0 < fwmark <= 0xffffffff:
+                raise ConfigError("Invalid native socket mark")
+            lines.append(f"FwMark = {fwmark}")
+        lines += ["[Peer]", "PublicKey = " + self.public_key,
                  "Endpoint = " + self.endpoint,
                  "AllowedIPs = " + ", ".join(map(str, self.allowed_ips)),
                  "PersistentKeepalive = " + str(self.keepalive)]

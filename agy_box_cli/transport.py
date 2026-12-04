@@ -315,8 +315,14 @@ def create(owner, tunnel):
     from .gateway import _read as read
     if read(RECORD, Transport) is not None or _entries(TABLE) is not None:
         raise StateError("Unexpected encrypted transport resource collision")
+    # Gateway creation brings up a peerless WireGuard device so its port
+    # is already reserved by the host-born kernel socket. Do not select
+    # a random port and install a denial over another process's socket.
+    port = int(_native("show", WG, "listen-port"))
+    if _native("show", WG, "peers").strip():
+        raise StateError("Transport must be prepared before configuring peers")
     mark = 0x40000000 | secrets.randbits(29)
-    record = Transport(owner.token, tunnel.endpoint, 49152 + secrets.randbelow(16384), mark, mark)
+    record = Transport(owner.token, tunnel.endpoint, port, mark, mark)
     _write(record)
     record = _install(record)
     _write(record)

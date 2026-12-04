@@ -140,6 +140,7 @@ def work(session, script, mode, *args, timeout=160):
                          ",check=True,timeout=" + str(timeout-5) + ")", timeout=timeout)
     check(("PASS: P13 native box workload " + mode).encode() in result,
           "Native box workload did not report required assertions")
+    print("PASS: P13 native box workload " + mode, flush=True)
 
 
 def proc_record(pid):
@@ -264,7 +265,14 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
                     actual = label(Path(runtime.path(box)) / name)
                     check(actual is not None and actual.rstrip(b"\0") == expected,
                           "Private mount source lacks stock SELinux context: " + name)
-            print("PASS: verified stock private temp mount labels under enforcing SELinux", flush=True)
+                for name in ("stub-resolv.conf", "resolv.conf"):
+                    destination = "/run/systemd/resolve/" + name
+                    expected = subprocess.check_output(["/usr/sbin/matchpathcon", "-n", destination],
+                                                       timeout=10).strip()
+                    actual = label(Path(runtime.path(box)) / ("run/systemd/resolve/" + name))
+                    check(actual is not None and actual.rstrip(b"\0") == expected,
+                          "Private resolver source lacks stock SELinux context: " + name)
+            print("PASS: verified stock private temp and resolver source labels under enforcing SELinux", flush=True)
         with socket.create_connection(("127.0.0.1", PORT), timeout=2) as connection:
             check(connection.recv(32) == b"initial-host\n", "Initial host positive listener unavailable")
         check(host.hits == 1, "Initial host listener observation missing")

@@ -15,10 +15,12 @@ from .state import StateError, atomic_write, open_trusted_directory, read_privat
 # A private, root-owned override for ordinary local rootless engines. The
 # system manager delegates the workload subtree; no host user bus or user
 # manager is needed. File events/logs do not depend on host journal sockets.
+# Retain the read-only kernel tunables boundary; do not request Podman's
+# default ping_group_range write. TCP/UDP do not require ICMP ping support.
 CONTAINERS_NAME = "agy-box-containers.conf"
 CONTAINERS_PATH = "/run/" + CONTAINERS_NAME
 CONTAINERS_CONF = (b'[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nremote = false\n'
-                   b'[containers]\nlog_driver = "k8s-file"\n'
+                   b'[containers]\nlog_driver = "k8s-file"\ndefault_sysctls = []\n'
                    b'[network]\ndefault_rootless_network_cmd = "pasta"\n'
                    b'pasta_options = ["--dns-host", "127.0.0.1"]\n')
 
@@ -58,10 +60,9 @@ def _directory(parent, name, mode, uid=0, gid=0):
 
 
 def _label_mount_source(fd, destination):
-    # A bind mount retains the source inode's SELinux context. The private
-    # /tmp source must have the normal /tmp label, not an inherited /run
-    # label: confined pasta mounts its own empty sandbox tmpfs there.
-    # Label only this checked root-owned directory, never its contents.
+    # Bind mounts retain the source inode's SELinux context. Confined pasta
+    # needs normal temp and resolver labels, not inherited /run labels.
+    # Label only a checked, fixed manager-owned inode, never a subtree.
     if os.path.exists("/sys/fs/selinux/enforce"):
         context = run_tool(Tool.MATCHPATHCON, ("-n", destination)).strip()
         if not context or b"\n" in context:
@@ -99,6 +100,16 @@ def prepare(box):
                     try:
                         for filename in ("stub-resolv.conf", "resolv.conf"):
                             _fixed_file(resolved, filename, RESOLV)
+                            fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                         dir_fd=resolved)
+                            try:
+                                info = os.fstat(fd)
+                                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                                        or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o644)):
+                                    raise StateError("Unsafe private resolver file")
+                                _label_mount_source(fd, "/run/systemd/resolve/" + filename)
+                            finally:
+                                os.close(fd)
                         if set(os.listdir(resolved)) != {"stub-resolv.conf", "resolv.conf"}:
                             raise StateError("Unexpected socket or file in private resolver directory")
                     finally:

@@ -112,8 +112,8 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 
 ## P11 — Conversation listing
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** Native format observation initiated; no qualification claimed.
 
 - [ ] Read-only native listing and minimal validated metadata adapter if needed.
 - [ ] ID/title/workspace/time/status/size, uninitialized box behavior, identifiable subagent dependencies.

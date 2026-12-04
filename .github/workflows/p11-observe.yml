@@ -1,0 +1,57 @@
+name: P11 native format observation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/p11-observe.yml']
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          temp=$(mktemp -d)
+          trap 'rm -rf -- "$temp"' EXIT
+          curl --fail --silent --show-error --proto '=https' --max-time 30 \
+            https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json \
+            -o "$temp/manifest.json"
+          python3 - "$temp" <<'PY'
+          import hashlib, json, os, re, sys, tarfile, urllib.request
+          from pathlib import Path
+          t = Path(sys.argv[1])
+          manifest = json.loads((t/"manifest.json").read_text())
+          url, digest = manifest["url"], manifest["sha512"].lower()
+          assert re.fullmatch(r"https://storage\.googleapis\.com/antigravity-public/antigravity-cli/[0-9.]+-[0-9]+/linux-x64/cli_linux_x64\.tar\.gz", url)
+          assert re.fullmatch(r"[a-f0-9]{128}", digest)
+          print("PUBLIC AGY PIN", url, digest, flush=True)
+          with urllib.request.urlopen(url, timeout=30) as source, (t/"archive").open("xb") as target:
+              assert source.geturl() == url
+              h = hashlib.sha512()
+              total = 0
+              while data := source.read(1024*1024):
+                  total += len(data)
+                  assert total < 200*1024*1024
+                  h.update(data)
+                  target.write(data)
+          assert h.hexdigest() == digest
+          with tarfile.open(t/"archive", "r:gz") as archive:
+              matches = [m for m in archive if m.name.removeprefix("./") == "antigravity"]
+              assert len(matches) == 1 and matches[0].isfile() and 0 < matches[0].size < 500*1024*1024
+              with archive.extractfile(matches[0]) as source, (t/"agy").open("xb") as target:
+                  import shutil
+                  shutil.copyfileobj(source, target)
+          os.chmod(t/"agy",0o500)
+          PY
+          mkdir -m 700 "$temp/home"
+          python3 tests/integration/conversation_fixture.py "$temp/home"
+          export HOME="$temp/home" AGY_CLI_DISABLE_AUTO_UPDATE=true LC_ALL=C.UTF-8
+          cd "$temp"
+          timeout 15 ./agy --version
+          timeout 15 ./agy conversations list --help
+          timeout 15 ./agy conversations list --limit 0
+          timeout 15 ./agy conversations clean 11111111-1111-4111-8111-111111111111 --dry-run

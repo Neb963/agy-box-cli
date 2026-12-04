@@ -92,12 +92,14 @@ def verify_provider(env):
         result = subprocess.run([Tool.SECRET_TOOL.value, "store",
                                  "--label=AGY box local credential readiness", *attrs],
                                 input=b"disposable-readiness-probe", stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, env=env, cwd="/", timeout=180, check=False)
+                                stderr=subprocess.PIPE, env=env, cwd="/", timeout=180, check=False)
         if result.returncode:
-            raise StateError("Native credential initialization or unlock refused")
+            raise StateError("Native credential initialization or unlock refused: "
+                             + credentials.native_failure(result.stderr))
         stored = True
         credentials.verify_local(bus, provider)
-        credentials.require_unlocked()
+        if credentials.settled_collection((bus, provider)) != "UNLOCKED":
+            raise StateError("Persistent private collection did not become ready after native unlock")
     except subprocess.TimeoutExpired:
         raise StateError("Native credential prompt timed out") from None
     finally:

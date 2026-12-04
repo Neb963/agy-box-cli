@@ -404,7 +404,8 @@ def github_locked(box, config, data, *, action="provision"):
             # No workload start was requested yet. The safe offline state
             # is legal, and a later explicit refresh can reverify.
             _clear(box.id, "auth")
-            raise StateError("Box network is offline; restore the assigned exit and retry auth refresh")
+            raise StateError("Box network " + observation.state + "/" + observation.detail +
+                             "; resolve the reported network layer and retry auth refresh")
         runtime.prepare(box)
         display.ensure_locked(box, config)
         host_guard.verify()
@@ -432,10 +433,16 @@ def github_locked(box, config, data, *, action="provision"):
             _clear(box.id, "auth")
             _log("github-" + action, box, "OK", intent.nonce)
             return
-        if result.returncode == 3 and result.stdout == b"REFUSED\n":
+        from .github import refusal
+        reason = refusal(result.stdout)
+        if result.returncode == 3 and reason is not None:
             _clear(box.id, "auth")
-            raise StateError("GitHub provisioning refused; verify private keyring unlock, GitHub scopes and account configuration; retry auth refresh")
-        raise StateError("GitHub worker failed to complete; run stop before retrying auth refresh")
+            _log("github-" + action, box, "REFUSED_" + reason.replace(" ", "_"), intent.nonce)
+            label = "provisioning" if action == "provision" else "local removal"
+            raise StateError("GitHub " + label + " refused (" + reason +
+                             "); check the reported layer and retry the requested operation")
+        raise StateError(f"GitHub {action} worker failed to complete (exit {result.returncode}); "
+                         "run stop before retrying the requested operation")
     except BaseException:
         _log("github-" + action, box, "ERROR", intent.nonce)
         raise

@@ -510,8 +510,13 @@ def diagnose(reference=None, *, extra=False):
             if extra and not problem and execution.excluded(box_id):
                 problem = "RECOVERY_PENDING"
             state = "ERROR" if problem else observed[0]
+            # Provisioning state is already reported in GITHUB. Never mask a
+            # real offline/enforcement layer with a downstream pending marker.
+            detail = problem or observed[-1]
+            if problem == "GITHUB_INCOMPLETE" and observed[-1] not in ("STOPPED", "VERIFIED"):
+                detail = observed[-1]
             result.append((box, (state, *observed[1:-1], *extensions, github_status(box.id),
-                                 credential_state, problem or observed[-1])))
+                                 credential_state, detail)))
         return result
 
 

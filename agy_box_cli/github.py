@@ -5,6 +5,7 @@ copy. Remote authentication is delegated to the installed GitHub CLI. Only
 the one verified account and non-secret host configuration are published.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hmac
@@ -31,6 +32,53 @@ HOST = "github.com"
 SERVICE = "gh:" + HOST
 LIMIT = 65536
 TOKEN_LIMIT = 4096
+STAGES = ("INPUT", "PROVIDER", "CONFIG", "LOGIN", "STORAGE", "ACCOUNT",
+          "GIT", "REMOVE", "VERIFY_REMOVAL")
+REASONS = ("BUS_LIMIT", "LOCKED", "DENIED", "TIMEOUT", "UNAVAILABLE", "NETWORK",
+           "REFUSED", "UNSAFE_STORAGE", "INVALID", "NATIVE_ERROR")
+
+
+class NativeCredentialError(StateError):
+    def __init__(self, reason):
+        self.reason = reason if reason in REASONS else "NATIVE_ERROR"
+        super().__init__("Native GitHub/Git operation: " + self.reason)
+
+
+class StageError(StateError):
+    def __init__(self, stage, reason):
+        self.stage = stage if stage in STAGES else "INPUT"
+        self.reason = reason if reason in REASONS else "NATIVE_ERROR"
+        super().__init__(self.stage + " " + self.reason)
+
+
+@contextmanager
+def stage(label):
+    try:
+        yield
+    except StageError:
+        raise
+    except (StateError, OSError, ValueError, UnicodeError) as error:
+        # Fixed category only; never serialize a native exception or arguments.
+        reason = getattr(error, "reason", None)
+        if reason is None:
+            reason = "INVALID" if isinstance(error, ValueError) else (
+                "UNAVAILABLE" if isinstance(error, OSError) else "REFUSED")
+        raise StageError(label, reason) from None
+
+
+def refusal(raw):
+    if raw == b"REFUSED\n":
+        return "INPUT REFUSED"  # compatibility with the earlier fixed protocol
+    try:
+        match = re.fullmatch(rb"REFUSED ([A-Z_]+) ([A-Z_]+)\n", raw)
+        if match:
+            name, reason = (item.decode("ascii") for item in match.groups())
+            if name in STAGES and reason in REASONS:
+                return name + " " + reason
+    except (TypeError, UnicodeError):
+        pass
+    return None
+
 
 
 def login_name(value):
@@ -117,13 +165,17 @@ def quiet(args, env, *, data=None, timeout=30, who=None, allowed=(0,)):
     """Never include native stdout/stderr/arguments in an exception or log."""
     try:
         result = subprocess.run(args, input=b"" if data is None else data,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 env=env, cwd="/", timeout=timeout, close_fds=True,
                                 **(who or {}))
-    except (OSError, subprocess.TimeoutExpired):
-        raise StateError("Native GitHub/Git operation unavailable or timed out") from None
-    if result.returncode not in allowed or len(result.stdout) > LIMIT:
-        raise StateError("Native GitHub/Git operation refused")
+    except subprocess.TimeoutExpired:
+        raise NativeCredentialError("TIMEOUT") from None
+    except OSError:
+        raise NativeCredentialError("UNAVAILABLE") from None
+    if result.returncode not in allowed:
+        raise NativeCredentialError(credentials.native_failure(result.stderr))
+    if len(result.stdout) > LIMIT:
+        raise NativeCredentialError("INVALID")
     return result.stdout
 
 
@@ -309,7 +361,7 @@ def check_stage(stage, token):
     for path in stage.iterdir():
         raw = read_file(path)
         if token in raw or re.search(rb"(?i)\boauth_token\b|\brefresh_token\b", raw):
-            raise StateError("GitHub CLI attempted plaintext credential storage; staged data discarded")
+            raise NativeCredentialError("UNSAFE_STORAGE")
 
 
 def keyring_items(login):
@@ -454,90 +506,113 @@ def configure_git(account, env, token, runner=quiet):
 def provision_local(account, token, provider, *, runner=quiet, prompt=True):
     """Fixed worker inside the verified execution boundary, never as root."""
     from .browser import environment
-    env = clean_env(environment())
-    token_bytes(token)
-    if any(token in value.encode("utf-8") for value in (account.login, account.name, account.email)):
-        raise StateError("Invalid credential metadata")
-    native_provider(env, provider, prompt=prompt)
-    target = permanent_dir(env)
-    check_existing(target, account.login)
-    root = Path(env["XDG_RUNTIME_DIR"])
-    private_dir(root, exact=True)
+    with stage("INPUT"):
+        env = clean_env(environment())
+        token_bytes(token)
+        if any(token in value.encode("utf-8") for value in (account.login, account.name, account.email)):
+            raise StateError("Invalid credential metadata")
+    with stage("PROVIDER"):
+        native_provider(env, provider, prompt=prompt)
+        if credentials.settled_collection(provider) != "UNLOCKED":
+            raise NativeCredentialError("UNAVAILABLE")
+    with stage("CONFIG"):
+        target = permanent_dir(env)
+        check_existing(target, account.login)
+        root = Path(env["XDG_RUNTIME_DIR"])
+        private_dir(root, exact=True)
     # Only the ephemeral stage is writable by native login; even fallback
     # plaintext is confined here and deleted on failure. No swap guarantee.
     with tempfile.TemporaryDirectory(prefix="github-auth-", dir=root) as directory:
-        stage = Path(directory)
-        staged = dict(env, GH_CONFIG_DIR=str(stage),
-                      GIT_CONFIG_GLOBAL=str(stage / "gitconfig"))
-        runner([GH, "auth", "login", "--hostname", HOST, "--git-protocol", "https",
-                "--with-token"], staged, data=token + b"\n", timeout=60)
-        check_stage(stage, token)
-        if not known_host_document(read_file(stage / "hosts.yml"), account.login):
-            raise StateError("Native GitHub CLI staged unexpected account configuration")
-        verify_secure(account, token, staged, provider, runner)
-        login, _, _ = api_identity(runner([GH, "api", "--hostname", HOST, "user", "--jq",
-                                           "{login,id}"], staged))
-        if login.casefold() != account.login.casefold():
-            raise StateError("Destination GitHub identity differs from authorized administrator account")
-        check_stage(stage, token)
-        # Reconstruct only allowed metadata, never copy the native config.
-        publish_hosts(target, account.login)
-        final = dict(env, GH_CONFIG_DIR=str(target))
-        verify_secure(account, token, final, provider, runner)
-        configure_git(account, final, token, runner)
-        native_provider(final, provider, prompt=False)
+        temporary = Path(directory)
+        staged = dict(env, GH_CONFIG_DIR=str(temporary),
+                      GIT_CONFIG_GLOBAL=str(temporary / "gitconfig"))
+        with stage("LOGIN"):
+            runner([GH, "auth", "login", "--hostname", HOST, "--git-protocol", "https",
+                    "--with-token"], staged, data=token + b"\n", timeout=60)
+        with stage("STORAGE"):
+            check_stage(temporary, token)
+            if not known_host_document(read_file(temporary / "hosts.yml"), account.login):
+                raise StateError("Native GitHub CLI staged unexpected account configuration")
+            verify_secure(account, token, staged, provider, runner)
+        with stage("ACCOUNT"):
+            login, _, _ = api_identity(runner([GH, "api", "--hostname", HOST, "user", "--jq",
+                                               "{login,id}"], staged))
+            if login.casefold() != account.login.casefold():
+                raise StateError("Destination GitHub identity differs from authorized administrator account")
+        with stage("STORAGE"):
+            check_stage(temporary, token)
+            # Reconstruct only allowed metadata, never copy the native config.
+            publish_hosts(target, account.login)
+            final = dict(env, GH_CONFIG_DIR=str(target))
+            verify_secure(account, token, final, provider, runner)
+        with stage("GIT"):
+            configure_git(account, final, token, runner)
+        with stage("PROVIDER"):
+            native_provider(final, provider, prompt=False)
 
 
 def remove_local(login, provider, *, runner=quiet, prompt=False):
-    """Local-only deletion hook for lifecycle; never invoke ordinary logout."""
+    """Remove only the exact copied slots; never call a remote-revoking CLI."""
     from .browser import environment
-    login_name(login)
-    env = clean_env(environment())
-    native_provider(env, provider, prompt=prompt)
-    target = permanent_dir(env)
-    check_existing(target, login)
-    root = Path(env["XDG_RUNTIME_DIR"])
-    private_dir(root, exact=True)
-    with tempfile.TemporaryDirectory(prefix="github-remove-", dir=root) as directory:
-        stage = Path(directory)
-        publish_hosts(stage, login)
-        staged = dict(env, GH_CONFIG_DIR=str(stage))
-        help_text = runner([GH, "auth", "logout", "--help"], staged)
-        if b"--no-revoke" in help_text:
-            runner([GH, "auth", "logout", "--hostname", HOST, "--user", login,
-                    "--no-revoke"], staged)
-        else:
-            # Older installed versions: clear only the exact copied gh
-            # active and per-user entries via the native private provider.
-            for user in (login, ""):
+    with stage("INPUT"):
+        login_name(login)
+        env = clean_env(environment())
+    with stage("PROVIDER"):
+        native_provider(env, provider, prompt=prompt)
+        if credentials.settled_collection(provider) != "UNLOCKED":
+            raise NativeCredentialError("UNAVAILABLE")
+    with stage("CONFIG"):
+        target = permanent_dir(env)
+        check_existing(target, login)
+    # gh versions vary in logout behavior. Both exact native keyring slots
+    # are already independently verified during provisioning. Inspect them
+    # first; delete locally once, then verify absence. A failed operation
+    # is reported, not automatically repeated or sent to GitHub.
+    with stage("REMOVE"):
+        for user in (login, ""):
+            credentials.verify_local(*provider)
+            unlocked, locked = keyring_items(user)
+            if locked or any("/collection/session/" in item for item in unlocked):
+                raise NativeCredentialError("UNSAFE_STORAGE")
+            if unlocked:
                 runner([Tool.SECRET_TOOL.value, "clear", "service", SERVICE, "username", user],
                        env, allowed=(0, 1))
+    with stage("VERIFY_REMOVAL"):
         if any(any(keyring_items(user)) for user in (login, "")):
             raise StateError("Native local GitHub credential removal not confirmed")
         credentials.verify_local(*provider)
         (target / "hosts.yml").unlink(missing_ok=True)
-    # No global Git helper removal or shared remote changes are necessary;
-    # after local deletion the scoped gh helper has no credential to return.
+        fd = os.open(target, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def worker_main(provider, *, runner=quiet, action="provision"):
     try:
         os.umask(0o077)
-        raw = sys.stdin.buffer.read(LIMIT + 1)
+        with stage("INPUT"):
+            raw = sys.stdin.buffer.read(LIMIT + 1)
+            if action == "provision":
+                account, token = read_payload(raw)
+            elif action == "remove":
+                if len(raw) > 40:
+                    raise StateError("Invalid local credential removal input")
+                login = login_name(raw.decode("ascii"))
+            else:
+                raise StateError("Invalid private GitHub operation")
         if action == "provision":
-            account, token = read_payload(raw)
             provision_local(account, token, provider, runner=runner)
-        elif action == "remove":
-            if len(raw) > 40:
-                raise StateError("Invalid local credential removal input")
-            remove_local(login_name(raw.decode("ascii")), provider, runner=runner, prompt=True)
         else:
-            raise StateError("Invalid private GitHub operation")
+            remove_local(login, provider, runner=runner, prompt=True)
         print("OK", flush=True)
         return 0
+    except StageError as error:
+        print("REFUSED " + error.stage + " " + error.reason, flush=True)
+        return 3
     except (StateError, OSError, ValueError, UnicodeError):
-        # Do not expose native output, credentials, config contents or input.
-        print("REFUSED", flush=True)
+        print("REFUSED INPUT REFUSED", flush=True)
         return 3
 
 

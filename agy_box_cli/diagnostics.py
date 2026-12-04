@@ -119,5 +119,5 @@ def action(status):
     if credentials == "UNAVAILABLE" and state not in ("STOPPED",):
         notes.append("Inspect private Secret Service; stop and reopen; use native unlock prompt")
     if github in ("UNPROVISIONED", "INCOMPLETE", "UNAVAILABLE"):
-        notes.append("Restore administrator gh login and private provider; auth refresh BOX")
+        notes.append("Retry auth refresh BOX after network and private provider are ready")
     return "; ".join(notes) or "-"

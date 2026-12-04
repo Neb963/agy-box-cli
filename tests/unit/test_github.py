@@ -32,6 +32,20 @@ class GitHubTests(unittest.TestCase):
                     "GIT_TRACE", "HTTP_PROXY", "SSH_AUTH_SOCK"):
             self.assertNotIn(key, env)
 
+    def test_fixed_native_failure_protocol(self):
+        for raw, expected in ((b"REFUSED STORAGE UNSAFE_STORAGE\n", "STORAGE UNSAFE_STORAGE"),
+                              (b"REFUSED REMOVE TIMEOUT\n", "REMOVE TIMEOUT"),
+                              (b"REFUSED INPUT REFUSED\n", "INPUT REFUSED")):
+            self.assertEqual(github.refusal(raw), expected)
+        for raw in (b"REFUSED STORAGE private-secret\n", b"OK\n",
+                    b"REFUSED UNKNOWN REFUSED\n", b"REFUSED STORAGE REFUSED\nextra"):
+            self.assertIsNone(github.refusal(raw))
+        with self.assertRaises(github.StageError) as error:
+            with github.stage("LOGIN"):
+                raise StateError(self.token.decode())
+        self.assertEqual(str(error.exception), "LOGIN REFUSED")
+        self.assertNotIn(self.token.decode(), str(error.exception))
+
     def test_account_and_expiry_metadata(self):
         raw = (b"HTTP/2 200 OK\r\nGitHub-Authentication-Token-Expiration: "
                b"2037-01-01 00:00:00 UTC\r\nX-OAuth-Scopes: repo, gist, read:org\r\n\r\n"

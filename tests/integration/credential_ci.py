@@ -115,7 +115,7 @@ def require_denied():
 def store():
     result = native([Tool.SECRET_TOOL.value, 'store', '--label=agy-ci fixture',
                      'application', 'agy-box-cli-ci', 'purpose', 'p07'], value)
-    assert result.returncode == 0, 'Native libsecret store failed'
+    assert result.returncode == 0, 'Native libsecret store failed: ' + c.native_failure(result.stderr)
 
 def lookup():
     result = native([Tool.SECRET_TOOL.value, 'lookup',
@@ -142,6 +142,7 @@ unlock(password)
 assert c.provider_pid() == before, 'Unlock started another provider'
 assert c.collection_status() == 'UNLOCKED', c.collection_status()
 c.require_unlocked()
+assert c.settled_collection((c.bus_peer(), before)) == 'UNLOCKED', 'Native collection did not settle'
 store()
 lookup()
 assert_encrypted()

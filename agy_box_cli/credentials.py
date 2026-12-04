@@ -82,6 +82,23 @@ def kind_for(box, unit):
     return next((kind for kind in KINDS if unit == unit_name(box.id, kind)), None)
 
 
+def native_failure(stderr):
+    """Classify native failures without returning untrusted output or values."""
+    text = stderr.lower()[:65536]
+    for code, fragments in (
+        ("BUS_LIMIT", (b"too many", b"limits exceeded", b"limits exceeded")),
+        ("LOCKED", (b"locked", b"unlock", b"dismissed", b"cancelled", b"canceled")),
+        ("DENIED", (b"access denied", b"permission denied", b"not authorized")),
+        ("TIMEOUT", (b"timed out", b"timeout", b"no reply")),
+        ("UNAVAILABLE", (b"connection reset", b"connection refused", b"serviceunknown",
+                         b"not provided", b"no such file", b"disconnected")),
+        ("NETWORK", (b"could not resolve", b"network is unreachable", b"connection failed")),
+    ):
+        if any(fragment in text for fragment in fragments):
+            return code
+    return "REFUSED"
+
+
 def _bus(*args):
     # Explicit address even when the process environment has been changed.
     # No D-Bus autolaunch or activation of a missing Secret Service.
@@ -101,20 +118,7 @@ def _bus(*args):
     if result.returncode:
         # Never forward native output. Classify only known transport errors
         # so a failed read is distinguishable from a policy refusal.
-        detail = result.stderr.lower()
-        reason = "request refused"
-        for fragment, label in ((b"too many", "connection limit"),
-                                (b"limits exceeded", "connection limit"),
-                                (b"access denied", "access denied"),
-                                (b"connection reset", "connection reset"),
-                                (b"timed out", "request timed out"),
-                                (b"no reply", "no reply"),
-                                (b"serviceunknown", "service unavailable"),
-                                (b"not provided", "service unavailable")):
-            if fragment in detail:
-                reason = label
-                break
-        raise StateError("Private credential service unavailable or " + reason)
+        raise StateError("Private credential service: " + native_failure(result.stderr))
     return result.stdout.strip()
 
 
@@ -176,6 +180,24 @@ def require_unlocked():
     if state != "UNLOCKED":
         raise StateError("Persistent private credential collection is " + state.lower()
                          + "; initialize or unlock it with the native provider")
+
+
+def settled_collection(provider):
+    """Bounded read-only readiness; never retry a secret write or unlock."""
+    consecutive = 0
+    state = "UNAVAILABLE"
+    for attempt in range(5):
+        verify_local(*provider)
+        state = collection_status()
+        verify_local(*provider)
+        if state == "LOCKED":
+            return state
+        consecutive = consecutive + 1 if state == "UNLOCKED" else 0
+        if consecutive >= 2:
+            return state
+        if attempt != 4:
+            time.sleep(0.2 * (attempt + 1))
+    return "UNAVAILABLE" if state == "UNLOCKED" else state
 
 
 def configure_prompt(display):

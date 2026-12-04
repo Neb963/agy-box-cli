@@ -195,12 +195,17 @@ pids=tuple(map(int,sys.argv[2:]))
 c.verify_local(*pids)
 # Test-only native PAM conversation for synthetic collection initialization.
 # Production uses P09's native graphical prompt, never a stored password.
-if c.collection_status() in ('LOCKED','UNINITIALIZED'):
-    unlock(password)
-c.require_unlocked()
 from unittest.mock import patch
 failure=Path(os.environ['XDG_RUNTIME_DIR'])/'p10-fixture-failure'
 failure.unlink(missing_ok=True)
+try:
+    state = gh.native_collection_state(pids)
+    if state in ('LOCKED','UNINITIALIZED'):
+        unlock(password)
+    assert c.settled_collection(pids) == 'UNLOCKED', 'Native collection not ready'
+except BaseException as error:
+    failure.write_text("fixture provider readiness: " + type(error).__name__)
+    raise
 original=gh.provision_local
 def observe(*args,**kwargs):
     try:
@@ -209,7 +214,14 @@ def observe(*args,**kwargs):
         # Fixed StateError messages or class names only; synthetic fixture.
         failure.write_text(str(error) if isinstance(error,StateError) else type(error).__name__)
         raise
-with patch.object(gh,'provision_local',side_effect=observe):
+remove = gh.remove_local
+def observe_remove(*args, **kwargs):
+    try:
+        return remove(*args, **kwargs)
+    except BaseException as error:
+        failure.write_text(str(error) if isinstance(error, gh.StageError) else type(error).__name__)
+        raise
+with patch.object(gh,'provision_local',side_effect=observe), patch.object(gh,'remove_local',side_effect=observe_remove):
     raise SystemExit(gh.worker_main(pids,runner=adapter(mode,revision),action=sys.argv[1]))
 """
         # No real token or raw synthetic value in args; the production pipe

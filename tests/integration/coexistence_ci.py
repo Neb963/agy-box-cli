@@ -103,7 +103,7 @@ except OSError as error:
 
 def ready_capture(directory, fixture, namespace, interface, name):
     args = [fixture.IP, "netns", "exec", namespace] if namespace else []
-    process = subprocess.Popen([*args, fixture.TCPDUMP, "-U", "-n", "-i", interface,
+    process = subprocess.Popen([*args, fixture.TCPDUMP, "--immediate-mode", "-U", "-n", "-i", interface,
                                 "-w", str(directory / name)], stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE)
     try:
@@ -139,7 +139,8 @@ def exercise(directory, fixture, cfg, a, b, Session, check_shell, sessions):
     control = ready_capture(directory, fixture, fixture.PEER, fixture.PEER_LINK, "p06-control.pcap")
     try:
         control_port = ordinary_attempt(cfg, positive=True)
-        time.sleep(.8)
+        fixture.wait_for(lambda: (directory / "p06-control.pcap").stat().st_size > 24,
+                         "Positive ordinary-host packet not delivered to immediate observer", timeout=5)
     finally:
         fixture.terminate(control)
     control_packets = fixture.capture_text(directory, "p06-control.pcap")

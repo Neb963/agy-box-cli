@@ -1,10 +1,7 @@
 # Current work
 
-**Active phase:** P06 — Desktop Mullvad coexistence.
+**Active phase:** none.
 
-- [x] Implement native socket/route discovery and scoped exception/cleanup.
-- [x] Verify representative real Linux policy changes, negative traffic and independent captures.
-- [x] Verify actual official Mullvad disconnected/lockdown/disconnected and full execution suite on SELinux-enforcing Fedora.
-- [ ] Verify manual guest-trigger cleanup CI, then close P06.
+P06 — Desktop Mullvad coexistence COMPLETE. Exact tested code `84b55ce23bbb2adea57ccd9aee98570e8b0c451a`: [CI 51](https://github.com/Neb963/agy-box-cli/actions/runs/47266727780) all F/L/U passed (41 fast tests); [V 11](https://github.com/Neb963/agy-box-cli/actions/runs/47266727617) combined network/DNS/execution/coexistence on SELinux-enforcing Fedora 43 passed, including actual signed official Mullvad 2026.6 disconnected/lockdown/disconnected, ordinary host denial and independent encrypted transport. Manual guest dispatch restored; [cleanup CI 52](https://github.com/Neb963/agy-box-cli/actions/runs/47267371270) all four jobs passed on `af1938026a5d2b4efcd0b6713fd6044dd5057416`. Operator-only authenticated Mullvad/provider acceptance deferred to final qualification as recorded in phases.md.
 
-Exact tested SHA `84b55ce23bbb2adea57ccd9aee98570e8b0c451a`: [CI 51](https://github.com/Neb963/agy-box-cli/actions/runs/47266727780) F/L/U all passed (41 fast tests), [V 11](https://github.com/Neb963/agy-box-cli/actions/runs/47266727617) passed combined actual daemon/representative network/execution checks. Prior empty capture and daemon RPC startup failures fixed without weakening assertions. Restore manual guest dispatch with retained coexistence suite; inspect cleanup CI. Actual authenticated provider/desktop states are DEFERRED — operator-only, recorded in phases.md. Next eligible P07, start only on subsequent operator instruction.
+**Next eligible phase:** P07 — Private credential environment. Start only on subsequent operator instruction. Read AGENTS.md, SPEC.md, phases.md, this file and ci-guidelines.md first. No intermediate RPM installation on the operator workstation.

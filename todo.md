@@ -17,4 +17,4 @@
 - [ ] Run focused failure/recovery and end-to-end installation UX regressions; full exact-distribution/RPM qualification.
 - [ ] Complete remaining operator acceptance matrix and owner license/release decision; publish only the exact accepted distribution/checksum.
 
-**Next action:** Execute the pre-fix native diagnostic checkpoint against the existing qualified RPM and evaluate results before changing implementation. Keep the candidate unreleased; no new workstation tests or manual workaround required. No credentials, real VPN configuration, raw host diagnostics or conversation data may be uploaded.
+**Next action:** Temporary pre-fix audit workflow compares stock/updated Fedora SELinux policy, records actual resolver/proxy domains and AVC categories, and exercises synthetic delayed DoT with the existing qualified RPM. Evaluate its exact run before changing implementation; remove the temporary harness after recording findings. Keep the candidate unreleased; no new workstation tests or manual workaround required. No credentials, real VPN configuration, raw host diagnostics or conversation data may be uploaded.

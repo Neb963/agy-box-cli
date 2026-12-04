@@ -27,13 +27,13 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P03 — Gateway and transparent TCP
 
-**Status:** ACTIVE  
-**Evidence:** F/L/U pending; V assigned to P04.
+**Status:** COMPLETE  
+**Evidence:** Tested code `c6fc7df1142b7a2cce503850087222e4cf3717c9`; [CI run 22](https://github.com/Neb963/agy-box-cli/actions/runs/47250600378) completed successfully, all four jobs passed (F, L network, L identity regression, U). 30 deterministic tests. Real Linux host-born WireGuard interface moved to isolated gateway, native nftables original-destination interception and per-worker UID restrictions, distinct redsocks workers and simultaneous 2 MiB TCP streams including half-close through two independent synthetic SOCKS exits. Host-owned/public LAN/private/transit/other-worker destinations, spoofed source and external UDP denied; worker death, route loss, relay block, explicit reassignment and shared tunnel down all fail closed, other healthy path survives individual faults. After link-up, actual configured proxy route count was 0; owned teardown/rebuild restored both independent paths, retaining proxy identities. Independent inner and outer packet captures confirm SOCKS-only tunnel traffic and encrypted-only host transport. Ownership-checked gateway/worker/veth/namespace teardown passed. Fedora 43 installed RPM dependencies, actual redsocks configuration parsing and identity/workspace/sudo regression passed; booted Fedora verification remains P04. [Run 19](https://github.com/Neb963/agy-box-cli/actions/runs/47249847852) exposed system-user expiry handling and fixture useradd timeout; corrected expiry via verified usermod and bounded fixture timeout. [Run 20](https://github.com/Neb963/agy-box-cli/actions/runs/47250163650) exposed synthetic relay-fault nft syntax; corrected. [Run 21](https://github.com/Neb963/agy-box-cli/actions/runs/47250347692) exposed missing proxy routes after administrative link-down; tested managed recovery in final run. None of the failed or cancelled checks is counted as passing evidence.
 
-- [ ] Import declarative WireGuard configuration.
-- [ ] implement gateway namespace, veth allocation, redsocks per-box workers, ingress interception, default-deny policies, peer restrictions and deterministic teardown. No account API or key registration.
+- [x] Import declarative WireGuard configuration.
+- [x] implement gateway namespace, veth allocation, redsocks per-box workers, ingress interception, default-deny policies, peer restrictions and deterministic teardown. No account API or key registration.
 
-**Required checks:** F/L/U; real WireGuard, redsocks and nftables, two synthetic exits and fail-closed fault tests. Fedora guest confirmation is assigned to P04. NET-01/02 portions.
+**Required checks:** F/L/U all passed. NET-01/02 synthetic portions only; P04 persists validated provider endpoint selection, supplies DNS and transparent exit verification, handles explicit activation/recovery and conducts booted Fedora enforcing guest checks. P05/P06 attach and verify production execution and coexistence; no ordinary box launch or host VPN exemptions in P03. Actual registered Mullvad key, distinct observed provider exits and workstation application traffic remain operator acceptance (P17). No P03 blocker or operator action required.
 
 ## P04 — Relay selection, DNS and activation
 

@@ -298,19 +298,22 @@ def main():
                   "src", "10.64.10.1")
             # Peer-side actual firewall simulates one failed relay.
             ns(PEER, NFT, "-f", "-", data=(
-                f"table inet agy_fixture {{ chain input {{ type filter hook input priority filter; "
-                f"policy accept; ip daddr {EP_A} tcp dport 1080 reject with tcp reset; }} }}\n"
+                f"table inet agy_fixture {{\n"
+                " chain input { type filter hook input priority filter; policy accept;\n"
+                f"  ip daddr {EP_A} tcp dport 1080 reject with tcp reset\n"
+                " }\n}\n"
             ).encode())
             unavailable(a, a_user)
             client(b, b_user, EXIT_B)
             ns(PEER, NFT, "delete", "table", "inet", "agy_fixture")
             client(a, a_user, EXIT_A)
             # Reassignment deletes the old namespace, connection state and route.
-            old_inode = a.inode
             with gateway.network_transaction() as network:
                 network.stop_box(BOX_A)
+                check(not os.path.lexists("/run/netns/" + a.link.namespace),
+                      "Reassignment did not remove the old namespace")
                 a = network.start_box(BOX_A, EP_C)
-            check(a.inode != old_inode and a.endpoint == EP_C, "Reassignment retained old namespace")
+            check(a.endpoint == EP_C, "Reassignment retained old endpoint")
             before = len(observe(directory))
             client(a, a_user, EXIT_C)
             check(observe(directory)[before:] == [f"{EP_C} {TARGET} {PORT}"],

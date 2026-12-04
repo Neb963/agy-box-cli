@@ -1,11 +1,7 @@
 # Current work
 
-**Active phase:** P04 — Relay selection, DNS and activation.
+**Active phase:** none.
 
-- [x] Catalog validation, exact cross-relay hostname, unique persisted numeric assignments.
-- [x] Per-box authenticated Unbound/DoT, alternative upstream, isolated NSS/mount contract.
-- [x] Fail-closed preactivation, transparent exit verification, observations, collision handling, reassignment, status and recovery.
-- [x] F/L/U/V qualification: [CI run 34](https://github.com/Neb963/agy-box-cli/actions/runs/47256538990), [V run 7](https://github.com/Neb963/agy-box-cli/actions/runs/47256539022), exact tested code `ddbf64f3be112d830590120162ec3a25a60768fe`; booted Fedora 43 SELinux enforcing, all network/DNS assertions passed.
-- [ ] Verify ordinary CI following removal of temporary guest push trigger (no runtime change), record final evidence and close P04.
+P04 — Relay selection, DNS and activation — COMPLETE. All mandatory F/L/U/V passed on `ddbf64f3be112d830590120162ec3a25a60768fe` ([CI run 34](https://github.com/Neb963/agy-box-cli/actions/runs/47256538990), [Fedora enforcing network run 7](https://github.com/Neb963/agy-box-cli/actions/runs/47256539022)). Temporary explicit V push trigger removed; [cleanup CI run 35](https://github.com/Neb963/agy-box-cli/actions/runs/47256971482) passed all jobs on `a56311ede9045f5b03e9a2ab5faeb4d534917b4a`. Details and operator-only residuals are in phases.md.
 
-Next: inspect cleanup F/L/U and close P04. Do not start P05 until operator requests continuation. No ordinary application launch yet; actual provider acceptance remains P17.
+**Next eligible phase:** P05 — Execution and runtime lifecycle. Start only on operator instruction; expand P05 tasks, preserve qualified network and resolver mount contract, implement and verify authorized shell/runtime boundary before ordinary workloads can start.

@@ -7,7 +7,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P01 — Foundation and package
 
 **Status:** ACTIVE  
-**Evidence:** Initialization CI passed ([run 1](https://github.com/Neb963/agy-box-cli/actions/runs/47243041624), [run 2](https://github.com/Neb963/agy-box-cli/actions/runs/47243203499)); [F: 14 tests passed](https://github.com/Neb963/agy-box-cli/actions/runs/47244468600) on `184f89429780ab939898d57888aad2d6ec40d591`; [F/U run 6](https://github.com/Neb963/agy-box-cli/actions/runs/47244895050) on `a52d57c55d6026d9fffe99f387cf8a7ba9819f47`: 14 installed-unit tests and installed RPM smoke passed; V pending.
+**Evidence:** Initialization CI passed ([run 1](https://github.com/Neb963/agy-box-cli/actions/runs/47243041624), [run 2](https://github.com/Neb963/agy-box-cli/actions/runs/47243203499)); [F: 14 tests passed](https://github.com/Neb963/agy-box-cli/actions/runs/47244468600) on `184f89429780ab939898d57888aad2d6ec40d591`; [F/U run 6](https://github.com/Neb963/agy-box-cli/actions/runs/47244895050) on `a52d57c55d6026d9fffe99f387cf8a7ba9819f47`: 14 installed-unit tests and installed RPM smoke passed; checkpoint F/U [run 7](https://github.com/Neb963/agy-box-cli/actions/runs/47245059304) passed on `f74801795a58c2f236f7b5ea38d2330a31672ba1`. V [run 47245184230](https://github.com/Neb963/agy-box-cli/actions/runs/47245184230) dispatched on that exact SHA; pending result.
 
 - [x] CLI entry, config validation, safe subprocess boundary, atomic writes and global mutation lock.
 - [x] minimal native RPM.

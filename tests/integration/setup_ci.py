@@ -267,7 +267,14 @@ def main(bundle, previous=None):
                            (b"Paste now", secret+b"\nCANCEL\n")], user, expected=3,
               hidden=(secret,), required=(b"import canceled",))
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Canceled import initialized identities")
-        command("/usr/bin/rpm", "-q", "agy-box-cli", "nodejs", "npm", "python3-pip", "gcc", "make")
+        # Fedora's npm dependency is a capability provided by nodejs-npm,
+        # not necessarily a package literally named npm.
+        for dependency in ("agy-box-cli", "nodejs", "npm", "python3-pip", "gcc", "make"):
+            command("/usr/bin/rpm", "-q", "--whatprovides", dependency)
+        for argv in (("/usr/bin/node", "--version"), ("/usr/bin/npm", "--version"),
+                     ("/usr/bin/python3", "-m", "pip", "--version"),
+                     ("/usr/bin/gcc", "--version"), ("/usr/bin/make", "--version")):
+            check(bool(command(*argv).strip()), "Native dependency version unavailable: " + argv[0])
         drive(bundle, ["install"], [*setup_prompts, (b"Paste now", b"[Interface]\ninvalid\nEND\n")],
               user, expected=3)
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Invalid import initialized identities")

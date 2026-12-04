@@ -1,4 +1,4 @@
-name: P17 native correction and installer checkpoint
+name: P17 exact corrected distribution qualification
 on:
   push:
     branches: [main]
@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: p17 # installed setup-status audit and private paste regression
+      suite: full # every required suite on one exact RPM and installer

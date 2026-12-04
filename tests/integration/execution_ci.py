@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import termios
+import textwrap
 import time
 from unittest.mock import patch
 
@@ -114,13 +115,23 @@ class Session:
         return result
 
     def run(self, code, timeout=30):
-        marker = "P05-" + secrets.token_hex(8) + "-OK"
-        # Marker is only in encoded Python, never in the terminal echo.
-        payload = base64.b64encode((code + "\nprint(" + repr(marker) + ", flush=True)\n").encode()).decode()
+        marker = "P05-" + secrets.token_hex(8)
+        # Markers are only in encoded Python, never in the terminal echo.
+        script = ("try:\n" + textwrap.indent(code.strip("\n"), "    ") +
+                  "\nexcept BaseException:\n    import traceback\n    traceback.print_exc()\n"
+                  + "    print(" + repr(marker + "-FAIL") + ", flush=True)\n"
+                  + "else:\n    print(" + repr(marker + "-OK") + ", flush=True)\n")
+        payload = base64.b64encode(script.encode()).decode()
         command = f"/usr/bin/python3 -I -c 'import base64; exec(base64.b64decode(\"{payload}\"))'\n"
-        os.write(self.fd, command.encode())
+        pending = memoryview(command.encode())
+        while pending:
+            pending = pending[os.write(self.fd, pending):]
         try:
-            return self.read_until(marker.encode(), timeout)
+            output = self.read_until((marker + "-").encode(), timeout)
+            outcome = self.read_until(b"\n", timeout)
+            check(outcome.strip() == b"OK",
+                  "Shell assertion failed: " + output[-3500:].decode(errors="replace"))
+            return output
         except BaseException:
             self.diagnostics()
             raise
@@ -238,12 +249,21 @@ for args in (('/usr/bin/systemctl','--user','show-environment'),
     result = subprocess.run(args, input=b'# synthetic no-op\\n', capture_output=True, timeout=5)
     assert result.returncode != 0, args
 assert socket.getaddrinfo('p05-check.agy-ci.net',0,socket.AF_INET)[0][4][0] == {target!r}
+def exact(sock, count):
+    data = b''
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk: raise EOFError('Short TCP response')
+        data += chunk
+    return data
 with socket.create_connection(({target!r},{port}),timeout=4) as s:
-    assert s.recv(64) == {expected + chr(10)!r}
+    greeting = {(expected + chr(10)).encode()!r}
+    assert exact(s, len(greeting)) == greeting
     s.sendall(b'pty')
-    assert s.recv(3) == b'pty'
+    assert exact(s, 3) == b'pty'
     s.shutdown(socket.SHUT_WR)
-    assert s.recv(3) == b'EOF'
+    assert exact(s, 3) == b'EOF'
+    assert s.recv(1) == b''
 for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm'):
     assert (Path(directory) / 'agy-p05-private').exists() == {marker!r}
 """)
@@ -291,7 +311,8 @@ def exercise(directory, fixture):
     cfg = management.initialize(OPERATOR, WORKSPACE, False, False)
     print("P05: synthetic operator and approved workspace provisioned", flush=True)
     def assigned(name, tunnel):
-        endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B}[name]
+        endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B,
+                    "se-got-wg-003": fixture.EP_C}[name]
         return relay.Assignment(name, relay.socks_hostname(name), endpoint)
     with patch.object(relay, "resolve_assignment", side_effect=assigned):
         a = management.create("P05 Alpha", "#123456", "se-got-wg-001")
@@ -383,11 +404,36 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         check_shell(recovered, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT)
         offline.run("assert True")
         print("PASS: offline PTY with loopback, explicit reopen re-verifies while existing workloads excluded", flush=True)
+        # Actual relay change while tabs are active: consent and owned
+        # teardown before publishing the replacement endpoint.
+        with patch.object(relay, "resolve_assignment", side_effect=assigned):
+            try:
+                management.configure(a.id, relay="se-got-wg-003")
+            except Exception as error:
+                check("requires --confirm" in str(error), "Incorrect relay-change refusal")
+            else:
+                raise AssertionError("Running relay reassignment lacked confirmation")
+            check(execution.lifecycle(a) == "RUNNING", "Unconfirmed change stopped workloads")
+            old_home = a.home
+            a = management.configure(a.id, relay="se-got-wg-003", confirm=True)
+        check(execution.lifecycle(a) == "STOPPED" and not Path(runtime.path(a)).exists()
+              and a.home == old_home and Path(a.home).is_dir(), "Reassignment retained old workload/runtime")
+        changed = Session(a, cfg)
+        sessions.append(changed)
+        check_shell(changed, cfg, fixture.EXIT_C, fixture.TARGET, fixture.PORT)
+        other.run("assert True")
+        print("PASS: confirmed relay reassignment stops old workloads, retains identity and other box, new actual exit", flush=True)
         # Durable interruption excludes start and configuration until stop;
         # late pre-start authorization is refused even after marker cleanup.
         with mutation_lock():
             intent = execution.Intent(a.id, "0123456789abcdef")
             execution._save(intent, "start")
+        operator = pwd.getpwnam(cfg.operator)
+        denied = subprocess.run(["/usr/bin/sudo", "-n", "--", "/usr/libexec/agy-box-cli-launch", "open", a.id],
+                                user=operator.pw_uid, group=operator.pw_gid, extra_groups=[cfg.project_gid],
+                                capture_output=True, timeout=5)
+        check(denied.returncode == 3 and b"Interrupted execution operation" in denied.stderr,
+              "Authorized launcher bypassed interrupted-start exclusion")
         try:
             management.configure(a.id, name="Unexpected")
         except Exception as error:

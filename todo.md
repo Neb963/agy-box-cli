@@ -1,10 +1,11 @@
 # Current work
 
-**Active phase:** none. P02 — Persistent identities and workspace COMPLETE.
+**Active phase:** P03 — Gateway and transparent TCP.
 
-- [x] Canonical configuration, protected state and native dedicated UID/GID/subid allocation.
-- [x] Approved shared workspace ACLs, private clean homes, recoverable init/create and fixed operator sudo authorization.
-- [x] P02 `init`, `create`, `list`, `config`; fail-closed launch and explicit incomplete creation.
-- [x] F/L/U all passed on `5ce0b1f72791a6936ec8986df3499b4a4b782a8e`: [CI run 16](https://github.com/Neb963/agy-box-cli/actions/runs/47247972906), 24 unit tests, real Linux and installed Fedora UID/ACL/sudo/recovery checks. See [phases.md](phases.md) for precise evidence and resolved failures.
+- [ ] Declarative WireGuard import, protected canonical file, reject hooks and invalid/conflicting fields.
+- [ ] Owned gateway namespace, host-born/moved WireGuard, endpoint-only routes and per-box veth allocation.
+- [ ] Atomic default-deny nftables, original-destination/ingress checks and unique unprivileged redsocks workers.
+- [ ] Fail-closed startup, worker/route/relay failure, reassignment and ownership-checked teardown.
+- [ ] F/L/U: strict parsing/policy tests, actual two-exit WireGuard/redsocks/nftables traffic, independent observations and packet capture; installed Fedora dependencies/config.
 
-**Next eligible phase:** P03 — Gateway and transparent TCP (PENDING). Begin on next operator instruction. Expand phase tasks before editing. Preserve locked non-login identities, root-only management state and global lock; no production launch before network/execution checks. P03 implements declarative WireGuard import, gateway namespace, veth allocation, redsocks workers, nftables fail-closed policies and teardown; provider relay selection and DNS follow in P04.
+WireGuard parser/import and native dependency declarations implemented; F/U pending. Next: implement gateway and policy, verify installed dependency availability. P04 handles relay catalog, persisted numeric selection, DNS and exit verification. No ordinary box launch or broad host exemption in P03. Keep real keys out of CI; only ephemeral fixtures.

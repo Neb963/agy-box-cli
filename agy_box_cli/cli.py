@@ -23,6 +23,7 @@ def parser():
     init = commands.add_parser("init", help="Initialize infrastructure")
     init.add_argument("--operator", help="Designated local administrator account")
     init.add_argument("--workspace", default="/srv/projects")
+    init.add_argument("--wireguard", metavar="FILE", help="Import a private declarative WireGuard configuration")
     init.add_argument("--approve-workspace", action="store_true",
                       help="Approve permission changes to the selected workspace root")
     init.add_argument("--repair-existing", action="store_true",
@@ -69,9 +70,23 @@ def main(argv=None):
                 operator = args.operator or os.environ.get("SUDO_USER")
                 if not operator:
                     raise ConfigError("Specify --operator for identity initialization")
+                tunnel = None
+                if args.wireguard is not None:
+                    management._root()
+                    from .identity import operator_account
+                    from .wireguard import read_import
+                    tunnel = read_import(args.wireguard, operator_account(operator).pw_uid)
                 management.initialize(operator, args.workspace, args.approve_workspace,
                                       args.repair_existing)
-                print("Identity foundation initialized; VPN and execution remain unavailable.")
+                if tunnel is not None:
+                    from .state import mutation_lock
+                    from .wireguard import import_tunnel
+                    with mutation_lock():
+                        management.ensure_initialized()
+                        import_tunnel(tunnel)
+                    print("WireGuard configuration imported; network activation remains unavailable.")
+                else:
+                    print("Identity foundation initialized; VPN and execution remain unavailable.")
                 return 0
             if args.command == "create":
                 if args.resume is None and sys.stdin.isatty():

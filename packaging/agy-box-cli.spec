@@ -15,6 +15,11 @@ Requires:       systemd
 Requires:       shadow-utils
 Requires:       acl
 Requires:       sudo
+Requires:       iproute
+Requires:       wireguard-tools
+Requires:       nftables
+Requires:       redsocks
+Requires:       procps-ng
 Requires(post): systemd
 
 %description

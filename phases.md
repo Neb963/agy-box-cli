@@ -27,8 +27,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P03 — Gateway and transparent TCP
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** F/L/U pending; V assigned to P04.
 
 - [ ] Import declarative WireGuard configuration.
 - [ ] implement gateway namespace, veth allocation, redsocks per-box workers, ingress interception, default-deny policies, peer restrictions and deterministic teardown. No account API or key registration.

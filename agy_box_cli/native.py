@@ -17,9 +17,16 @@ class Tool(Enum):
     GETFACL = "/usr/bin/getfacl"
     SETFACL = "/usr/bin/setfacl"
     VISUDO = "/usr/sbin/visudo"
+    IP = "/usr/sbin/ip"
+    WG = "/usr/bin/wg"
+    NFT = "/usr/sbin/nft"
+    REDSOCKS = "/usr/sbin/redsocks"
+    SYSCTL = "/usr/sbin/sysctl"
+    SYSTEMCTL = "/usr/bin/systemctl"
+    SYSTEMD_RUN = "/usr/bin/systemd-run"
 
 
-def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=()):
+def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None):
     """Run a trusted native executable; callers validate action-specific arguments."""
     if not isinstance(tool, Tool):
         raise TypeError("Untrusted executable")
@@ -31,6 +38,9 @@ def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=()):
                      or len(pass_fds) != 1 or type(pass_fds[0]) is not int
                      or pass_fds[0] < 3):
         raise ValueError("Invalid inherited descriptor")
+    if input_data is not None and (not isinstance(input_data, bytes)
+                                  or tool not in (Tool.IP, Tool.WG, Tool.NFT)):
+        raise ValueError("Invalid native input")
     if not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
         raise ValueError("Invalid native timeout")
     try:
@@ -40,7 +50,8 @@ def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=()):
             cwd="/",
             env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
                  "HOME": "/"},
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if input_data is None else None,
+            input=input_data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             close_fds=True,

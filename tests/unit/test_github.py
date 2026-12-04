@@ -1,0 +1,113 @@
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from agy_box_cli import config, execution, github
+from agy_box_cli.state import StateError
+
+
+class GitHubTests(unittest.TestCase):
+    def setUp(self):
+        self.account = github.Account("synthetic-ci", "Synthetic Author",
+                                      "synthetic@example.invalid")
+        self.token = hashlib.sha256(b"P10 unit synthetic value").hexdigest().encode()
+
+    def test_private_input_and_redaction(self):
+        self.assertEqual(github.read_payload(github.payload(self.account, self.token)),
+                         (self.account, self.token))
+        for value in (b"", b"bad", b" " + self.token, self.token + b"\n", b"a" * 4097):
+            with self.assertRaises(StateError) as error:
+                github.token_bytes(value)
+            if value:
+                self.assertNotIn(value.decode(), str(error.exception))
+        env = github.clean_env({"HOME": "/home/fixture", "GH_TOKEN": "fixture",
+                                "GITHUB_TOKEN": "fixture", "GH_DEBUG": "api",
+                                "GH_CONFIG_DIR": "/unsafe", "GIT_TRACE": "1",
+                                "HTTP_PROXY": "unsafe", "SSH_AUTH_SOCK": "unsafe"})
+        self.assertEqual(env["HOME"], "/home/fixture")
+        for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_DEBUG", "GH_CONFIG_DIR",
+                    "GIT_TRACE", "HTTP_PROXY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(key, env)
+
+    def test_account_and_expiry_metadata(self):
+        raw = (b"HTTP/2 200 OK\r\nGitHub-Authentication-Token-Expiration: "
+               b"2037-01-01 00:00:00 UTC\r\nX-OAuth-Scopes: repo, gist, read:org\r\n\r\n"
+               b'{"login":"synthetic-ci","id":123}')
+        login, number, expiry = github.api_identity(raw, headers=True)
+        self.assertEqual((login, number), (self.account.login, 123))
+        self.assertTrue(expiry)
+        self.assertEqual(github.api_identity(b'{"login":"synthetic-ci","id":123}'),
+                         ("synthetic-ci", 123, None))
+        for raw in (b'{"login":"../bad","id":123}', b'{"login":"a","id":true}', b'{}'):
+            with self.assertRaises(StateError):
+                github.api_identity(raw)
+        expired = (b"HTTP/2 200 OK\nGitHub-Authentication-Token-Expiration: "
+                   b"2000-01-01 00:00:00 UTC\n\n" + b'{"login":"a","id":1}')
+        with self.assertRaises(StateError):
+            github.api_identity(expired, headers=True)
+
+    def test_only_known_nonsecret_host_config(self):
+        raw = github.host_document(self.account.login)
+        self.assertNotIn(self.token, raw)
+        self.assertTrue(github.known_host_document(raw, self.account.login))
+        native = (b"github.com:\n    git_protocol: https\n    users:\n"
+                  b"        synthetic-ci:\n    user: synthetic-ci\n")
+        self.assertTrue(github.known_host_document(native, self.account.login))
+        for invalid in (native + b"    oauth_token: synthetic\n",
+                        raw + b"other: host\n", native.replace(b"https", b"ssh"),
+                        native.replace(b"synthetic-ci", b"other")):
+            self.assertFalse(github.known_host_document(invalid, self.account.login))
+
+    def test_staged_plaintext_never_accepted(self):
+        with tempfile.TemporaryDirectory() as path:
+            stage = Path(path)
+            native = stage / "hosts.yml"
+            native.write_bytes(github.host_document(self.account.login))
+            github.check_stage(stage, self.token)
+            native.write_bytes(b"oauth_token: " + self.token)
+            with self.assertRaises(StateError) as error:
+                github.check_stage(stage, self.token)
+            self.assertNotIn(self.token.decode(), str(error.exception))
+            native.unlink()
+            native.symlink_to("/etc/passwd")
+            with self.assertRaises(OSError):
+                github.check_stage(stage, self.token)
+
+    def test_distinct_fixed_auth_intent_and_service(self):
+        intent = execution.Intent("0123456789abcdef", "fedcba9876543210")
+        self.assertEqual(execution.unit_name(intent, "auth"),
+                         "agy-box-cli-auth-0123456789abcdef-fedcba9876543210.service")
+        box = config.Box(intent.id, "test", "#abcdef", "se-got-wg-001",
+                         "/srv/projects", 1001, 1002, 100000, 100000)
+        from types import SimpleNamespace
+        record = SimpleNamespace(link=SimpleNamespace(namespace="agy-box-cli-" + box.id))
+        with patch("agy_box_cli.runtime.mount_properties", return_value=()):
+            args = execution.auth_arguments(box, record, intent, (123, 124))
+        self.assertIn("--pipe", args)
+        self.assertNotIn("--pty", args)
+        self.assertIn("--property=LimitCORE=0", args)
+        self.assertTrue(any("check-auth " + intent.id in arg for arg in args))
+        self.assertEqual(args[-4:], ("agy_box_cli.github", "provision", "123", "124"))
+        self.assertNotIn(self.token.decode(), " ".join(args))
+        with patch("agy_box_cli.execution.os.geteuid", return_value=0), \
+             patch("agy_box_cli.execution._intent", return_value=None):
+            with self.assertRaises(StateError):
+                execution.check_start(intent, auth=True)
+
+    def test_secure_verification_refuses_stale_or_session_item(self):
+        def runner(args, env):
+            return self.token + b"\n"
+        with patch("agy_box_cli.credentials.verify_local"), \
+             patch("agy_box_cli.credentials.require_unlocked"), \
+             patch("agy_box_cli.github.keyring_items", return_value=(
+                 ["/org/freedesktop/secrets/collection/session/1"], [])):
+            with self.assertRaises(StateError):
+                github.verify_secure(self.account, self.token, {}, (1, 2), runner)
+        with patch("agy_box_cli.credentials.verify_local"), \
+             patch("agy_box_cli.credentials.require_unlocked"):
+            with self.assertRaises(StateError):
+                github.verify_secure(self.account, self.token, {}, (1, 2),
+                                     lambda *args: b"another-token")

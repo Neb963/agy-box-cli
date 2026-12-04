@@ -169,7 +169,7 @@ if [[ $suite == coexistence ]]; then
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
 if [[ $suite == network || $suite == coexistence || $suite == desktop ]]; then
-  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py desktop_ci.py desktop_input.c desktop_bind.c; do
+  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py github_ci.py desktop_ci.py desktop_input.c desktop_bind.c; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
 fi

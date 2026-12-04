@@ -196,12 +196,20 @@ class CliTests(unittest.TestCase):
     def test_all_operations_refuse_without_mutation(self):
         commands = [[], ["open", "box"],
                     ["conversations", "box"], ["copy", "a", "b", "id"],
-                    ["auth", "refresh", "box"], ["delete", "box"]]
+                    ["delete", "box"]]
         for argv in commands:
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(cli.main(argv), 3)
                 self.assertIn("no changes made", err.getvalue())
+
+    def test_auth_refresh_requires_root(self):
+        with patch("agy_box_cli.management.os.geteuid", return_value=1000), \
+             patch("agy_box_cli.management.mutation_lock") as lock, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["auth", "refresh", "box"]), 3)
+            self.assertIn("sudo", err.getvalue())
+            lock.assert_not_called()
 
     def test_help_version_invalid_arguments(self):
         for argv, status in ((["--help"], 0), (["--version"], 0), (["open"], 2),

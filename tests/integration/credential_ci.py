@@ -333,7 +333,7 @@ def _userspace():
                                 stderr=subprocess.DEVNULL, **who)
     def client(body):
         result = subprocess.run([sys.executable, "-I", "-c", code(body)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35, **who)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, **who)
         # Assertions and state only; native secret/password pipes stay in client.
         check(result.returncode == 0, "Installed native credential test failed: " +
               result.stderr.decode(errors="replace")[-1600:])
@@ -351,7 +351,10 @@ def _userspace():
         result = subprocess.run([sys.executable, "-I", "-c", check_code],
                                 capture_output=True, timeout=15, **who)
         check(result.returncode == 0, f"Installed native {kind} readiness failed")
-    for body in (BUS_CONTRACT + INITIALIZE, REOPEN):
+    import runpy
+    github_fixture = runpy.run_path(str(Path(__file__).with_name("github_ci.py")))
+    for body in (BUS_CONTRACT + INITIALIZE + github_fixture["LOCAL_INITIALIZE"],
+                 REOPEN + github_fixture["LOCAL_REOPEN"]):
         bus = keyring = None
         try:
             bus = child([Tool.DBUS_DAEMON.value, "--nofork", "--nopidfile", "--config-file=" + str(config)])
@@ -370,6 +373,7 @@ def _userspace():
         base.mkdir(mode=0o700)
         os.chown(base, box.uid, box.gid)
     print("PASS: installed Fedora native private bus and GNOME Keyring, real encrypted libsecret storage, locked restart and unlock persistence (userspace only)", flush=True)
+    print("PASS: installed native gh secure-storage reads and Git helper, controlled remote login/API, fallback/account refusal, refresh and local-only removal", flush=True)
 
 
 if __name__ == "__main__":

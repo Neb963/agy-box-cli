@@ -6,6 +6,7 @@ the one verified account and non-secret host configuration are published.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hmac
 import json
 import os
@@ -140,7 +141,7 @@ def clean_env(env):
 
 def api_identity(raw, *, headers=False):
     """Read only the authenticated account and optional provider expiry metadata."""
-    expiry = False
+    expiry = None
     if headers:
         # gh api --include emits HTTP headers, then the filtered JSON body.
         raw = raw.replace(b"\r\n", b"\n")
@@ -152,7 +153,17 @@ def api_identity(raw, *, headers=False):
         for line in head.splitlines():
             key, _, value = line.partition(b":")
             if key.lower() == b"github-authentication-token-expiration" and value.strip():
-                expiry = True
+                try:
+                    reported = value.strip().decode("ascii")
+                    if reported.endswith(" UTC"):
+                        when = datetime.strptime(reported, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+                    else:
+                        when = datetime.fromisoformat(reported.replace("Z", "+00:00"))
+                    if when.tzinfo is None or when <= datetime.now(timezone.utc):
+                        raise ValueError()
+                    expiry = when.astimezone(timezone.utc).isoformat()
+                except (ValueError, UnicodeError):
+                    raise StateError("Administrator GitHub access token expired or has invalid expiry metadata") from None
     try:
         value = json.loads(raw)
         login = login_name(value["login"])
@@ -399,6 +410,8 @@ def provision_local(account, token, provider, *, runner=quiet, prompt=True):
     from .browser import environment
     env = clean_env(environment())
     token_bytes(token)
+    if any(token in value.encode("utf-8") for value in (account.login, account.name, account.email)):
+        raise StateError("Invalid credential metadata")
     native_provider(env, provider, prompt=prompt)
     target = permanent_dir(env)
     check_existing(target, account.login)
@@ -493,8 +506,8 @@ def provision_locked(box, config):
     if previous_login and previous_login.casefold() != account.login.casefold():
         raise StateError("Administrator GitHub account changed; refusing to replace the authorized identity")
     save(box.id, account.login, "INCOMPLETE")
-    print("GitHub source: " + kind + "; expiration metadata " +
-          ("reported by provider" if expiry else "not reported") +
+    print("GitHub source format: " + kind + "; provider expiration: " +
+          (expiry if expiry else "not reported") +
           ". Native destination login verifies scope compatibility.", flush=True)
     execution.github_locked(box, config, payload(account, token))
     save(box.id, account.login, "PROVISIONED")

@@ -361,8 +361,15 @@ def list_boxes(*, network=False):
         result = []
         for box_id in sorted(records.keys() | pending.keys()):
             if box_id in pending:
-                result.append((pending[box_id], "CREATING", ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", "CREATING"))
-                              if network else (pending[box_id], "CREATING"))
+                from .github import status as github_status
+                creating = "GITHUB_INCOMPLETE" if box_id in records and github_status(box_id) == "INCOMPLETE" else "CREATING"
+                if network and box_id in records:
+                    from .activation import status
+                    from .execution import lifecycle
+                    result.append((records[box_id], creating, (lifecycle(records[box_id]), *status(records[box_id])[1:])))
+                else:
+                    result.append((pending[box_id], creating, ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", creating))
+                                  if network else (pending[box_id], creating))
                 continue
             box = records[box_id]
             try:

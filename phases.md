@@ -100,7 +100,7 @@ Earlier failures are not passing evidence: [V14](https://github.com/Neb963/agy-b
 ## P10 — GitHub provisioning
 
 **Status:** ACTIVE  
-**Evidence:** P09 closure confirmed; native GitHub adapter implemented (private source/worker stdin, ephemeral staged config, installed secure-storage and Secret Service checks, scoped Git configuration, local-only removal). Integrated fixed box-only systemd pipe worker and durable auth intent, incomplete creation/refresh/status and local removal hook. Native storage/controlled external outcomes and required F/L/U remain pending.
+**Evidence:** P09 closure confirmed; native GitHub adapter implemented (private source/worker stdin, ephemeral staged config, installed secure-storage and Secret Service checks, scoped Git configuration, local-only removal). Integrated fixed box-only systemd pipe worker and durable auth intent, incomplete creation/refresh/status and local removal hook. Added real native provider and native gh/Git helper checks, controlled remote login/API outcomes in actual fixed auth service, incomplete creation/refresh/removal and authenticated TLS native Git HTTP backend through distinct synthetic exits. CI 79 F failed on obsolete unavailable-auth expectation, corrected. Required exact F/L/U pending.
 
 - [ ] Authorized token pipe, private ephemeral config, verify secure backend, Git credential/author configuration, explicit refresh, local-only removal and safe handling of incomplete creation.
 

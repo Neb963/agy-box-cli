@@ -235,7 +235,7 @@ def fixture_tls(directory):
         "-subj", "/CN=one.one.one.one", "-keyout", str(directory / "server.key"),
         "-out", str(directory / "server.csr"))
     extensions = directory / "extensions"
-    extensions.write_text("subjectAltName=DNS:one.one.one.one,DNS:ipv4.am.i.mullvad.net\n"
+    extensions.write_text("subjectAltName=DNS:one.one.one.one,DNS:ipv4.am.i.mullvad.net,DNS:github.com\n"
                           "extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
     cmd("/usr/bin/openssl", "x509", "-req", "-in", str(directory / "server.csr"),
         "-CA", str(ca), "-CAkey", str(directory / "ca.key"), "-CAcreateserial",

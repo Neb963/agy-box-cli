@@ -1,13 +1,19 @@
 """Synthetic SOCKS5 exits and a real isolated TCP destination; no internet access."""
 
+import base64
+import hashlib
+import hmac
 import json
+import os
 import ssl
 import socket
 import socketserver
 import struct
+import subprocess
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 TARGET = "93.184.216.34"
 PORT = 18080
@@ -93,15 +99,77 @@ class Dot(socketserver.BaseRequestHandler):
             return
 
 
+
+def git_http(connection, directory, request, source):
+    """Disposable, authenticated native Git smart-HTTP backend, not GitHub."""
+    header, _, initial = request.partition(b"\r\n\r\n")
+    lines = header.split(b"\r\n")
+    method, raw_target, protocol = lines[0].decode("ascii").split(" ")
+    target = urlsplit(raw_target)
+    allowed = ("/p10-ci.git/info/refs", "/p10-ci.git/git-upload-pack", "/p10-ci.git/git-receive-pack")
+    if target.path not in allowed or method not in ("GET", "POST"):
+        return
+    headers = dict((k.lower(), v.strip()) for k,v in
+                   (line.split(b":",1) for line in lines[1:] if b":" in line))
+    authorization = headers.get(b"authorization", b"")
+    authenticated = False
+    if authorization.startswith(b"Basic "):
+        try:
+            user, sep, password = base64.b64decode(authorization[6:],validate=True).partition(b":")
+            authenticated = bool(user and sep and any(hmac.compare_digest(password,
+                hashlib.sha256(("P10-disposable-access:"+str(n)).encode()).hexdigest().encode())
+                for n in (1,2)))
+        except ValueError:
+            pass
+    if not authenticated:
+        connection.sendall(b'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Disposable Git"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+        return
+    size = int(headers.get(b"content-length",b"0"))
+    if not 0 <= size <= 1024*1024 or len(initial)>size or b"transfer-encoding" in headers:
+        return
+    if headers.get(b"expect",b"").lower()==b"100-continue":
+        connection.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+    body = initial + exact(connection,size-len(initial))
+    env = {"PATH":"/usr/bin:/usr/sbin","LANG":"C.UTF-8","HOME":"/",
+           "GIT_PROJECT_ROOT":str(directory),"GIT_HTTP_EXPORT_ALL":"1",
+           "PATH_INFO":target.path,"QUERY_STRING":target.query,
+           "REQUEST_METHOD":method,"CONTENT_LENGTH":str(size),
+           "CONTENT_TYPE":headers.get(b"content-type",b"").decode("ascii"),
+           "REMOTE_USER":"synthetic-ci","SERVER_PROTOCOL":"HTTP/1.1",
+           "HTTP_GIT_PROTOCOL":headers.get(b"git-protocol",b"").decode("ascii")}
+    result = subprocess.run(["/usr/bin/git","http-backend"],env=env,cwd="/",input=body,
+                            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
+    if result.returncode or len(result.stdout)>2*1024*1024:
+        return
+    raw_header, separator, response = result.stdout.partition(b"\r\n\r\n")
+    if not separator:
+        return
+    status=b"200 OK"
+    native=[]
+    for line in raw_header.split(b"\r\n"):
+        if line.lower().startswith(b"status:"):
+            status=line.split(b":",1)[1].strip()
+        elif not line.lower().startswith((b"content-length:",b"connection:")):
+            native.append(line)
+    connection.sendall(b"HTTP/1.1 "+status+b"\r\n"+b"\r\n".join(native)+
+                       b"\r\nConnection: close\r\nContent-Length: "+str(len(response)).encode()+
+                       b"\r\n\r\n"+response)
+    if status.startswith(b"200 "):
+        with open(directory/"git-observed","a",encoding="ascii") as log:
+            log.write(source+" "+method+" "+target.path.rsplit("/",1)[1]+"\n")
+
+
 class ConnectionCheck(socketserver.BaseRequestHandler):
     def handle(self):
         try:
             request = b""
             while b"\r\n\r\n" not in request and len(request) < 8192:
                 request += exact(self.request, 1)
-            if not request.startswith(b"GET /json HTTP/"):
-                return
             source = self.client_address[0]
+            if not request.startswith(b"GET /json HTTP/"):
+                if request.startswith((b"GET /p10-ci.git/",b"POST /p10-ci.git/")):
+                    git_http(self.request,self.server.directory,request,source)
+                return
             entry = {"ip": PUBLIC[source], "mullvad_exit_ip": True,
                      "mullvad_exit_ip_hostname": RELAYS[source]}
             override = self.server.directory / ("override-" + source)
@@ -112,7 +180,7 @@ class ConnectionCheck(socketserver.BaseRequestHandler):
             body = json.dumps(entry).encode()
             self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
                                  + str(len(body)).encode() + b"\r\n\r\n" + body)
-        except (OSError, EOFError, KeyError):
+        except (OSError, EOFError, KeyError, ValueError, UnicodeError, subprocess.TimeoutExpired):
             return
 
 
@@ -167,6 +235,8 @@ class Socks(socketserver.BaseRequestHandler):
 
 def main():
     directory = Path(sys.argv[1])
+    subprocess.run(["/usr/bin/git","init","--bare","--initial-branch=main",str(directory/"p10-ci.git")],
+                   check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
     servers = [Server((TARGET, PORT), Destination)]
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(directory / "server.crt", directory / "server.key")

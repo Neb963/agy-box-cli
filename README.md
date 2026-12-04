@@ -6,7 +6,7 @@ Target: Fedora 43 x86_64, KDE Plasma Wayland, SELinux enforcing. See [the specif
 
 ## Status
 
-Repository initialization. The application is not yet implemented or installable. Do not install intermediate development commits.
+P01 foundation is under development. The CLI provides help and version information; all incomplete operations refuse without changing state. Development RPMs are CI fixtures, not releases. Do not install intermediate development commits.
 
 The intended installation is one native RPM installation followed by `agy-box-cli init`. Exact commands and the manual will accompany a qualified package.
 

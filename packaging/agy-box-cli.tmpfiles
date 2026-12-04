@@ -1,0 +1,2 @@
+# No runtime process starts on install or boot.
+d /run/agy-box-cli 0700 root root -

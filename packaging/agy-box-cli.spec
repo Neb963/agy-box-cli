@@ -1,0 +1,45 @@
+%{!?commit:%global commit local}
+Name:           agy-box-cli
+Version:        0.1.0
+Release:        1.%{commit}%{?dist}
+Summary:        Native Antigravity CLI identity manager
+# Owner has not granted a software license. This is a development RPM only.
+License:        LicenseRef-NOASSERTION
+URL:            https://github.com/Neb963/agy-box-cli
+Source0:        %{name}-%{version}.tar.gz
+BuildArch:      noarch
+BuildRequires:  python3-devel
+BuildRequires:  systemd-rpm-macros
+Requires:       python3 >= 3.11
+Requires:       systemd
+Requires(post): systemd
+
+%description
+Native Fedora management CLI for persistent Antigravity CLI identities.
+This development build refuses operations until their implementation is safe.
+
+%prep
+%autosetup
+
+%build
+# Standard-library Python; no external build or runtime Python packages.
+
+%install
+install -d %{buildroot}%{_bindir} %{buildroot}%{python3_sitelib}/agy_box_cli
+install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
+install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
+install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
+install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
+install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/agy-box-cli.conf
+
+%post
+%tmpfiles_create agy-box-cli.conf
+
+%files
+%doc README.md
+%{_bindir}/agy-box-cli
+%{python3_sitelib}/agy_box_cli/
+%dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli
+%dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli/boxes
+%dir %attr(0700,root,root) %{_localstatedir}/lib/agy-box-cli
+%{_tmpfilesdir}/agy-box-cli.conf

@@ -1,0 +1,101 @@
+"""Installed RPM checks on a disposable Fedora userspace or booted guest only."""
+
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+from agy_box_cli.config import Config, load_config
+from agy_box_cli.state import atomic_write, mutation_lock, open_trusted_directory
+
+CLI = "/usr/bin/agy-box-cli"
+CONFIG = Path("/etc/agy-box-cli/config.toml")
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def private_directory(path):
+    info = Path(path).lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o700, f"Unsafe package directory: {path}")
+
+
+def main():
+    require(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
+            "Only run in a disposable CI environment as root")
+    require(sys.flags.isolated, "Use isolated Python for installed-package checks")
+    commit = sys.argv[1]
+    require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit),
+            "Invalid candidate commit")
+    release = subprocess.check_output(
+        ["/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli"], text=True
+    )
+    require(release == f"1.{commit}.fc43", "Installed RPM does not match candidate commit")
+    subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
+    for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
+                 "/var/lib/agy-box-cli", "/run/agy-box-cli"):
+        private_directory(path)
+
+    entry = Path(CLI)
+    info = entry.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o755, "Unsafe installed entry point")
+    require(entry.read_bytes().splitlines()[0] == b"#!/usr/bin/python3 -I",
+            "Installed entry point lost interpreter isolation")
+    require(not CONFIG.exists() and not CONFIG.is_symlink(),
+            "Refusing to overwrite existing configuration")
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        root.chmod(0o755)
+        fake = root / "agy_box_cli"
+        fake.mkdir(mode=0o755)
+        (fake / "__init__.py").write_text("raise RuntimeError('untrusted import')\n")
+        env = {"PATH": temporary, "PYTHONPATH": temporary, "PYTHONHOME": temporary,
+               "HOME": temporary, "LANG": "C.UTF-8"}
+        for identity in ({}, {"user": 65534, "group": 65534, "extra_groups": []}):
+            for args, code, marker in (
+                (["--version"], 0, "agy-box-cli 0.1.0"),
+                (["--help"], 0, "Manage persistent"),
+                (["open", "synthetic"], 3, "no changes made"),
+                (["init"], 3, "no changes made"),
+                (["delete", "synthetic"], 3, "no changes made"),
+                (["open"], 2, "required"),
+            ):
+                proc = subprocess.run([CLI, *args], env=env, cwd=temporary,
+                                      text=True, capture_output=True, timeout=10, **identity)
+                require(proc.returncode == code and marker in proc.stdout + proc.stderr,
+                        f"Unexpected installed CLI result for {args[0]}")
+        require(not CONFIG.exists(), "Incomplete operation created configuration")
+
+    with mutation_lock(timeout=5):
+        with open_trusted_directory("/etc/agy-box-cli") as directory:
+            atomic_write(directory, "config.toml",
+                         b'version = 1\noperator = "synthetic"\nworkspace_root = "/srv/projects"\n')
+        try:
+            require(load_config() == Config("synthetic", "/srv/projects"),
+                    "Installed configuration roundtrip failed")
+            require(stat.S_IMODE(CONFIG.stat().st_mode) == 0o600 and CONFIG.stat().st_uid == 0,
+                    "Unsafe canonical configuration permissions")
+            child = subprocess.run(
+                ["/usr/bin/python3", "-I", "-c",
+                 "from agy_box_cli.config import load_config; load_config()"],
+                user=65534, group=65534, extra_groups=[], capture_output=True, timeout=10,
+            )
+            require(child.returncode != 0 and b"PermissionError" in child.stderr,
+                    "Unprivileged process accessed protected configuration")
+        finally:
+            CONFIG.unlink()
+    lock = Path("/run/agy-box-cli/mutation.lock").stat()
+    require(stat.S_ISREG(lock.st_mode) and lock.st_uid == 0
+            and stat.S_IMODE(lock.st_mode) == 0o600, "Unsafe runtime lock")
+    subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
+    print("PASS: installed RPM, protected configuration, lock, isolated CLI, fail-closed commands")
+
+
+if __name__ == "__main__":
+    main()

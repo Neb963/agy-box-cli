@@ -275,6 +275,26 @@ def native_namespaces(session):
     parent_net = os.stat("/run/netns/" + activation._runtime(box.id).link.namespace).st_ino
     host_net = os.stat("/proc/self/ns/net").st_ino
     root = Path(runtime.path(box)) / "run/user" / str(box.uid)
+    # Independent platform control with the same actual mapping helpers, but
+    # without any application service properties. Never change host AppArmor.
+    mapping = ["/usr/bin/unshare", "--user", "--map-root-user",
+               f"--map-users=1:{box.subuid}:65536", f"--map-groups=1:{box.subgid}:65536"]
+    control = subprocess.run([*mapping, "/usr/bin/unshare", "--net", "/usr/bin/true"],
+                             user=box.uid, group=box.gid, extra_groups=[],
+                             capture_output=True, timeout=15)
+    restricted = False
+    if control.returncode:
+        # A known Ubuntu AppArmor userns limitation is not a product pass.
+        # The equivalent native child test is mandatory in the Fedora VM.
+        platform = Path("/etc/os-release").read_text().splitlines()
+        apparmor = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+        check("ID=ubuntu" in platform and apparmor.is_file() and apparmor.read_text().strip() == "1"
+              and b"Operation not permitted" in control.stderr,
+              "Independent native network namespace control failed: " +
+              control.stderr.decode(errors="replace")[-1000:])
+        restricted = True
+        print("LIMITATION: Ubuntu AppArmor denies independently controlled nested network namespace; "
+              "actual nested creation required on enforcing Fedora V", flush=True)
     nested = """
 import os, socket, time
 from pathlib import Path
@@ -313,7 +333,10 @@ assert subprocess.run(['/usr/bin/nsenter','--net=/proc/1/ns/net','/usr/bin/true'
 assert not Path('/run/netns').exists()
 p = subprocess.run(['/usr/bin/unshare','--net','/usr/bin/python3','-I','-c',{nested!r}],
                    capture_output=True, timeout=15)
-assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
+if {restricted!r}:
+    assert p.returncode != 0 and b'Operation not permitted' in p.stderr, p.stderr
+else:
+    assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
 """
     # Real util-linux and set-ID shadow helpers, not simulated UID mapping.
     # A mapped process may not inspect /proc/self/ns/net in a parent-owned
@@ -327,6 +350,17 @@ args = ['/usr/bin/unshare','--user','--map-root-user',
 p = subprocess.run(args,capture_output=True,timeout=30)
 assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
 """
+    # Actual independent initial-host listeners, with positive controls.
+    listeners = []
+    for address in ("192.0.2.1", "44.55.66.1"):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((address, 18080))
+        listener.listen()
+        with socket.create_connection((address, 18080), timeout=2):
+            listener.accept()[0].close()
+        listener.setblocking(False)
+        listeners.append(listener)
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(session.run, code, 40)
         try:
@@ -344,14 +378,30 @@ assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
             check(observe("p05-mapped") == parent_net != host_net,
                   "Mapped user entered incorrect network namespace")
             (root / "p05-mapped.release").touch()
-            check(observe("p05-nested") not in (parent_net, host_net),
-                  "Nested child reused parent or host network namespace")
-            (root / "p05-nested.release").touch()
+            if not restricted:
+                check(observe("p05-nested") not in (parent_net, host_net),
+                      "Nested child reused parent or host network namespace")
+                (root / "p05-nested.release").touch()
             future.result(timeout=40)
+            for listener in listeners:
+                try:
+                    connection, _ = listener.accept()
+                except BlockingIOError:
+                    pass
+                else:
+                    connection.close()
+                    raise AssertionError("Independent initial-host listener received nested traffic")
         finally:
             # Release bounded synthetic rendezvous even on assertion failure.
             for name in ("p05-mapped", "p05-nested"):
                 (root / (name + ".release")).touch()
+            for listener in listeners:
+                listener.close()
+    print("PASS: actual subordinate maps, parent namespace and cgroup observed; parent route/firewall and host namespace denied", flush=True)
+    if restricted:
+        print("NOT RUN on Ubuntu: successful nested child creation; platform baseline and confined denial both observed; V mandatory", flush=True)
+    else:
+        print("PASS: actual nested child network namespace distinct from box/host, no initial-host listener arrivals", flush=True)
 
 
 def exercise(directory, fixture):
@@ -416,7 +466,6 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
         native_namespaces(second)
-        print("PASS: stock subordinate UID/GID maps, independent parent/child namespace and cgroup observations, parent routes/firewall and host network denied", flush=True)
         first.run("""
 import os, subprocess
 from pathlib import Path

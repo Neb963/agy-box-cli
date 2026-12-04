@@ -25,6 +25,8 @@ def operator_account(name, uid=None):
             or account.pw_name.startswith("agy-box-")
             or uid is not None and account.pw_uid != uid):
         raise StateError("Designated operator must be an existing non-root, non-box account")
+    if sum(user.pw_uid == account.pw_uid for user in pwd.getpwall()) != 1:
+        raise StateError("Designated operator UID is not unique")
     return account
 
 

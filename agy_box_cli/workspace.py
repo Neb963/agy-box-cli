@@ -56,15 +56,28 @@ def _effective(entries, key, prefix=""):
     return entries.get(prefix + key, 0) & entries.get(prefix + "mask:", 7)
 
 
-def _ancestor_traversable(fd, project_gid):
+def _group_bits(entries, info, gid):
+    bits = _effective(entries, f"group:{gid}")
+    if info.st_gid == gid:
+        bits |= _effective(entries, "group:")
+    if info.st_gid != gid and f"group:{gid}" not in entries:
+        bits = entries["other:"]
+    return bits
+
+
+def _operator_bits(entries, info, operator):
+    if info.st_uid == operator.pw_uid:
+        return entries["user:"]
+    if f"user:{operator.pw_uid}" in entries:
+        return _effective(entries, f"user:{operator.pw_uid}")
+    return _group_bits(entries, info, operator.pw_gid)
+
+
+def _ancestor_traversable(fd, operator, project_gid):
     entries = _acl(fd)
-    if entries["other:"] & 1:
-        return True
-    if project_gid is None:
-        return False
     info = os.fstat(fd)
-    return bool(_effective(entries, f"group:{project_gid}") & 1
-                or info.st_gid == project_gid and _effective(entries, "group:") & 1)
+    bits = entries["other:"] if project_gid is None else _group_bits(entries, info, project_gid)
+    return bool(bits & 1 and _operator_bits(entries, info, operator) & 1)
 
 
 @contextmanager
@@ -81,7 +94,7 @@ def _project_parent(path, operator, project_gid=None):
             info = os.fstat(fd)
             if info.st_uid not in (0, operator.pw_uid) or info.st_mode & 0o022:
                 raise StateError("Workspace ancestor is not root/operator-controlled")
-            if not _ancestor_traversable(fd, project_gid):
+            if not _ancestor_traversable(fd, operator, project_gid):
                 raise StateError("Workspace ancestor blocks box traversal; choose an accessible dedicated directory")
         yield fd, parts[-1]
     finally:
@@ -228,14 +241,30 @@ def configure_workspace(request, operator, project_gid, *, resumed=False):
             os.close(fd)
 
 
-def verify_workdir(root, path):
+def verify_workdir(config, path):
+    from .identity import operator_account
+
+    root = config.workspace_root
     validate_workdir(root, path)
-    fd = os.open("/", _FLAGS)
-    try:
-        for part in path.split("/")[1:]:
-            child = os.open(part, _FLAGS, dir_fd=fd)
+    operator = operator_account(config.operator, config.operator_uid)
+    relative = [] if path == root else path[len(root) + 1:].split("/")
+    with _project_parent(root, operator, config.project_gid) as (parent, name):
+        fd = os.open(name, _FLAGS, dir_fd=parent)
+        try:
+            mount = _mount_id(fd)
+            for index in range(len(relative) + 1):
+                info = os.fstat(fd)
+                entries = _acl(fd)
+                needed = 7 if index == len(relative) else 1
+                if (_group_bits(entries, info, config.project_gid) & needed != needed
+                        or _operator_bits(entries, info, operator) & needed != needed):
+                    raise StateError("Working directory is not accessible to the operator and boxes; approve scoped repair")
+                if _mount_id(fd) != mount:
+                    raise StateError("Working directory crosses a nested mount")
+                if index < len(relative):
+                    child = os.open(relative[index], _FLAGS, dir_fd=fd)
+                    os.close(fd)
+                    fd = child
+        finally:
             os.close(fd)
-            fd = child
-    finally:
-        os.close(fd)
     return path

@@ -5,6 +5,7 @@ set -euo pipefail
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends acl sudo passwd
+sudo /usr/sbin/visudo -c
 site=$(/usr/bin/python3 -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 [[ $site = /usr/local/lib/python*/dist-packages || $site = /usr/lib/python*/site-packages ]]
 test ! -e "$site/agy_box_cli"

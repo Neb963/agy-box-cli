@@ -109,6 +109,14 @@ def main():
         check(identity.lookup(pwd.getpwnam, name) is None, "Fixture user exists")
     operator = make_fixture_user(OPERATOR)
     outsider = make_fixture_user(OTHER)
+    # Diagnose platform syntax support separately from installed-policy validation.
+    with open("/etc/agy-box-cli/.ci-rule", "xb") as stream:
+        stream.write(authorization.sudoers_rule(operator.pw_uid))
+    os.chmod("/etc/agy-box-cli/.ci-rule", 0o440)
+    try:
+        execute(["/usr/sbin/visudo", "-c", "-f", "/etc/agy-box-cli/.ci-rule"])
+    finally:
+        os.unlink("/etc/agy-box-cli/.ci-rule")
     init = ("init", "--operator", OPERATOR, "--workspace", str(WORKSPACE))
     OUTSIDE.mkdir(mode=0o700)
     sentinel = OUTSIDE / "untouched"
@@ -268,6 +276,10 @@ def main():
     command("create", "--name", "Gamma", "--color", "#ffffff", "--relay", first.relay,
             code=3, contains="already assigned")
     command("config", "Alpha", "--workdir", "/etc", code=3, contains="inside the shared workspace")
+    restrictive = WORKSPACE / "restrictive"
+    restrictive.mkdir(mode=0o700)
+    command("config", "Alpha", "--workdir", str(restrictive), code=3,
+            contains="not accessible")
     (WORKSPACE / "escape").symlink_to("/etc")
     command("config", "Alpha", "--workdir", str(WORKSPACE / "escape"), code=3)
     command("config", "Alpha", "--name", "Renamed", "--color", "#abcdef",
@@ -277,6 +289,10 @@ def main():
           (first.uid, first.gid, first.subuid, first.subgid, first.home),
           "Metadata config recreated identity")
     check(updated.name == "Renamed" and updated.color == "#abcdef", "Metadata update failed")
+    command("list", contains="IDENTITY_READY")
+    execute(["/usr/sbin/usermod", "-a", "-G", config.PROJECT_GROUP, OTHER])
+    command("list", code=3, contains="Unexpected collaboration-group membership")
+    execute(["/usr/bin/gpasswd", "-d", OTHER, config.PROJECT_GROUP])
     command("list", contains="IDENTITY_READY")
     command("create", "--resume", pending_id, code=3, contains="No recoverable creation")
     command("list", account=a, groups=(gid,), code=3, contains="sudo")

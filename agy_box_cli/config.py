@@ -40,7 +40,8 @@ def validate_operator(value: str) -> str:
 def validate_workspace_path(value: str) -> str:
     if (not isinstance(value, str) or not value.startswith("/") or value.startswith("//")
             or value == "/" or posixpath.normpath(value) != value
-            or any(unicodedata.category(char).startswith("C") for char in value)
+            or any(unicodedata.category(char).startswith("C") or unicodedata.category(char) in ("Zl", "Zp")
+                   for char in value)
             or not PurePosixPath(value).is_absolute()):
         raise ConfigError("Workspace path must be a normalized absolute directory path other than /")
     return value

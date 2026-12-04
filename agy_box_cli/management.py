@@ -69,6 +69,12 @@ def _verify_operator_group(config):
     group = verify_project_group(config.project_gid)
     if config.operator not in group.gr_mem:
         raise StateError("Operator collaboration-group membership is missing")
+    records, pending = _all_records()
+    authorized = {config.operator, *(box.account for box in (*records.values(), *pending.values()))}
+    if set(group.gr_mem) - authorized or any(
+        user.pw_gid == group.gr_gid for user in pwd.getpwall()
+    ):
+        raise StateError("Unexpected collaboration-group membership")
     return operator
 
 
@@ -100,10 +106,10 @@ def initialize(operator_name, workspace, approved, repair_existing):
             raise StateError("Already initialized with a different operator or workspace")
         if pending is not None and pending != request:
             raise StateError("Initialization incomplete; repeat the exact approved init command")
-        if existing is not None and pending is None and not repair_existing:
+        if existing is not None and pending is None and not approved:
             _verify_operator_group(existing)
             _verify_authorization(existing)
-            verify_workdir(workspace, workspace)
+            verify_workdir(existing, workspace)
             return existing
         if pending is None:
             preflight_workspace(request, operator, existing.project_gid if existing else None)
@@ -123,6 +129,7 @@ def initialize(operator_name, workspace, approved, repair_existing):
         config = Config(operator.pw_name, operator.pw_uid, workspace, project_gid)
         _verify_operator_group(config)
         configure_workspace(request, operator, project_gid, resumed=pending is not None)
+        verify_workdir(config, workspace)
         install_authorization(config)
         _write(CONFIG_DIR, CONFIG_NAME, config)
         _remove(STATE_DIR, INIT_PENDING)
@@ -184,7 +191,7 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
                     or lookup(grp.getgrnam, request.account) is not None
                     or os.path.lexists(request.home)):
                 raise StateError("Identity collision; retry creation")
-        verify_workdir(config.workspace_root, request.workdir)
+        verify_workdir(config, request.workdir)
         _unique(request, records, pending)
         if resume is None:
             _write(STATE_DIR, _pending_name(box_id), request)
@@ -221,7 +228,7 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None):
                    (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
                    if value is not None}
         updated = replace(box, **changes)
-        verify_workdir(config.workspace_root, updated.workdir)
+        verify_workdir(config, updated.workdir)
         _unique(updated, records, pending)
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
@@ -240,6 +247,7 @@ def list_boxes():
                 continue
             box = records[box_id]
             try:
+                verify_workdir(config, box.workdir)
                 verified = check_box_identity(box, config.project_gid) == box
             except (OSError, ValueError, RuntimeError):
                 verified = False

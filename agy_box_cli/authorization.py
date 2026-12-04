@@ -27,7 +27,10 @@ def install_authorization(config):
         stage = ".sudoers-check"
         atomic_write(private, stage, expected, mode=0o440)
         try:
-            run_tool(Tool.VISUDO, ("-c", "-f", CONFIG_DIR + "/" + stage))
+            try:
+                run_tool(Tool.VISUDO, ("-c", "-f", CONFIG_DIR + "/" + stage))
+            except NativeError:
+                raise StateError("Candidate launcher sudoers rule failed visudo validation") from None
             with open_trusted_directory(SUDO_DIR, private=False) as directory:
                 try:
                     current = read_private_file(directory, SUDO_NAME, MAX_CONFIG_BYTES, mode=0o440)
@@ -39,9 +42,11 @@ def install_authorization(config):
                     atomic_write(directory, SUDO_NAME, expected, mode=0o440)
                 try:
                     run_tool(Tool.VISUDO, ("-c",))
-                except BaseException:
+                except BaseException as error:
                     if current is None:
                         remove_private_file(directory, SUDO_NAME, mode=0o440)
+                    if isinstance(error, NativeError):
+                        raise StateError("Complete installed sudoers policy failed visudo validation") from None
                     raise
         finally:
             remove_private_file(private, stage, mode=0o440)

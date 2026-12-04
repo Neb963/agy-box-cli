@@ -166,7 +166,7 @@ Earlier [V31](https://github.com/Neb963/agy-box-cli/actions/runs/47392866593) an
 ## P15 — Complete CLI and diagnostics
 
 **Status:** ACTIVE  
-**Evidence:** P14 is closed; P15 implementation and verification pending.
+**Evidence:** Implementation committed. Candidate `f132070a8280a06d0da605b75edfc0b3b73d086b`: [CI](https://github.com/Neb963/agy-box-cli/actions/runs/47405253563) F (87 tests), L identity, U passed; L network/execution running. [Fedora diagnostics matrix](https://github.com/Neb963/agy-box-cli/actions/runs/47405288476) (coexistence, desktop, lifecycle) running; no V pass claimed yet. Prior V [47404993651](https://github.com/Neb963/agy-box-cli/actions/runs/47404993651) failed on new smoke-test assertion-message formatting, corrected at the candidate SHA.
 
 - [ ] Finish argument-driven and menu parity, `doctor` and status accuracy, error messages, journal redaction, manual and one-command installation instructions. Integrate every command.
 - [ ] remove temporary scaffolding and unsupported alternate paths.

@@ -92,13 +92,17 @@ ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
 printf 'instance-id: agy-box-cli-ci\n' > meta-data
 cloud-localds seed.iso user-data meta-data
 
+# Desktop qualification deliberately permits a real guest kernel reboot
+# inside the same QEMU process/overlay. Do not reacquire /dev/kvm.
+reboot_options=()
+if [[ $suite != desktop ]]; then reboot_options+=(-no-reboot); fi
 launch_guest() {
   qemu-system-x86_64 "$@" -machine q35 -m "$memory" -smp 2 \
     -drive file=overlay.qcow2,if=virtio,format=qcow2 \
     -drive file=seed.iso,if=virtio,format=raw,readonly=on \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:22222-:22 \
     -device virtio-net-pci,netdev=net -display none -monitor none \
-    -serial file:serial.log -no-reboot >qemu.log 2>&1 &
+    -serial file:serial.log "${reboot_options[@]}" >qemu.log 2>&1 &
   pid=$!
 }
 ssh_guest() {
@@ -213,28 +217,30 @@ echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enfor
 GUEST
 if [[ $suite == desktop ]]; then
   before=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
-  ssh_guest 20 'sudo -n systemctl poweroff --no-block' || :
-  deadline=$((SECONDS+120))
-  while kill -0 "$pid" 2>/dev/null; do
-    (( SECONDS < deadline )) || { echo "Guest shutdown timeout" >&2; exit 1; }
-    sleep 2
-  done
-  wait "$pid"
-  pid=
-  if [[ $accelerator == kvm ]]; then
-    launch_guest -accel kvm -cpu host
-  else
-    launch_guest -accel tcg,thread=multi -cpu max
-  fi
+  [[ $before =~ ^[0-9a-f-]{36}$ ]]
+  # SSH may be disconnected by the native reboot request. Success is
+  # established independently by the new boot ID and readiness below.
+  ssh_guest 20 'sudo -n systemctl reboot --no-block' || :
   deadline=$((SECONDS+600))
-  while ! ssh_guest 8 true; do
-    kill -0 "$pid" 2>/dev/null
-    (( SECONDS < deadline )) || { echo "Guest reboot SSH timeout" >&2; exit 1; }
+  after=
+  while :; do
+    kill -0 "$pid" 2>/dev/null || { echo "Guest QEMU exited during reboot" >&2; exit 1; }
+    if after=$(ssh_guest 8 'cat /proc/sys/kernel/random/boot_id') &&
+       [[ $after =~ ^[0-9a-f-]{36}$ && $after != "$before" ]]; then
+      break
+    fi
+    (( SECONDS < deadline )) || { echo "Guest kernel reboot readiness timeout" >&2; exit 1; }
     sleep 2
   done
-  after=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
-  test "$before" != "$after"
+  echo "PASS: real guest kernel reboot in the same QEMU process and persistent overlay"
   ssh_guest 300 'sudo -n cloud-init status --wait --long'
-  ssh_guest 300 'sudo -n bash -c "test \$(getenforce) = Enforcing && AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot"'
+  ssh_guest 300 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest'" <<'REBOOT'
+set -euo pipefail
+test "$(getenforce)" = Enforcing
+printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "1.$1.fc43"
+AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot
+test "$(getenforce)" = Enforcing
+REBOOT
 fi
 echo "PASS: selected guest checkpoint suite=$suite commit=$GITHUB_SHA rpm_sha256=$rpm_digest accelerator=$accelerator"

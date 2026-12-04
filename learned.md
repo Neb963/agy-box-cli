@@ -51,3 +51,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - P09 V17: `zxdg_output_manager_v1` reports logical output position/size/name/description; it is not an output reconfiguration protocol. Distinguish exact read-only names from privileged families. Keep the actual registry/authorization and negative capture tests, not just string classification.
 
 - P09 V18: Chromium 158 `base::SetProcessTitleFromCommandLine` and zygote children replace NUL-delimited `/proc/PID/cmdline` with a space-delimited title; parse known synthetic fixture flags in both formats and independently check executable, cgroup, UID, network and actual kernel sandbox flags. Native startup histogram confirmed libsecret in real Fedora; no debugging interface needed.
+
+- P09 V19: hosted runner KVM access can disappear between QEMU processes. Actual initial boot and full installed desktop test passed, but poweroff/relaunch failed opening KVM. Preserve the same QEMU process and verified persistent overlay for a native guest reboot; assert a changed kernel boot ID, exact installed candidate and SELinux enforcing, not merely an SSH reconnect.

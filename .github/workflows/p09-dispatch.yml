@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Request exact main Fedora desktop guest (native Chromium process title and persistent cookie qualification)
+      - name: Request exact main Fedora desktop guest (same-QEMU native kernel reboot and cookie qualification)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

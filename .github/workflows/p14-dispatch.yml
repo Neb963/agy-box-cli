@@ -1,4 +1,4 @@
-name: P14 lifecycle checkpoint (temporary)
+name: P14 hardened lifecycle checkpoint (temporary)
 on:
   push:
     branches: [main]

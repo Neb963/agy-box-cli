@@ -127,10 +127,14 @@ def mask_accounts(accounts):
             raise StateError("Unmanaged user manager or runtime is active")
 
 
-def refresh():
-    """Caller holds global mutation lock; replace only our own table atomically."""
+def require_host_namespace():
     if os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino:
         raise StateError("Host guard must run in the initial network namespace")
+
+
+def refresh():
+    """Caller holds global mutation lock; replace only our own table atomically."""
+    require_host_namespace()
     accounts, intervals = ranges()
     exists = _entries() is not None
     run_tool(Tool.NFT, ("-f", "-"), input_data=policy(intervals, replace=exists))
@@ -142,6 +146,7 @@ def refresh():
 
 def remove():
     """Final package erase after every owned runtime has stopped."""
+    require_host_namespace()
     unit = "agy-box-cli-guard.service"
     if _unit_info(unit).get("LoadState") != "not-found":
         run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)

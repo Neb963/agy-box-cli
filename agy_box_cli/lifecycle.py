@@ -7,6 +7,7 @@ numeric ID reclamation. Retirement is written before stopping any service.
 from dataclasses import asdict, dataclass, fields, replace
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -96,7 +97,10 @@ def require_no_pending():
 
 
 def verify_reservation(saved, config):
-    if check_box_identity(saved.box, config.project_gid, require_home=False) != saved.box:
+    # Explicit administrator archival may leave no retained home at all;
+    # if it is still present, preserve the original private DAC boundary.
+    home = saved.decision == "retain" and saved.phase == "done" and os.path.lexists(saved.home)
+    if check_box_identity(saved.box, config.project_gid, require_home=home) != saved.box:
         raise StateError("Retired numeric identity reservation differs from canonical state")
     return saved.box
 
@@ -318,6 +322,28 @@ def _remove_authorization(config):
         remove_private_file(fd, SUDO_NAME, mode=0o440)
 
 
+def _verify_no_orphans():
+    """Never adopt or erase a native resource without its ownership record."""
+    from . import gateway, host_guard, transport
+    from .native import Tool, run_tool
+    from .network_policy import WG
+    if not host_guard.running_systemd():
+        return
+    try:
+        names = os.listdir(gateway.NETNS_DIR)
+    except FileNotFoundError:
+        names = []
+    if any(name == gateway.GATEWAY or re.fullmatch(r"agy-box-cli-[0-9a-f]{16}", name)
+           for name in names):
+        raise StateError("Unrecorded managed-name network namespace remains; refusing package removal")
+    if WG in gateway._links() or transport._entries(transport.TABLE) is not None:
+        raise StateError("Unrecorded managed-name host network resource remains; refusing package removal")
+    output = run_tool(Tool.SYSTEMCTL, ("list-units", "--type=service", "--state=active,activating,deactivating",
+                      "--plain", "--no-legend", "--no-pager", "agy-box-cli-*.service"))
+    if any(line.split()[0] != "agy-box-cli-guard.service" for line in output.decode().splitlines() if line.strip()):
+        raise StateError("Unrecorded managed-name running service remains; refusing package removal")
+
+
 def uninstall():
     """RPM final erase only. Nonzero preun leaves the package installed."""
     management._root()
@@ -327,6 +353,8 @@ def uninstall():
     from .transfer import pending as transfer_pending
     from .wireguard import load_tunnel
     with mutation_lock():
+        if host_guard.running_systemd():
+            host_guard.require_host_namespace()
         require_clear()
         require_no_pending()
         if transfer_pending() is not None:
@@ -370,6 +398,7 @@ def uninstall():
             pass
         else:
             os.rmdir(display.ROOT)
+        _verify_no_orphans()
         _remove_authorization(config)
         if host_guard.running_systemd():
             host_guard.remove()

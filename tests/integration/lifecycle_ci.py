@@ -380,17 +380,21 @@ def prepare_reboot():
 
 def legacy_fixture(cfg):
     """Synthetic resources in the old package's namespace; never migrate them."""
-    operator = pwd.getpwnam(cfg.operator)
-    paths = [Path("/etc/agy-box/p14-fixture"), Path("/var/lib/agy-box/p14-fixture"),
-             Path("/usr/local/bin/agy-box"),
-             Path(operator.pw_dir) / ".local/share/applications/agy-box.desktop"]
-    for path in paths:
+    # Exact paths from the separate legacy install.py (revision 8722524).
+    # Inert synthetic files only; the rule grants no sudo authorization.
+    paths = {
+        Path("/opt/agy-box/agy-box"): ("#!/bin/sh\\nexit 77\\n", 0o755),
+        Path("/opt/agy-box/owner.uid"): ("synthetic legacy owner\\n", 0o600),
+        Path("/var/lib/agy-box/p14-fixture"): ("synthetic untouched legacy data", 0o600),
+        Path("/etc/sudoers.d/90-agy-box"): ("# synthetic legacy policy\\n", 0o440),
+        Path("/usr/share/applications/io.agybox.Manager.desktop"): (
+            "[Desktop Entry]\\nType=Application\\nName=Legacy fixture\\nExec=/opt/agy-box/agy-box\\n", 0o644),
+    }
+    for path, (content, mode) in paths.items():
         check(not os.path.lexists(path), "Unexpected preexisting legacy fixture")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("synthetic untouched legacy resource")
-        path.chmod(0o644)
-        if path.is_relative_to(Path(operator.pw_dir)):
-            os.chown(path, operator.pw_uid, operator.pw_gid)
+        path.write_text(content)
+        path.chmod(mode)
     return {str(path): [digest(path), path.stat().st_uid, path.stat().st_gid,
                         stat.S_IMODE(path.stat().st_mode)] for path in paths}
 
@@ -471,8 +475,23 @@ lifecycle.uninstall()
         cli("list", expected=3, contains="Package removal incomplete")
         Session(beta, cfg, reject="Package removal incomplete").close()
         command(RPM, "-q", "agy-box-cli")
+        # An unknown native namespace is NOT owned simply because it has
+        # a manager-shaped name. Refuse actual RPM erase and leave it alone.
+        orphan = "agy-box-cli-ffffeeee11112222"
+        fixture.ipcmd("netns", "add", orphan)
+        try:
+            refused = command(RPM, "-e", "agy-box-cli", expected=None, timeout=180)
+            check(refused.returncode != 0 and "Unrecorded managed-name network namespace" in
+                  refused.stdout + refused.stderr and os.path.lexists("/run/netns/" + orphan),
+                  "Erase claimed success or removed an unrecorded namespace")
+            command(RPM, "-q", "agy-box-cli")
+            check(lifecycle.uninstall_state() == lifecycle.Uninstall("pending") and SUDO_RULE.exists(),
+                  "Unowned-resource refusal lost protected recovery or authorization")
+        finally:
+            fixture.ipcmd("netns", "delete", orphan)
         # Actual final erase resumes the interrupted uninstall under the same
-        # installed implementation. No manual cleanup or replacement of state.
+        # installed implementation. The fixture removes only its own unknown
+        # namespace; manager records and authorization are not repaired manually.
         command(RPM, "-e", "agy-box-cli", timeout=180)
         command(RPM, "-q", "agy-box-cli", expected=1)
         check(not Path("/usr/bin/agy-box-cli").exists() and not SUDO_RULE.exists(),

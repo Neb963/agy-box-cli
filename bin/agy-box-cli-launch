@@ -1,0 +1,4 @@
+#!/usr/bin/python3 -I
+from agy_box_cli.authorization import main
+
+raise SystemExit(main())

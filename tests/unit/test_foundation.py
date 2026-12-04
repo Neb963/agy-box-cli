@@ -15,13 +15,13 @@ from unittest.mock import patch
 from agy_box_cli import cli, config, native, state
 
 
-VALID = b'version = 1\noperator = "synthetic"\nworkspace_root = "/srv/projects"\n'
+VALID = b'version = 1\noperator = "synthetic"\noperator_uid = 1000\nworkspace_root = "/srv/projects"\nproject_gid = 999\n'
 
 
 class ConfigTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(config.parse_config(VALID),
-                         config.Config("synthetic", "/srv/projects"))
+                         config.Config("synthetic", 1000, "/srv/projects", 999))
         self.assertEqual(config.validate_box_id("0123456789abcdef"), "0123456789abcdef")
 
     def test_reject_invalid_configs(self):
@@ -194,8 +194,8 @@ class NativeTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def test_all_operations_refuse_without_mutation(self):
-        commands = [[], ["init"], ["create"], ["list"], ["relays"], ["open", "box"],
-                    ["config", "box"], ["conversations", "box"], ["copy", "a", "b", "id"],
+        commands = [[], ["relays"], ["open", "box"],
+                    ["conversations", "box"], ["copy", "a", "b", "id"],
                     ["auth", "refresh", "box"], ["stop", "box"], ["delete", "box"], ["doctor"]]
         for argv in commands:
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:

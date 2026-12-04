@@ -1,9 +1,13 @@
-"""Public entry point. Incomplete operations never launch or mutate state."""
+"""Public entry point. Incomplete identities cannot launch."""
 
 import argparse
+import os
 import sys
 
 from . import __version__
+from .config import ConfigError
+from .native import NativeError
+from .state import StateError
 
 
 class Parser(argparse.ArgumentParser):
@@ -16,13 +20,18 @@ def parser():
     cli = Parser(prog="agy-box-cli", description="Manage persistent Antigravity CLI identities.")
     cli.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = cli.add_subparsers(dest="command")
-    for name, description in (
-        ("init", "Initialize infrastructure"),
-        ("create", "Create a box"),
-        ("list", "List boxes"),
-        ("relays", "List supported exit relays"),
-    ):
-        commands.add_parser(name, help=description)
+    init = commands.add_parser("init", help="Initialize infrastructure")
+    init.add_argument("--operator", help="Designated local administrator account")
+    init.add_argument("--workspace", default="/srv/projects")
+    init.add_argument("--approve-workspace", action="store_true",
+                      help="Approve permission changes to the selected workspace root")
+    init.add_argument("--repair-existing", action="store_true",
+                      help="Also repair existing entries within that approved tree")
+    create = commands.add_parser("create", help="Create a box identity")
+    for option in ("name", "color", "relay", "workdir", "resume"):
+        create.add_argument("--" + option)
+    commands.add_parser("list", help="List boxes")
+    commands.add_parser("relays", help="List supported exit relays")
     for name, description in (
         ("open", "Open a box terminal"),
         ("config", "Configure a box"),
@@ -32,6 +41,9 @@ def parser():
     ):
         command = commands.add_parser(name, help=description)
         command.add_argument("box", metavar="BOX")
+        if name == "config":
+            for option in ("name", "color", "relay", "workdir"):
+                command.add_argument("--" + option)
     copy = commands.add_parser("copy", help="Transfer an individual conversation")
     copy.add_argument("src", metavar="SRC")
     copy.add_argument("dst", metavar="DST")
@@ -50,7 +62,42 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.command is None:
         cli.print_help()
-    # This gate must remain until the corresponding production path is safe.
+    try:
+        if args.command in ("init", "create", "list", "config"):
+            from . import management
+            if args.command == "init":
+                operator = args.operator or os.environ.get("SUDO_USER")
+                if not operator:
+                    raise ConfigError("Specify --operator for identity initialization")
+                management.initialize(operator, args.workspace, args.approve_workspace,
+                                      args.repair_existing)
+                print("Identity foundation initialized; VPN and execution remain unavailable.")
+                return 0
+            if args.command == "create":
+                if args.resume is None and sys.stdin.isatty():
+                    for field in ("name", "color", "relay"):
+                        if getattr(args, field) is None:
+                            setattr(args, field, input(field + ": ").strip())
+                box = management.create(args.name, args.color, args.relay, args.workdir, args.resume)
+                print(f"{box.id}: identity provisioned; box creation incomplete, launch unavailable.")
+                return 3
+            if args.command == "config":
+                box = management.configure(args.box, name=args.name, color=args.color,
+                                           relay=args.relay, workdir=args.workdir)
+                print(f"{box.id}\t{box.name}\t{box.color}\t{box.relay}\t{box.workdir}")
+                return 0
+            print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tPROVISIONING")
+            for box, state in management.list_boxes():
+                print(f"{box.id}\t{box.name}\t{box.relay}\tERROR\tUNVERIFIED\t-\t{state}")
+            return 0
+    except (ConfigError, StateError, NativeError, OSError) as error:
+        print("agy-box-cli: " + (str(error) if not isinstance(error, OSError)
+                                  else "Protected state or native account resources unavailable"),
+              file=sys.stderr)
+        return 3
+    except (EOFError, KeyboardInterrupt):
+        print("agy-box-cli: interrupted; no usable box was launched", file=sys.stderr)
+        return 3
     print("agy-box-cli: operation unavailable in this development checkpoint; no changes made.",
           file=sys.stderr)
     return 3

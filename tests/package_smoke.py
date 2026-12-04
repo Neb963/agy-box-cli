@@ -73,7 +73,6 @@ def main():
                 (["--version"], 0, "agy-box-cli 0.1.0"),
                 (["--help"], 0, "Manage persistent"),
                 (["open", "synthetic"], 3, "no changes made"),
-                (["init"], 3, "no changes made"),
                 (["delete", "synthetic"], 3, "no changes made"),
                 (["open"], 2, "required"),
             ):
@@ -86,9 +85,9 @@ def main():
     with mutation_lock(timeout=5):
         with open_trusted_directory("/etc/agy-box-cli") as directory:
             atomic_write(directory, "config.toml",
-                         b'version = 1\noperator = "synthetic"\nworkspace_root = "/srv/projects"\n')
+                         b'version = 1\noperator = "synthetic"\noperator_uid = 1000\nworkspace_root = "/srv/projects"\nproject_gid = 999\n')
         try:
-            require(load_config() == Config("synthetic", "/srv/projects"),
+            require(load_config() == Config("synthetic", 1000, "/srv/projects", 999),
                     "Installed configuration roundtrip failed")
             require(stat.S_IMODE(CONFIG.stat().st_mode) == 0o600 and CONFIG.stat().st_uid == 0,
                     "Unsafe canonical configuration permissions")

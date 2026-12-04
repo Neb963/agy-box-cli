@@ -1,0 +1,247 @@
+"""Root-only P02 identity transactions, serialized by the global lock."""
+
+from dataclasses import replace
+import grp
+import os
+import pwd
+import secrets
+
+from .authorization import SUDO_DIR, SUDO_NAME, install_authorization, sudoers_rule
+from .config import (BOX_DIR, CONFIG_DIR, CONFIG_NAME, MAX_CONFIG_BYTES, PROJECT_GROUP,
+                     STATE_DIR, Box, BoxRequest, Config, ConfigError, InitRequest, encode_record,
+                     load_config, parse_record, validate_box_id, validate_operator)
+from .identity import (check_box_identity, lookup, operator_account,
+                       provision_project_group, reserve_box_identity, verify_project_group)
+from .state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
+                    read_private_file, remove_private_file)
+from .workspace import configure_workspace, preflight_workspace, verify_workdir
+
+INIT_PENDING = "init-pending.toml"
+CREATE_PREFIX = "create-"
+
+
+def _root():
+    if os.geteuid() != 0:
+        raise StateError("Run management commands with sudo")
+
+
+def _read(directory, name, kind, *, optional=False):
+    with open_trusted_directory(directory) as fd:
+        try:
+            data = read_private_file(fd, name, MAX_CONFIG_BYTES)
+        except FileNotFoundError:
+            if optional:
+                return None
+            raise StateError("Requested protected configuration is missing") from None
+    return parse_record(data, kind)
+
+
+def _write(directory, name, record):
+    with open_trusted_directory(directory) as fd:
+        atomic_write(fd, name, encode_record(record))
+
+
+def _remove(directory, name):
+    with open_trusted_directory(directory) as fd:
+        remove_private_file(fd, name)
+
+
+def _pending_name(box_id):
+    return CREATE_PREFIX + validate_box_id(box_id) + ".toml"
+
+
+def pending_create(box_id):
+    request = _read(STATE_DIR, _pending_name(box_id), BoxRequest, optional=True)
+    if request is not None and request.id != box_id:
+        raise StateError("Creation intent ID does not match its filename")
+    return request
+
+
+def load_box(box_id, *, optional=False):
+    box = _read(BOX_DIR, validate_box_id(box_id) + ".toml", Box, optional=optional)
+    if box is not None and box.id != box_id:
+        raise StateError("Box ID does not match its filename")
+    return box
+
+
+def _verify_operator_group(config):
+    operator = operator_account(config.operator, config.operator_uid)
+    group = verify_project_group(config.project_gid)
+    if config.operator not in group.gr_mem:
+        raise StateError("Operator collaboration-group membership is missing")
+    return operator
+
+
+def _verify_authorization(config):
+    with open_trusted_directory(SUDO_DIR, private=False) as fd:
+        if read_private_file(fd, SUDO_NAME, MAX_CONFIG_BYTES, mode=0o440) != sudoers_rule(config.operator_uid):
+            raise StateError("Launcher authorization differs from canonical operator")
+
+
+def ensure_initialized():
+    if _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True) is not None:
+        raise StateError("Initialization incomplete; repeat the approved init command")
+    config = load_config()
+    _verify_operator_group(config)
+    _verify_authorization(config)
+    return config
+
+
+def initialize(operator_name, workspace, approved, repair_existing):
+    _root()
+    operator = operator_account(validate_operator(operator_name))
+    request = InitRequest(operator.pw_name, operator.pw_uid, workspace, approved, repair_existing)
+    with mutation_lock():
+        existing = _read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
+        pending = _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True)
+        if existing is not None and (
+            existing.operator, existing.operator_uid, existing.workspace_root
+        ) != (request.operator, request.operator_uid, request.workspace_root):
+            raise StateError("Already initialized with a different operator or workspace")
+        if pending is not None and pending != request:
+            raise StateError("Initialization incomplete; repeat the exact approved init command")
+        if existing is not None and pending is None and not repair_existing:
+            _verify_operator_group(existing)
+            _verify_authorization(existing)
+            verify_workdir(workspace, workspace)
+            return existing
+        if pending is None:
+            preflight_workspace(request, operator, existing.project_gid if existing else None)
+            if existing is None:
+                if lookup(grp.getgrnam, PROJECT_GROUP) is not None:
+                    raise StateError("Collaboration group already exists without an initialization record")
+                with open_trusted_directory(SUDO_DIR, private=False) as directory:
+                    try:
+                        read_private_file(directory, SUDO_NAME, MAX_CONFIG_BYTES, mode=0o440)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        raise StateError("Existing launcher authorization is not managed by this initialization")
+            _write(STATE_DIR, INIT_PENDING, request)
+        project_gid = (existing.project_gid if existing is not None
+                       else provision_project_group(operator))
+        config = Config(operator.pw_name, operator.pw_uid, workspace, project_gid)
+        _verify_operator_group(config)
+        configure_workspace(request, operator, project_gid, resumed=pending is not None)
+        install_authorization(config)
+        _write(CONFIG_DIR, CONFIG_NAME, config)
+        _remove(STATE_DIR, INIT_PENDING)
+        return config
+
+
+def _all_records():
+    with open_trusted_directory(BOX_DIR) as directory:
+        ids = sorted(name[:-5] for name in os.listdir(directory) if name.endswith(".toml"))
+    records = {validate_box_id(box_id): load_box(box_id) for box_id in ids}
+    with open_trusted_directory(STATE_DIR) as directory:
+        names = sorted(name for name in os.listdir(directory)
+                       if name.startswith(CREATE_PREFIX) and name.endswith(".toml"))
+    pending = {}
+    for name in names:
+        box_id = validate_box_id(name[len(CREATE_PREFIX):-5])
+        pending[box_id] = pending_create(box_id)
+    return records, pending
+
+
+def _unique(request, records, pending):
+    for box in (*records.values(), *pending.values()):
+        if box.id != request.id:
+            if box.name.casefold() == request.name.casefold():
+                raise StateError("Box display name is already assigned")
+            if box.relay == request.relay:
+                raise StateError("Relay identifier is already assigned")
+
+
+def _resolve(reference, records, pending):
+    if reference in records or reference in pending:
+        return reference
+    matches = {box.id for box in (*records.values(), *pending.values())
+               if box.name.casefold() == reference.casefold()}
+    if len(matches) != 1:
+        raise StateError("Unknown or ambiguous box name/ID")
+    return matches.pop()
+
+
+def create(name=None, color=None, relay=None, workdir=None, resume=None):
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        records, pending = _all_records()
+        if resume is not None:
+            box_id = validate_box_id(resume)
+            if any(value is not None for value in (name, color, relay, workdir)):
+                raise ConfigError("--resume cannot be combined with creation fields")
+            request = pending.get(box_id)
+            if request is None:
+                raise StateError("No recoverable creation intent for that ID")
+        else:
+            if None in (name, color, relay):
+                raise ConfigError("Create requires --name, --color and --relay")
+            box_id = secrets.token_hex(8)
+            request = BoxRequest(box_id, name, color, relay, workdir or config.workspace_root)
+            if (box_id in records or box_id in pending
+                    or lookup(pwd.getpwnam, request.account) is not None
+                    or lookup(grp.getgrnam, request.account) is not None
+                    or os.path.lexists(request.home)):
+                raise StateError("Identity collision; retry creation")
+        verify_workdir(config.workspace_root, request.workdir)
+        _unique(request, records, pending)
+        if resume is None:
+            _write(STATE_DIR, _pending_name(box_id), request)
+        try:
+            if box_id in records:
+                box = check_box_identity(request, config.project_gid)
+                if records[box_id] != box:
+                    raise StateError("Published identity differs from recoverable creation intent")
+            else:
+                box = reserve_box_identity(request, config.project_gid)
+                _write(BOX_DIR, box_id + ".toml", box)
+            _remove(STATE_DIR, _pending_name(box_id))
+        except (OSError, ValueError, RuntimeError) as error:
+            # No destructive rollback or reuse of partly allocated numeric IDs.
+            # The protected intent precedes all external changes.
+            raise StateError(f"Creation incomplete; run create --resume {box_id} after resolving: "
+                             + (str(error) if not isinstance(error, OSError)
+                                else "protected filesystem or native account failure")) from None
+        return box
+
+
+def configure(reference, *, name=None, color=None, relay=None, workdir=None):
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        records, pending = _all_records()
+        box_id = _resolve(reference, records, pending)
+        if box_id in pending:
+            raise StateError("Resume incomplete creation before editing box metadata")
+        box = records[box_id]
+        if check_box_identity(box, config.project_gid) != box:
+            raise StateError("Box identity differs from canonical configuration")
+        changes = {key: value for key, value in
+                   (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
+                   if value is not None}
+        updated = replace(box, **changes)
+        verify_workdir(config.workspace_root, updated.workdir)
+        _unique(updated, records, pending)
+        if updated != box:
+            _write(BOX_DIR, box_id + ".toml", updated)
+        return updated
+
+
+def list_boxes():
+    _root()
+    with mutation_lock():
+        config = ensure_initialized()
+        records, pending = _all_records()
+        result = []
+        for box_id in sorted(records.keys() | pending.keys()):
+            if box_id in pending:
+                result.append((pending[box_id], "CREATING"))
+                continue
+            box = records[box_id]
+            try:
+                verified = check_box_identity(box, config.project_gid) == box
+            except (OSError, ValueError, RuntimeError):
+                verified = False
+            result.append((box, "IDENTITY_READY" if verified else "IDENTITY_ERROR"))
+        return result

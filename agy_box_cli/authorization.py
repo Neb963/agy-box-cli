@@ -1,0 +1,83 @@
+"""One fixed root launcher and exact operator-only sudo authorization."""
+
+import os
+import sys
+
+from .config import CONFIG_DIR, MAX_CONFIG_BYTES, load_config, validate_box_id, ConfigError
+from .identity import operator_account
+from .native import NativeError, Tool, run_tool
+from .state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
+                    read_private_file, remove_private_file)
+
+LAUNCHER = "/usr/libexec/agy-box-cli-launch"
+SUDO_DIR = "/etc/sudoers.d"
+SUDO_NAME = "agy-box-cli"
+
+
+def sudoers_rule(uid):
+    if type(uid) is not int or not 1 <= uid <= 4294967294:
+        raise StateError("Invalid designated operator UID")
+    return (f"#{uid} ALL=(root) NOPASSWD: NOSETENV: "
+            f"{LAUNCHER} ^open [0-9a-f]{{16}}$\n").encode("ascii")
+
+
+def install_authorization(config):
+    expected = sudoers_rule(config.operator_uid)
+    with open_trusted_directory(CONFIG_DIR) as private:
+        stage = ".sudoers-check"
+        atomic_write(private, stage, expected, mode=0o440)
+        try:
+            run_tool(Tool.VISUDO, ("-c", "-f", CONFIG_DIR + "/" + stage))
+            with open_trusted_directory(SUDO_DIR, private=False) as directory:
+                try:
+                    current = read_private_file(directory, SUDO_NAME, MAX_CONFIG_BYTES, mode=0o440)
+                except FileNotFoundError:
+                    current = None
+                if current is not None and current != expected:
+                    raise StateError("Refusing to overwrite an unexpected sudoers policy")
+                if current is None:
+                    atomic_write(directory, SUDO_NAME, expected, mode=0o440)
+                try:
+                    run_tool(Tool.VISUDO, ("-c",))
+                except BaseException:
+                    if current is None:
+                        remove_private_file(directory, SUDO_NAME, mode=0o440)
+                    raise
+        finally:
+            remove_private_file(private, stage, mode=0o440)
+
+
+def validate_launch(argv, environ, config, euid):
+    if euid != 0:
+        raise StateError("Launcher must be invoked via authorized sudo")
+    if len(argv) != 2 or argv[0] != "open":
+        raise StateError("Launcher accepts only open and one immutable box ID")
+    box_id = validate_box_id(argv[1])
+    if (environ.get("SUDO_UID") != str(config.operator_uid)
+            or environ.get("SUDO_USER") != config.operator):
+        raise StateError("Launcher caller is not the designated operator")
+    operator_account(config.operator, config.operator_uid)
+    return box_id
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        if os.geteuid() != 0:
+            raise StateError("Launcher must be invoked via authorized sudo")
+        if len(argv) != 2 or argv[0] != "open":
+            raise StateError("Launcher accepts only open and one immutable box ID")
+        validate_box_id(argv[1])
+        with mutation_lock():
+            from .management import load_box, pending_create, ensure_initialized
+            config = ensure_initialized()
+            box_id = validate_launch(argv, os.environ, config, os.geteuid())
+            if pending_create(box_id) is not None:
+                raise StateError("Box creation is incomplete")
+            load_box(box_id)
+            # P05 and later phases must implement and verify the actual boundary.
+            raise StateError("Box launch unavailable: execution boundary is not implemented")
+    except (StateError, ConfigError, NativeError, OSError) as error:
+        print("agy-box-cli-launch: " + (str(error) if not isinstance(error, OSError)
+                                        else "Protected state unavailable"), file=sys.stderr)
+        return 3

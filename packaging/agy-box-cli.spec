@@ -12,6 +12,9 @@ BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.11
 Requires:       systemd
+Requires:       shadow-utils
+Requires:       acl
+Requires:       sudo
 Requires(post): systemd
 
 %description
@@ -27,6 +30,7 @@ This development build refuses operations until their implementation is safe.
 %install
 install -d %{buildroot}%{_bindir} %{buildroot}%{python3_sitelib}/agy_box_cli
 install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
+install -D -m 0755 bin/agy-box-cli-launch %{buildroot}%{_libexecdir}/agy-box-cli-launch
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
 install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
@@ -38,6 +42,7 @@ install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/ag
 %files
 %doc README.md
 %{_bindir}/agy-box-cli
+%{_libexecdir}/agy-box-cli-launch
 %{python3_sitelib}/agy_box_cli/
 %dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli
 %dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli/boxes

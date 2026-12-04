@@ -47,7 +47,8 @@ def command(*args, code=0, contains=None, **who):
     check(result.returncode == code,
           f"CLI {args[0]} returned {result.returncode}: {result.stderr[-600:]!r}")
     if contains is not None:
-        check(contains.encode() in result.stdout + result.stderr, "Incorrect command result")
+        check(contains.encode() in result.stdout + result.stderr,
+              f"Expected {contains!r} in synthetic CLI response: {(result.stdout + result.stderr)[-600:]!r}")
     return result
 
 

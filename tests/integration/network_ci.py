@@ -408,6 +408,9 @@ def p04(directory, a_user, b_user):
         check(activation._runtime(BOX_B).gate_mode == "online", "Slow exit affected healthy box")
     finally:
         marker.unlink()
+        trace = directory / "delay-observed"
+        print("Synthetic delay receive/send observations:",
+              trace.read_text().splitlines()[-30:] if trace.exists() else [], flush=True)
     print("PASS: delayed authenticated DoT verified without relaxing gate or changing other exit", flush=True)
     # A fixture-only UID-specific rejection distinguishes an actual application
     # path probe from a resolver-identity-only false positive. No manager rule

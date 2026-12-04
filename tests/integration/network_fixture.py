@@ -66,7 +66,12 @@ class TLSService(Server):
         client, address = super().get_request()
         client.settimeout(8)
         try:
-            return self.context.wrap_socket(client, server_side=True), address
+            secured = self.context.wrap_socket(client, server_side=True)
+            # DoT query delay must not be confused with the synthetic
+            # server's idle socket deadline (handshake is still bounded).
+            if self.server_address[1] == 853:
+                secured.settimeout(45)
+            return secured, address
         except (OSError, ssl.SSLError):
             client.close()
             raise
@@ -92,7 +97,10 @@ class Dot(socketserver.BaseRequestHandler):
                 question = query[12:end+4]
                 name = ".".join(labels).lower()
                 delay = self.server.directory / "p17-dns-delay"
-                if self.client_address[0] == EXITS["10.64.0.2"] and delay.is_file():
+                delayed = self.client_address[0] == EXITS["10.64.0.2"] and delay.is_file()
+                if delayed:
+                    with open(self.server.directory / "delay-observed", "a", encoding="ascii") as trace:
+                        trace.write(f"{time.monotonic():.3f} receive {name} {qtype}\n")
                     time.sleep(float(delay.read_text()))
                 with open(self.server.directory / "dns-observed", "a", encoding="ascii") as log:
                     log.write(f"{self.client_address[0]} {name} {qtype}\n")
@@ -100,6 +108,9 @@ class Dot(socketserver.BaseRequestHandler):
                           + socket.inet_aton(TARGET)) if (qtype, qclass) == (1, 1) else b""
                 reply = query[:2] + struct.pack("!HHHHH", 0x8180, 1, bool(answer), 0, 0) + question + answer
                 self.request.sendall(struct.pack("!H", len(reply)) + reply)
+                if delayed:
+                    with open(self.server.directory / "delay-observed", "a", encoding="ascii") as trace:
+                        trace.write(f"{time.monotonic():.3f} sent {name} {qtype}\n")
         except (OSError, EOFError, IndexError, UnicodeError, struct.error):
             return
 
@@ -268,12 +279,16 @@ class Socks(socketserver.BaseRequestHandler):
                 return
             with socket.create_connection((host, port), timeout=12,
                                           source_address=(EXITS[endpoint], 0)) as remote:
-                remote.settimeout(12)
+                # The fixture must not truncate a production-bounded DoT
+                # transaction with its shorter generic transport timeout.
+                remote.settimeout(45 if port == 853 else 12)
+                if port == 853:
+                    client.settimeout(45)
                 client.sendall(b"\x05\x00\x00\x01" + b"\x00" * 6)
                 forward = threading.Thread(target=pump, args=(client, remote), daemon=True)
                 forward.start()
                 pump(remote, client)
-                forward.join(timeout=13)
+                forward.join(timeout=46 if port == 853 else 13)
         except (OSError, EOFError):
             return
 

@@ -396,6 +396,56 @@ with (root/'browser-ci.log').open('wb') as log:
     return hashlib.sha256(b"P07-disposable-unlock:" + box.account.encode()).hexdigest()
 
 
+def browser_diagnostics(box, log):
+    """Report only fixed native failure categories, source locations and state."""
+    if log.exists():
+        for line in log.read_text(errors="replace").splitlines()[-100:]:
+            if line.startswith(("Chromium: checking native key provider;", "Chromium: native libsecret backend confirmed.",
+                                "chromium: Chromium exited before confirming its secure backend (status ")):
+                if re.fullmatch(r"chromium: Chromium exited before confirming its secure backend \(status -?\d+\)", line):
+                    print(line, flush=True)
+                elif line.startswith("Chromium:"):
+                    print(line, flush=True)
+            match = re.search(r"(?:ERROR|FATAL|WARNING):(?:[\w./-]+/)?([\w.-]+\.(?:cc|c|h)):(\d+)\]", line)
+            if match:
+                print("Native Chromium source:", match.group(1), match.group(2), flush=True)
+            for needle, label in (
+                ("profile appears to be in use", "profile-in-use"),
+                ("processsingleton", "singleton"),
+                ("singletonlock", "singleton-lock"),
+                ("permission denied", "permission-denied"),
+                ("operation not permitted", "operation-not-permitted"),
+                ("sandbox", "sandbox"),
+                ("failed to connect to wayland", "wayland-connection"),
+                ("ozone_platform", "ozone-platform"),
+                ("no space left", "filesystem-full"),
+                ("read-only file system", "filesystem-read-only"),
+                ("failed to move to new namespace", "namespace"),
+                ("fatal", "fatal"),
+            ):
+                if needle in line.lower():
+                    print("Native Chromium diagnostic:", label, flush=True)
+    profile = Path(box.home) / ".config/chromium"
+    lock = profile / "SingletonLock"
+    if lock.is_symlink():
+        target = os.readlink(lock)
+        hostname, _, pid = target.rpartition("-")
+        print("Native singleton state:",
+              "same-host" if hostname == socket.gethostname() else "other-host",
+              "pid-exists" if pid.isdecimal() and Path("/proc", pid).exists() else "pid-absent",
+              flush=True)
+    else:
+        print("Native singleton state: absent" if not lock.exists() else "unexpected-type", flush=True)
+    # AVC diagnostics are metadata only; never print paths or audit arguments.
+    audit = subprocess.run(["journalctl", "-k", "-b", "--no-pager", "-g", "avc:.*denied", "-n", "30"],
+                           capture_output=True, text=True, timeout=10)
+    for line in audit.stdout.splitlines():
+        fields = re.findall(r'\b(?:scontext|tcontext|tclass)=[\w:.,-]+', line)
+        permission = re.search(r'avc:\s+denied\s+\{([\w ]+)\}', line)
+        if permission and fields:
+            print("SELinux denial:", permission.group(1).strip(), *fields, flush=True)
+
+
 def finish_browser(box, password, who, page):
     time.sleep(1)
     send_input(who, "hex " + password + "\ntap 28\n")
@@ -413,7 +463,7 @@ def finish_browser(box, password, who, page):
             check(COOKIE + "=" + box.account in runtime_file(box, marker).read_text(),
                   "Chromium did not decrypt and return its persisted cookie")
     except BaseException:
-        if log.exists(): print("Sanitized browser status:", log.read_text(errors="replace")[-1000:], flush=True)
+        browser_diagnostics(box, log)
         raise
     print("PASS: actual GCR prompt, private libsecret backend, Chromium sandbox and loopback", page, flush=True)
 
@@ -523,7 +573,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         marker = Path("/var/lib/agy-box-cli-ci-desktop-reboot")
         with marker.open("x", encoding="ascii") as out:
             os.fchmod(out.fileno(), 0o600)
-            out.write(Path("/proc/sys/kernel/random/boot_id").read_text().strip() + "\n" + a.id + "\n")
+            out.write(Path("/proc/sys/kernel/random/boot_id").read_text().strip() + "\n" + a.id + "\n" + socket.gethostname() + "\n")
             out.flush()
             os.fsync(out.fileno())
     finally:
@@ -540,7 +590,8 @@ def reboot():
     check(os.environ.get("AGY_BOX_DESKTOP_CI") == "1" and os.geteuid() == 0,
           "Disposable desktop guest only")
     marker = Path("/var/lib/agy-box-cli-ci-desktop-reboot")
-    prior_boot, box_id = marker.read_text().splitlines()
+    prior_boot, box_id, prior_hostname = marker.read_text().splitlines()
+    print("Guest hostname after reboot:", "unchanged" if socket.gethostname() == prior_hostname else "changed", flush=True)
     check(Path("/proc/sys/kernel/random/boot_id").read_text().strip() != prior_boot,
           "Guest kernel boot ID did not change")
     cfg = management.load_config()
@@ -575,6 +626,7 @@ def reboot():
                            timeout=30, **who)
             session = Session(box, cfg)
             before = len((directory / "https-observed").read_text().splitlines())
+            browser_diagnostics(box, runtime_file(box, "browser-ci.log"))
             password = launch_browser(session, box, "read", user.pw_uid)
             finish_browser(box, password, who, "read")
             verify_browser_exit(box, directory, fixture.EXIT_C, before)

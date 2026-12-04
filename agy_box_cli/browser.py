@@ -211,7 +211,7 @@ def _observe(process, provider, result):
                 raise StateError("Chromium did not confirm the native libsecret backend")
         time.sleep(0.25)
     if not verified:
-        raise StateError("Chromium exited before confirming its secure backend")
+        raise StateError(f"Chromium exited before confirming its secure backend (status {process.returncode})")
     return process.wait()
 
 
@@ -227,9 +227,11 @@ def _start_native(args, env, provider):
             json.dump(trace_configuration(result), stream)
         native = (args[0], "--trace-config-file=" + str(config),
                   "--trace-startup-format=json", *args[1:])
+        # Native error output goes directly to the calling terminal, never
+        # through a manager log or credential-aware parser.
         print("Chromium: checking native key provider; wait for confirmation before entering credentials.", flush=True)
         with subprocess.Popen(native, env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=None,
                               close_fds=True, umask=0o077) as process:
             try:
                 return _observe(process, provider, result)

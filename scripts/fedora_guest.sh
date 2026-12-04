@@ -197,9 +197,10 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
     export AGY_BOX_MULLVAD_CI=1
   fi
   if [[ $3 == desktop ]]; then
-    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin-wayland qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard
     export AGY_BOX_DESKTOP_CI=1
-    rpm -q kwin-wayland weston konsole chromium waypipe
+    rpm -q kwin weston konsole chromium waypipe
+    test -x /usr/bin/kwin_wayland
   fi
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py

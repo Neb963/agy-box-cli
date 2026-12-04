@@ -8,4 +8,4 @@
 - [x] Add real Fedora desktop integration fixture and guest dispatch (virtual KWin, native Waypipe probe, authorized test-only input, nested Weston, native XDG/Konsole, GCR, Chromium sandbox/cookies/loopback, restart).
 - [ ] Execute exact-SHA F/L/U/V; inspect actual results, fix failures and record evidence. Native clipboard assertion added. Reboot qualification still requires an explicit continuation assertion.
 
-Next: inspect push CI and Fedora desktop run 47332264483 (initial candidate 850dfb1), then dispatch and verify this corrected candidate. Do not close P09 until every required assertion passes. Remove temporary dispatch workflow after guest evidence is recorded.
+Next: inspect push CI and new Fedora desktop run. CI 65 passed F/L/U on 850dfb1; V run 47332264483 failed before desktop assertions because Fedora's installed package is kwin rather than kwin-wayland. Corrected exact package/binary check; no desktop pass claimed. Do not close P09 until every required assertion passes. Remove temporary dispatch workflow after guest evidence is recorded.

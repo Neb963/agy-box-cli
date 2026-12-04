@@ -13,7 +13,8 @@ def main():
     if os.environ.get("AGY_BOX_CI") != "1" or os.geteuid() != 0:
         raise SystemExit("Disposable CI only")
     for tool in (Tool.IP, Tool.WG, Tool.NFT, Tool.CONNTRACK, Tool.REDSOCKS, Tool.SYSCTL,
-                 Tool.SYSTEMCTL, Tool.SYSTEMD_RUN, Tool.UNBOUND, Tool.UNBOUND_CHECKCONF, Tool.SS):
+                 Tool.SYSTEMCTL, Tool.SYSTEMD_RUN, Tool.UNBOUND, Tool.UNBOUND_CHECKCONF, Tool.SS,
+                 Tool.DBUS_DAEMON, Tool.BUSCTL, Tool.KEYRING, Tool.GCR_PROMPTER, Tool.SECRET_TOOL):
         path = Path(tool.value)
         if not path.is_file() or not os.access(path, os.X_OK):
             raise AssertionError(f"Native executable missing: {tool.name} {tool.value}")

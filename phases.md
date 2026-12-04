@@ -67,8 +67,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P07 — Private credential environment
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P06 F/L/U/V closed. Native private D-Bus and GNOME Keyring units, restricted prompt activation, explicit local collection readiness/status and owned lifecycle integrated. Real storage and failure tests pending.
 
 - [ ] Private D-Bus, Secret Service provider, persistent collection, unlock/prompt integration hooks, secure storage failure behavior and runtime lifecycle. No Google state management.
 

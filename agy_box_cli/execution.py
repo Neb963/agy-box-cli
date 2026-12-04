@@ -10,7 +10,7 @@ import sys
 import syslog
 import time
 
-from . import activation, gate, gateway, host_guard, management, runtime
+from . import activation, credentials, gate, gateway, host_guard, management, runtime
 from .config import STATE_DIR, SUBID_COUNT, validate_box_id
 from .identity import check_box_identity
 from .native import NativeError, Tool, run_tool
@@ -88,11 +88,15 @@ def _info(unit):
 def _owned(box, unit, info):
     if info["LoadState"] == "not-found":
         return False
-    match = re.fullmatch(r"agy-box-cli-shell-" + box.id + r"-([0-9a-f]{16})\.service", unit)
-    if match is None:
-        raise StateError("Unexpected execution unit name")
-    intent = Intent(box.id, match[1])
-    if (info.get("Transient") != "yes" or info.get("Description") != description(intent)
+    kind = credentials.kind_for(box, unit)
+    if kind is not None:
+        expected = credentials.description(box.id, kind)
+    else:
+        match = re.fullmatch(r"agy-box-cli-shell-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+        if match is None:
+            raise StateError("Unexpected execution unit name")
+        expected = description(Intent(box.id, match[1]))
+    if (info.get("Transient") != "yes" or info.get("Description") != expected
             or info.get("User") != str(box.uid) or info.get("Group") != str(box.gid)
             or info.get("Slice") != slice_name(box.id)
             or info.get("NetworkNamespacePath") != gateway.NETNS_DIR + "/agy-box-cli-" + box.id
@@ -104,7 +108,8 @@ def _owned(box, unit, info):
 def units(box):
     pattern = "agy-box-cli-shell-" + box.id + "-*.service"
     result = run_tool(Tool.SYSTEMCTL, ("list-units", "--all", "--type=service", "--plain",
-                      "--no-legend", "--no-pager", pattern))
+                      "--no-legend", "--no-pager", pattern,
+                      *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
     owned = []
     for line in result.decode().splitlines():
         if not line.strip():
@@ -161,6 +166,8 @@ def lifecycle(box):
             return "STARTING"
         owned = units(box)
         verify_processes(box, owned)
+        if owned and credentials.status(box, owned) != "READY":
+            return "ERROR"
         if any(info.get("ActiveState") == "failed" for _, info in owned):
             return "ERROR"
         return "RUNNING" if any(info.get("ActiveState") in ("active", "activating", "deactivating")
@@ -178,10 +185,10 @@ def clean_environment(box, term="xterm-256color"):
             "LANG": "C.UTF-8", "TERM": term, "XDG_RUNTIME_DIR": f"/run/user/{box.uid}",
             "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
             "XDG_DATA_HOME": home + "/.local/share", "XDG_STATE_HOME": home + "/.local/state",
-            "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true", **credentials.environment(box.uid)}
 
 
-def shell_arguments(box, record, intent, term):
+def shell_arguments(box, record, intent, term, credential_pids):
     environment = clean_environment(box, term)
     return (Tool.SYSTEMD_RUN.value, "--pty", "--wait", "--collect",
             "--unit=" + unit_name(intent), "--description=" + description(intent),
@@ -196,7 +203,8 @@ def shell_arguments(box, record, intent, term):
             + intent.id + " " + intent.nonce,
             *runtime.mount_properties(box),
             "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
-            "/bin/bash", "--noprofile", "--norc", "-i")
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.credentials", "shell",
+            *(str(pid) for pid in credential_pids))
 
 
 def check_start(intent):
@@ -265,8 +273,9 @@ def launch_locked(box, config, term):
             raise StateError("Missing owned gateway")
         gateway._verify_gateway(owner)
         gate.verify(record)
+        credential_pids = credentials.ensure(box, record, intent, owned)
         print(f"{box.name}: {observation.state} ({observation.detail})", flush=True)
-        args = shell_arguments(box, record, intent, term)
+        args = shell_arguments(box, record, intent, term, credential_pids)
         proc = subprocess.Popen(args, cwd="/", close_fds=True,
                                 env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8",
                                      "TERM": clean_environment(box, term)["TERM"]})

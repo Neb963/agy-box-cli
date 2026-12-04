@@ -1,7 +1,10 @@
 # Current work
 
-**Active phase:** none.
+**Active phase:** P07 — Private credential environment.
 
-P06 — Desktop Mullvad coexistence COMPLETE. Exact tested code `84b55ce23bbb2adea57ccd9aee98570e8b0c451a`: [CI 51](https://github.com/Neb963/agy-box-cli/actions/runs/47266727780) all F/L/U passed (41 fast tests); [V 11](https://github.com/Neb963/agy-box-cli/actions/runs/47266727617) combined network/DNS/execution/coexistence on SELinux-enforcing Fedora 43 passed, including actual signed official Mullvad 2026.6 disconnected/lockdown/disconnected, ordinary host denial and independent encrypted transport. Manual guest dispatch restored; [cleanup CI 52](https://github.com/Neb963/agy-box-cli/actions/runs/47267371270) all four jobs passed on `af1938026a5d2b4efcd0b6713fd6044dd5057416`. Operator-only authenticated Mullvad/provider acceptance deferred to final qualification as recorded in phases.md.
+- [ ] One private D-Bus and native Secret Service per active box; all units and activations in existing network/mount/cgroup boundary; shared across tabs.
+- [ ] Native encrypted persistent collection with normal unlock; no automatic password, no secret inspection/storage by manager. Restricted GCR prompt activation and Wayland environment hook; explicit unavailable/locked/uninitialized status.
+- [ ] Real independent synthetic storage, cross-box/host bus denial, locked/missing provider refusal, stop/restart/unlock/persistence, lifecycle cleanup; F/L/U.
+- [ ] P09 retains mandatory actual Fedora guest and GUI prompting/browser integration.
 
-**Next eligible phase:** P07 — Private credential environment. Start only on subsequent operator instruction. Read AGENTS.md, SPEC.md, phases.md, this file and ci-guidelines.md first. No intermediate RPM installation on the operator workstation.
+Initial implementation uses two owned transient services, fixed private session config and only the two packaged GCR activation names; shell checks actual private bus socket peer and Secret Service PID, reports collection metadata, and does not launch if backend unavailable. No root keyring reads, Google state changes or unlock password. Next: inspect service startup and actual native test evidence, add storage/restart/failure tests and U native provider fixture; fix failures before closure.

@@ -228,7 +228,9 @@ assert os.environ['HOME'] == {box.home!r} and os.environ['USER'] == {box.account
 assert os.environ['XDG_RUNTIME_DIR'] == '/run/user/{box.uid}'
 assert os.environ['AGY_CLI_DISABLE_AUTO_UPDATE'] == 'true'
 assert os.environ['PATH'].startswith('/usr/local/bin:')
-assert not any(k in os.environ for k in ('HTTP_PROXY','SSH_AUTH_SOCK','DISPLAY','GITHUB_TOKEN','DBUS_SESSION_BUS_ADDRESS'))
+assert not any(k in os.environ for k in ('HTTP_PROXY','SSH_AUTH_SOCK','DISPLAY','GITHUB_TOKEN'))
+assert os.environ['DBUS_SESSION_BUS_ADDRESS'] == 'unix:path=/run/user/{box.uid}/bus'
+assert os.environ['GNOME_KEYRING_CONTROL'] == '/run/user/{box.uid}/keyring'
 assert stat.S_IMODE(os.stat(os.environ['XDG_RUNTIME_DIR']).st_mode) == 0o700
 assert os.stat(os.environ['XDG_RUNTIME_DIR']).st_uid == {box.uid}
 assert Path('/etc/resolv.conf').read_text().splitlines()[0] == 'nameserver 127.0.0.1'
@@ -461,7 +463,8 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
                 continue
             connection.close()
             raise AssertionError("Independent host IPC listener accepted a box connection")
-        check(len(execution.units(a)) == 2 and len(execution.units(b)) == 1, "Expected independent shell services")
+        check(len(execution.units(a)) == 4 and len(execution.units(b)) == 3,
+              "Expected independent shell services and one bus/keyring pair per box")
         with mutation_lock(timeout=1):
             pass
         print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)

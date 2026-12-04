@@ -28,6 +28,11 @@ class Tool(Enum):
     SYSCTL = "/usr/sbin/sysctl"
     SYSTEMCTL = "/usr/bin/systemctl"
     SYSTEMD_RUN = "/usr/bin/systemd-run"
+    DBUS_DAEMON = "/usr/bin/dbus-daemon"
+    BUSCTL = "/usr/bin/busctl"
+    KEYRING = "/usr/bin/gnome-keyring-daemon"
+    GCR_PROMPTER = "/usr/libexec/gcr-prompter"
+    SECRET_TOOL = "/usr/bin/secret-tool"
 
 
 def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None, allow_missing_unit=False):

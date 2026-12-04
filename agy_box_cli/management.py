@@ -327,7 +327,12 @@ def diagnose(reference=None):
             from .execution import lifecycle, excluded
             state = lifecycle(box)
             observed = status(box, fresh=None if excluded(box.id) else check(box))
-            result.append((box, (state, *observed[1:])))
+            from . import credentials, execution
+            try:
+                credential_state = credentials.status(box, execution.units(box)) if execution.host_guard.running_systemd() else "STOPPED"
+            except (StateError, OSError, RuntimeError, ValueError):
+                credential_state = "UNAVAILABLE"
+            result.append((box, (state, *observed[1:-1], credential_state, observed[-1])))
         return result
 
 

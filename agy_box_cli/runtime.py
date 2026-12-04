@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 
+from . import credentials
 from .config import RUNTIME_DIR, MAX_CONFIG_BYTES, validate_box_id
 from .resolver import RESOLV, NSS
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file
@@ -78,7 +79,23 @@ def prepare(box):
                 finally:
                     os.close(systemd)
                 os.close(_directory(run, "lock", 0o1777))
-                if set(os.listdir(run)) != {"user", "systemd", "lock"}:
+                private_bus = _directory(run, credentials.DIRECTORY, 0o755)
+                try:
+                    _fixed_file(private_bus, "session.conf", credentials.bus_configuration(box))
+                    services = _directory(private_bus, "services", 0o755)
+                    try:
+                        expected = {name + ".service" for name in credentials.PROMPTERS}
+                        for name in credentials.PROMPTERS:
+                            _fixed_file(services, name + ".service", credentials.prompt_service(name))
+                        if set(os.listdir(services)) != expected:
+                            raise StateError("Unexpected private bus activation service")
+                    finally:
+                        os.close(services)
+                    if set(os.listdir(private_bus)) != {"session.conf", "services"}:
+                        raise StateError("Unexpected private bus configuration")
+                finally:
+                    os.close(private_bus)
+                if set(os.listdir(run)) != {"user", "systemd", "lock", credentials.DIRECTORY}:
                     raise StateError("Unexpected private /run contents")
             finally:
                 os.close(run)

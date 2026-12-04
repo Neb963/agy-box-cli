@@ -140,7 +140,7 @@ def main(argv=None):
                 print("Owned execution and network runtime stopped.")
                 return 0
             if args.command == "doctor":
-                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDETAIL")
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tCREDENTIALS\tDETAIL")
                 for box, status in management.diagnose(args.box):
                     print("\t".join((box.id, box.relay, *status)))
                 return 0

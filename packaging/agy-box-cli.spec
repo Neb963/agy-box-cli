@@ -25,6 +25,10 @@ Requires:       redsocks
 Requires:       unbound
 Requires:       ca-certificates
 Requires:       procps-ng
+Requires:       dbus-daemon
+Requires:       gnome-keyring
+Requires:       gcr3
+Requires:       libsecret
 Requires(post): systemd
 
 %description

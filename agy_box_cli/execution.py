@@ -225,11 +225,14 @@ def activate_locked(box, owned):
     """Exclude running ordinary workloads during trusted re-verification."""
     frozen = any(info.get("ActiveState") in ("active", "activating", "deactivating")
                  for _, info in owned)
-    if frozen:
-        run_tool(Tool.SYSTEMCTL, ("freeze", slice_name(box.id)), timeout=20)
-        if _info(slice_name(box.id)).get("FreezerState") != "frozen":
-            raise StateError("Cannot exclude existing ordinary workloads")
     try:
+        if frozen:
+            run_tool(Tool.SYSTEMCTL, ("freeze", slice_name(box.id)), timeout=20)
+            deadline = time.monotonic() + 5
+            while _info(slice_name(box.id)).get("FreezerState") != "frozen":
+                if time.monotonic() >= deadline:
+                    raise StateError("Cannot exclude existing ordinary workloads")
+                time.sleep(0.1)
         return activation.activate(box, allow_rebuild=not frozen)
     finally:
         if frozen:
@@ -303,10 +306,15 @@ def stop_locked(box):
     try:
         if host_guard.running_systemd():
             record = activation._runtime(box.id)
+            block_error = None
             if record is not None:
-                activation._block(record)
+                try:
+                    activation._block(record)
+                except (StateError, NativeError, OSError, ValueError) as error:
+                    block_error = error
+            # Even if enforcement was damaged, terminate verified owned services.
+            # Never kill an arbitrary same-UID process outside their cgroups.
             owned = units(box)
-            verify_processes(box, owned)
             if owned:
                 if _info(slice_name(box.id)).get("FreezerState") != "running":
                     run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
@@ -321,6 +329,8 @@ def stop_locked(box):
                 if "populated 0" not in events:
                     raise StateError("Box execution cgroup is still populated")
                 run_tool(Tool.SYSTEMCTL, ("stop", slice_name(box.id)), timeout=30)
+            if block_error is not None:
+                raise StateError("Workloads stopped; invalid network enforcement requires recovery") from block_error
             activation.stop_box(box.id)
             runtime.remove(box)
         elif activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box)):

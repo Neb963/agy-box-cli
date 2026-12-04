@@ -33,10 +33,13 @@ def ranges():
             raise StateError("Nonunique box UID in host egress guard")
     owners = {value for user in accounts for value in (user.pw_name, str(user.pw_uid))}
     intervals = [(user.pw_uid, user.pw_uid) for user in accounts]
-    for owner, start, count in read_subids("/etc/subuid"):
+    rows = read_subids("/etc/subuid")
+    for index, (owner, start, count) in enumerate(rows):
         if owner in owners or ACCOUNT.fullmatch(owner):
             end = start + count - 1
-            if end > MAX_ID or any(start <= user.pw_uid <= end for user in users):
+            if (end > MAX_ID or any(start <= user.pw_uid <= end for user in users)
+                    or any(start < other + size and other <= end for i, (_, other, size) in enumerate(rows)
+                           if i != index)):
                 raise StateError("Unsafe subordinate UID guard interval")
             intervals.append((start, end))
     return accounts, merge(intervals)

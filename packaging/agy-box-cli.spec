@@ -11,6 +11,8 @@ BuildArch:      noarch
 BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.11
+Requires:       bash
+Requires:       coreutils
 Requires:       systemd
 Requires:       shadow-utils
 Requires:       acl

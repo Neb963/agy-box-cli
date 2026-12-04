@@ -82,7 +82,12 @@ class Session:
 
     def diagnostics(self):
         # Only synthetic execution units; never dump host environment or keys.
-        for unit, info in execution.units(self.box):
+        try:
+            owned = execution.units(self.box)
+        except Exception as error:
+            print("Synthetic shell ownership diagnostics unavailable:", type(error).__name__, str(error), flush=True)
+            return
+        for unit, info in owned:
             print("Synthetic shell unit:", unit, info.get("ActiveState"), flush=True)
             out = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-n", "25", "-u", unit],
                                  capture_output=True, timeout=10).stdout
@@ -276,14 +281,16 @@ def exercise(directory, fixture):
         network.stop()
         for box_id in (fixture.BOX_A, fixture.BOX_B):
             management._remove(BOX_DIR, box_id + ".toml")
-    fixture.cmd("/usr/sbin/useradd", "--create-home", "--user-group", "--shell", "/bin/bash", "--", OPERATOR)
+    fixture.cmd("/usr/sbin/useradd", "--create-home", "--user-group", "--shell", "/bin/bash", "--", OPERATOR, timeout=90)
     cfg = management.initialize(OPERATOR, WORKSPACE, False, False)
+    print("P05: synthetic operator and approved workspace provisioned", flush=True)
     def assigned(name, tunnel):
         endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B}[name]
         return relay.Assignment(name, relay.socks_hostname(name), endpoint)
     with patch.object(relay, "resolve_assignment", side_effect=assigned):
         a = management.create("P05 Alpha", "#123456", "se-got-wg-001")
         b = management.create("P05 Beta", "#234567", "se-got-wg-002")
+    print("P05: two persistent identities and host guard provisioned", flush=True)
     sessions = []
     listeners = []
     try:

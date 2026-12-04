@@ -32,3 +32,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - V run 6: a private tmpfs of resolved's runtime directory mounted, but systemd could not create the missing stub-resolv.conf child under enforcing SELinux. Prepopulate a trusted root-owned directory with both supported local stub files and bind that entire directory read-only; no child mount creation or host IPC socket mounts required.
 
 - V run 7: pre-populated read-only resolver directory bind passed the full installed Fedora 43 network/DNS suite with SELinux enforcing. Use the same mount contract for P05 workloads; actual NSS and host IPC negative assertions are mandatory. No host configuration changes or MAC exceptions were needed.
+
+- Run 38: the network+execution fixture's synthetic operator useradd hit its 30s deadline before PTY tests. Existing identity suite uses 90s bounded account operations; align the fixture and native creation timeout, retaining durable intent and no silent retry. A slow hosted shadow operation does not establish an execution failure.

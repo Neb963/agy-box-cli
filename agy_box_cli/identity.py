@@ -176,7 +176,7 @@ def reserve_box_identity(request, project_gid):
             "--shell", NOLOGIN, "--expiredate", "1970-01-02", "--password", "!",
             "--key", "SUB_UID_COUNT=65536", "--key", "SUB_GID_COUNT=65536",
             "--", request.account,
-        ), timeout=30)
+        ), timeout=90)
     box = check_box_identity(request, project_gid, require_home=False)
     with open_trusted_directory("/home", private=False) as parent:
         try:

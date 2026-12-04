@@ -6,8 +6,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P01 — Foundation and package
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** Initialization CI passed ([run 1](https://github.com/Neb963/agy-box-cli/actions/runs/47243041624), [run 2](https://github.com/Neb963/agy-box-cli/actions/runs/47243203499)); P01 checks pending.
 
 - [ ] CLI entry, config validation, safe subprocess boundary, atomic writes and global mutation lock.
 - [ ] minimal native RPM.

@@ -4,7 +4,7 @@ set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends acl sudo passwd
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends acl sudo passwd nftables
 # GitHub's Ubuntu 24.04 image has shipped /etc/sudoers.d/runner with
 # non-0440 mode (run 15). Tighten only this known regular root-owned
 # fixture file on the disposable hosted runner; never edit its contents.

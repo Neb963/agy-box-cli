@@ -1,0 +1,12 @@
+[Unit]
+Description=agy-box-cli initial host network egress guard
+After=local-fs.target systemd-tmpfiles-setup.service nftables.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -m agy_box_cli.host_guard
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

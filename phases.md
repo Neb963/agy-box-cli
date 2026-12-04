@@ -47,8 +47,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P05 — Execution and runtime lifecycle
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P04 F/L/U/V qualification complete. P05 host egress guard and systemd user-manager mask implementation started; actual execution remains refused until the complete boundary is implemented and tested.
 
 - [ ] Authorized shell entry, clean environment, namespaces/mounts, private runtime and IPC, cgroup placement, user service/login prevention, host UID/subuid egress guard.
 - [ ] `open` shell backend, `stop`, detached work, activation/recovery exclusion.

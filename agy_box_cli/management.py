@@ -221,6 +221,13 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
             else:
                 box = reserve_box_identity(request, config.project_gid)
                 _write(BOX_DIR, box_id + ".toml", box)
+            from .host_guard import refresh, running_systemd
+            # A userspace-only identity checkpoint has no booted systemd host.
+            # Never publish an assigned executable identity without the guard.
+            if running_systemd():
+                refresh()
+            elif box.relay_endpoint:
+                raise StateError("A booted systemd host is required for assigned boxes")
             _remove(STATE_DIR, _pending_name(box_id))
         except (OSError, ValueError, RuntimeError) as error:
             # No destructive rollback or reuse of partly allocated numeric IDs.

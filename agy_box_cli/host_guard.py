@@ -1,0 +1,146 @@
+"""Initial-host-namespace egress denial and persistent user-manager masks."""
+
+import hashlib
+import json
+import os
+import pwd
+import re
+import stat
+
+from .config import MAX_ID, RUNTIME_DIR, positive_id
+from .identity import read_subids
+from .native import Tool, run_tool
+from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file
+
+TABLE = "agy_box_host"
+OWNER = "agy-box-cli managed initial-host UID guard"
+DIGEST = "host-guard.sha256"
+SYSTEM_UNITS = "/etc/systemd/system"
+ACCOUNT = re.compile(r"agy-box-[0-9a-f]{16}")
+
+
+def running_systemd():
+    return os.path.isdir("/run/systemd/system")
+
+
+def ranges():
+    """Cover reserved accounts even while stopped, retained or partly created."""
+    users = pwd.getpwall()
+    accounts = [user for user in users if ACCOUNT.fullmatch(user.pw_name)]
+    for user in accounts:
+        positive_id(user.pw_uid)
+        if sum(other.pw_uid == user.pw_uid for other in users) != 1:
+            raise StateError("Nonunique box UID in host egress guard")
+    owners = {value for user in accounts for value in (user.pw_name, str(user.pw_uid))}
+    intervals = [(user.pw_uid, user.pw_uid) for user in accounts]
+    for owner, start, count in read_subids("/etc/subuid"):
+        if owner in owners or ACCOUNT.fullmatch(owner):
+            end = start + count - 1
+            if end > MAX_ID or any(start <= user.pw_uid <= end for user in users):
+                raise StateError("Unsafe subordinate UID guard interval")
+            intervals.append((start, end))
+    return accounts, merge(intervals)
+
+
+def merge(intervals):
+    result = []
+    for start, end in sorted(intervals):
+        positive_id(start)
+        positive_id(end)
+        if start > end:
+            raise StateError("Invalid host guard interval")
+        if result and start <= result[-1][1] + 1:
+            result[-1] = (result[-1][0], max(end, result[-1][1]))
+        else:
+            result.append((start, end))
+    return tuple(result)
+
+
+def policy(intervals, *, replace=False):
+    lines = [f"delete table inet {TABLE}"] if replace else []
+    lines += [f"table inet {TABLE} {{", f' comment "{OWNER}"',
+              " chain output { type filter hook output priority -150; policy accept;"]
+    if intervals:
+        values = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in merge(intervals))
+        lines.append("  meta skuid { " + values + " } counter drop")
+    lines += [" }", "}"]
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def _entries():
+    tables = json.loads(run_tool(Tool.NFT, ("-j", "list", "tables")))["nftables"]
+    if not any(item.get("table", {}).get("family") == "inet" and
+               item.get("table", {}).get("name") == TABLE for item in tables):
+        return None
+    entries = json.loads(run_tool(Tool.NFT, ("-s", "-j", "list", "table", "inet", TABLE)))["nftables"]
+    table = next((item["table"] for item in entries if "table" in item), None)
+    if table is None or table.get("comment") != OWNER:
+        raise StateError("Unexpected host firewall table ownership")
+    return [item for item in entries if "metainfo" not in item]
+
+
+def _digest(entries):
+    if entries is None:
+        raise StateError("Missing initial-host egress guard")
+    return hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest().encode()
+
+
+def verify():
+    with open_trusted_directory(RUNTIME_DIR) as fd:
+        expected = read_private_file(fd, DIGEST, 64)
+    if _digest(_entries()) != expected:
+        raise StateError("Initial-host egress guard differs from installed policy")
+
+
+def _unit_info(name):
+    result = run_tool(Tool.SYSTEMCTL, ("show", name, "--property=LoadState,ActiveState"),
+                      allow_missing_unit=True)
+    return dict(line.split("=", 1) for line in result.decode().splitlines() if "=" in line)
+
+
+def mask_accounts(accounts):
+    """No PAM/logind user manager may start outside the box boundary."""
+    changed = False
+    names = [name for user in accounts for name in
+             (f"user@{user.pw_uid}.service", f"user-runtime-dir@{user.pw_uid}.service")]
+    with open_trusted_directory(SYSTEM_UNITS, private=False) as fd:
+        for name in names:
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                os.symlink("/dev/null", name, dir_fd=fd)
+                changed = True
+            else:
+                if (not stat.S_ISLNK(info.st_mode) or info.st_uid != 0
+                        or os.readlink(name, dir_fd=fd) != "/dev/null"):
+                    raise StateError("Unexpected per-UID systemd unit override")
+        if changed:
+            os.fsync(fd)
+    if changed:
+        run_tool(Tool.SYSTEMCTL, ("daemon-reload",), timeout=30)
+    for name in names:
+        info = _unit_info(name)
+        if info.get("LoadState") != "masked" or info.get("ActiveState") not in ("inactive", "failed"):
+            raise StateError("Unmanaged user manager or runtime is active")
+
+
+def refresh():
+    """Caller holds global mutation lock; replace only our own table atomically."""
+    accounts, intervals = ranges()
+    exists = _entries() is not None
+    run_tool(Tool.NFT, ("-f", "-"), input_data=policy(intervals, replace=exists))
+    with open_trusted_directory(RUNTIME_DIR) as fd:
+        atomic_write(fd, DIGEST, _digest(_entries()))
+    verify()
+    mask_accounts(accounts)
+
+
+def main():
+    if os.geteuid() != 0:
+        raise StateError("Host guard requires root")
+    with mutation_lock():
+        refresh()
+
+
+if __name__ == "__main__":
+    main()

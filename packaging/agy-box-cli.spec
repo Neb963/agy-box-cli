@@ -42,6 +42,9 @@ install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
 install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
 install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/agy-box-cli.conf
+install -D -m 0644 packaging/agy-box-cli-guard.service %{buildroot}%{_unitdir}/agy-box-cli-guard.service
+install -d %{buildroot}%{_unitdir}/multi-user.target.wants
+ln -s ../agy-box-cli-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/agy-box-cli-guard.service
 
 %post
 %tmpfiles_create agy-box-cli.conf
@@ -55,3 +58,5 @@ install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/ag
 %dir %attr(0700,root,root) %{_sysconfdir}/agy-box-cli/boxes
 %dir %attr(0700,root,root) %{_localstatedir}/lib/agy-box-cli
 %{_tmpfilesdir}/agy-box-cli.conf
+%{_unitdir}/agy-box-cli-guard.service
+%{_unitdir}/multi-user.target.wants/agy-box-cli-guard.service

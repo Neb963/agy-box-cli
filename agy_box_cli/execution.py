@@ -342,7 +342,20 @@ def stop_locked(box):
             if owned:
                 if _info(slice_name(box.id)).get("FreezerState") != "running":
                     run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
-                run_tool(Tool.SYSTEMCTL, ("stop", *(unit for unit, _ in owned)), timeout=30)
+                # A collected transient unit can disappear during stop.
+                # Revalidate ownership before retrying and retain all final
+                # process/cgroup checks; do not suppress a live unit failure.
+                try:
+                    run_tool(Tool.SYSTEMCTL, ("stop", *(unit for unit, _ in owned)), timeout=30)
+                except NativeError:
+                    for unit, info in units(box):
+                        if info.get("ActiveState") not in ("inactive", "failed"):
+                            try:
+                                run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+                            except NativeError:
+                                current = _info(unit)
+                                if _owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
+                                    raise
             remaining = units(box)
             verify_processes(box, remaining)
             if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):

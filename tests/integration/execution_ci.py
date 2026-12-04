@@ -590,7 +590,7 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         baseline["recovery"](cfg, a, b, reject_launch=reject_launch)
         if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
             runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))["exercise"](
-                cfg, a, b, Session, check_shell, sessions, fixture)
+                cfg, a, b, Session, check_shell, sessions, fixture, directory)
     finally:
         for box in (a, b):
             management.stop(box.id)

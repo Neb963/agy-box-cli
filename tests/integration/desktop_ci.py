@@ -295,6 +295,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/read":
             (root/"received-cookie").write_text(self.headers.get("Cookie",""))
             self.send_response(200)
+        elif self.path in ("/exit-observed", "/exit-failed"):
+            (root/self.path[1:]).touch()
+            self.send_response(200)
+            self.end_headers()
+            return
         elif self.path.startswith("/webdriver-"):
             (root/"webdriver-status").write_text(self.path.removeprefix("/webdriver-"))
             self.send_response(200)
@@ -305,7 +310,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type","text/html")
         self.end_headers()
         self.wfile.write(("<title>AGY native preview</title>"+value+
-                          "<script>fetch('/webdriver-'+navigator.webdriver)</script>").encode())
+                          "<script>fetch('/webdriver-'+navigator.webdriver);"
+                          "fetch('https://ipv4.am.i.mullvad.net/json',{mode:'no-cors'})"
+                          ".then(()=>fetch('/exit-observed')).catch(()=>fetch('/exit-failed'))</script>").encode())
         if self.path == "/set": (root/"preview-set").touch()
 http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
 """
@@ -359,6 +366,19 @@ def finish_browser(box, password, who, page):
     print("PASS: actual GCR prompt, private libsecret backend, Chromium sandbox and loopback", page, flush=True)
 
 
+def verify_browser_exit(box, directory, source, before):
+    wait_for(lambda: runtime_file(box, "exit-observed").exists()
+             or runtime_file(box, "exit-failed").exists(),
+             "Native Chromium did not complete its authenticated exit request", 30)
+    check(not runtime_file(box, "exit-failed").exists(), "Browser TLS/exit request failed")
+    rows = (directory / "https-observed").read_text().splitlines()[before:]
+    check(any(row.split()[0] == source for row in rows),
+          "Independent peer did not observe Chromium on its assigned exit")
+    check(all(row.split()[0] == source for row in rows),
+          "Unexpected source in independent Chromium exit observations")
+    print("PASS: native Chromium authenticated HTTPS through its assigned synthetic exit", flush=True)
+
+
 def check_cookie_storage(box):
     profile = Path(box.home) / ".config/chromium"
     candidates = [profile / "Default/Network/Cookies", profile / "Default/Cookies"]
@@ -370,7 +390,7 @@ def check_cookie_storage(box):
           "Synthetic cookie not encrypted at rest")
 
 
-def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
+def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
     check(os.environ.get("AGY_BOX_DESKTOP_CI") == "1", "Desktop fixture guard")
     user, root, who = operator_session(cfg)
     bus = kwin = None
@@ -389,16 +409,20 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
         native_clipboard(sa,a,who)
+        before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sa,a,"set",user.pw_uid)
         finish_browser(a,password,who,"set")
+        verify_browser_exit(a, directory, fixture.EXIT_C, before)
         # The second box gets its own compositor, normal profile and exact
         # same loopback port. A's browser/server remain running.
         sb = Session(b,cfg)
         sessions.append(sb)
         check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
         native_clipboard(sb,b,who)
+        before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sb,b,"set",user.pw_uid)
         finish_browser(b,password,who,"set")
+        verify_browser_exit(b, directory, fixture.EXIT_B, before)
         check(native_sandbox(a) and native_sandbox(b), "Concurrent native browsers not isolated")
         with socket.socket() as host:
             host.settimeout(1)
@@ -429,6 +453,12 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
         finish_browser(a,password,who,"read")
         management.stop(a.id)
         print("PASS: fresh native compositor and persistent Chromium cookie decryption after stop/reopen", flush=True)
+        marker = Path("/var/lib/agy-box-cli-ci-desktop-reboot")
+        with marker.open("x", encoding="ascii") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(Path("/proc/sys/kernel/random/boot_id").read_text().strip() + "\n" + a.id + "\n")
+            out.flush()
+            os.fsync(out.fileno())
     finally:
         for box in (a,b):
             management.stop(box.id)
@@ -436,3 +466,70 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
         terminate(bus)
         permission.unlink(missing_ok=True)
         Path(INPUT).unlink(missing_ok=True)
+
+def reboot():
+    """Continue the same installed candidate and persisted cookie after a real reboot."""
+    check(os.environ.get("AGY_BOX_DESKTOP_CI") == "1" and os.geteuid() == 0,
+          "Disposable desktop guest only")
+    marker = Path("/var/lib/agy-box-cli-ci-desktop-reboot")
+    prior_boot, box_id = marker.read_text().splitlines()
+    check(Path("/proc/sys/kernel/random/boot_id").read_text().strip() != prior_boot,
+          "Guest kernel boot ID did not change")
+    cfg = management.load_config()
+    box = management.load_box(box_id)
+    check(not Path(display.path(box.id)).exists(), "Display unexpectedly persisted across reboot")
+    check_cookie_storage(box)
+    import runpy
+    import tempfile
+    from types import SimpleNamespace
+    fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("network_ci.py"))))
+    Session = runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["Session"]
+    user, root, who = operator_session(cfg)
+    bus = kwin = session = server = None
+    permission = setup_input(root)
+    with tempfile.TemporaryDirectory(prefix="agy-desktop-reboot-") as tmp:
+        directory = Path(tmp)
+        anchor = command = None
+        try:
+            anchor, command = fixture.fixture_tls(directory)
+            fixture.configure_peer(directory)
+            server = subprocess.Popen([fixture.IP, "netns", "exec", fixture.PEER, sys.executable, "-I",
+                                       str(Path(__file__).with_name("network_fixture.py")), tmp],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wait_for(lambda: (directory / "ready").exists(), "Reboot synthetic peer failed")
+            bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                    "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, **who)
+            wait_for(lambda: (root / "bus").exists(), "Reboot operator bus failed")
+            kwin, _ = start_kwin(user, root, who)
+            subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True,
+                           timeout=30, **who)
+            session = Session(box, cfg)
+            before = len((directory / "https-observed").read_text().splitlines())
+            password = launch_browser(session, box, "read", user.pw_uid)
+            finish_browser(box, password, who, "read")
+            verify_browser_exit(box, directory, fixture.EXIT_C, before)
+            print("PASS: actual guest reboot, native keyring unlock and Chromium cookie decryption", flush=True)
+            marker.unlink()
+        finally:
+            management.stop(box.id)
+            if session is not None:
+                session.close()
+            terminate(kwin)
+            terminate(bus)
+            terminate(server)
+            permission.unlink(missing_ok=True)
+            Path(INPUT).unlink(missing_ok=True)
+            if anchor is not None:
+                anchor.unlink()
+                fixture.cmd(command)
+            if fixture.OUTER in fixture.gateway._links():
+                fixture.ipcmd("link", "delete", fixture.OUTER)
+            if os.path.lexists("/run/netns/" + fixture.PEER):
+                fixture.ipcmd("netns", "delete", fixture.PEER)
+
+
+if __name__ == "__main__":
+    check(sys.argv[1:] == ["--reboot"], "Only the desktop reboot continuation is executable")
+    reboot()

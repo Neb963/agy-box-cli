@@ -211,4 +211,30 @@ test "$(getenforce)" = Enforcing
 echo "guest_package_tests_seconds=$((SECONDS-start))"
 echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enforcing"
 GUEST
+if [[ $suite == desktop ]]; then
+  before=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
+  ssh_guest 20 'sudo -n systemctl poweroff --no-block' || :
+  deadline=$((SECONDS+120))
+  while kill -0 "$pid" 2>/dev/null; do
+    (( SECONDS < deadline )) || { echo "Guest shutdown timeout" >&2; exit 1; }
+    sleep 2
+  done
+  wait "$pid"
+  pid=
+  if [[ $accelerator == kvm ]]; then
+    launch_guest -accel kvm -cpu host
+  else
+    launch_guest -accel tcg,thread=multi -cpu max
+  fi
+  deadline=$((SECONDS+600))
+  while ! ssh_guest 8 true; do
+    kill -0 "$pid" 2>/dev/null
+    (( SECONDS < deadline )) || { echo "Guest reboot SSH timeout" >&2; exit 1; }
+    sleep 2
+  done
+  after=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
+  test "$before" != "$after"
+  ssh_guest 300 'sudo -n cloud-init status --wait --long'
+  ssh_guest 300 'sudo -n bash -c "test \$(getenforce) = Enforcing && AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot"'
+fi
 echo "PASS: selected guest checkpoint suite=$suite commit=$GITHUB_SHA rpm_sha256=$rpm_digest accelerator=$accelerator"

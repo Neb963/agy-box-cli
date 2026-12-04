@@ -1,0 +1,31 @@
+"""Validate actual Fedora-native dependency paths and redsocks config parsing."""
+
+import os
+from pathlib import Path
+import tempfile
+
+from agy_box_cli.native import Tool, run_tool
+from agy_box_cli.network_policy import Link, redsocks_config
+
+
+def main():
+    if os.environ.get("AGY_BOX_CI") != "1" or os.geteuid() != 0:
+        raise SystemExit("Disposable CI only")
+    for tool in (Tool.IP, Tool.WG, Tool.NFT, Tool.REDSOCKS, Tool.SYSCTL,
+                 Tool.SYSTEMCTL, Tool.SYSTEMD_RUN):
+        path = Path(tool.value)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise AssertionError(f"Native executable missing: {tool.name} {tool.value}")
+    for tool, args in ((Tool.IP, ("-V",)), (Tool.WG, ("--version",)),
+                       (Tool.NFT, ("--version",)), (Tool.SYSTEMCTL, ("--version",))):
+        print(run_tool(tool, args).decode().splitlines()[0])
+    with tempfile.TemporaryDirectory() as temporary:
+        config = Path(temporary) / "redsocks.conf"
+        config.write_bytes(redsocks_config(Link("0123456789abcdef", 0, 1000, "10.64.0.2")))
+        config.chmod(0o600)
+        run_tool(Tool.REDSOCKS, ("-t", "-c", str(config)))
+    print("PASS: native Fedora network package executables and actual redsocks configuration parser")
+
+
+if __name__ == "__main__":
+    main()

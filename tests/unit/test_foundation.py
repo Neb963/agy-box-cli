@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import io
 import os
@@ -125,12 +126,25 @@ class StateTests(unittest.TestCase):
         ):
             with self.subTest(uid=uid, gid=gid, mode=mode, root=root):
                 info = SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=uid, st_gid=gid)
-                with patch("agy_box_cli.state.os.fstat", return_value=info):
+                with (patch("agy_box_cli.state.os.fstat", return_value=info),
+                      patch("agy_box_cli.state.os.getxattr",
+                            side_effect=OSError(errno.ENODATA, "no ACL"))):
                     if allowed:
                         state._check_directory(self.fd, 0, system_root=root)
                     else:
                         with self.assertRaises(state.StateError):
                             state._check_directory(self.fd, 0, system_root=root)
+
+    def test_system_root_rejects_extended_or_unreadable_acl(self):
+        info = SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0, st_gid=0)
+        with patch("agy_box_cli.state.os.fstat", return_value=info):
+            with patch("agy_box_cli.state.os.getxattr", return_value=b"synthetic ACL"):
+                with self.assertRaisesRegex(state.StateError, "extended access ACL"):
+                    state._check_directory(self.fd, 0, system_root=True)
+            with patch("agy_box_cli.state.os.getxattr",
+                       side_effect=OSError(errno.EACCES, "unreadable")):
+                with self.assertRaisesRegex(state.StateError, "Cannot verify"):
+                    state._check_directory(self.fd, 0, system_root=True)
 
     def test_atomic_write_never_replaces_lock_inode(self):
         with state._lock(self.fd, owner=self.uid):

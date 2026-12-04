@@ -25,7 +25,18 @@ def _check_directory(fd, owner, *, system_root=False):
     # Fedora Cloud may ship / as root:root 0775. GID 0 is a trusted
     # system group; box identities must never receive it. This exception
     # applies only to /, not to any managed directory or other ancestor.
-    if system_root and owner == 0 and info.st_gid == 0:
+    if (system_root and owner == 0 and info.st_uid == info.st_gid == 0
+            and stat.S_ISDIR(info.st_mode) and info.st_mode & 0o020
+            and not info.st_mode & 0o002):
+        # Group mode bits may instead be an extended POSIX ACL mask.
+        # Do not accept an ACL that could delegate root-directory write.
+        try:
+            os.getxattr(fd, "system.posix_acl_access")
+        except OSError as error:
+            if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+                raise StateError("Cannot verify system-root access ACL") from None
+        else:
+            raise StateError("Group-writable system root has an extended access ACL")
         forbidden = 0o002
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & forbidden:
         raise StateError(

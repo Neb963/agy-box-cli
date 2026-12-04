@@ -52,7 +52,7 @@ jobs:
   dispatch-p01-once:
     # Explicit, temporary agent checkpoint: the connector lacks workflow dispatch.
     # No checkout, no contributor code, no personal token, no arbitrary inputs.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Neb963/agy-box-cli' && github.event.head_commit.message == 'Fix Fedora root-directory trust and dispatch P01 guest' && github.run_attempt == 1
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Neb963/agy-box-cli' && github.event.head_commit.message == 'Harden root-directory ACL validation and dispatch P01 guest' && github.run_attempt == 1
     needs: userspace
     runs-on: ubuntu-24.04
     timeout-minutes: 3

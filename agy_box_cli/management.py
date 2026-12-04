@@ -504,15 +504,15 @@ def diagnose(reference=None, *, extra=False):
             identity = _identity_status(box, config)
             if identity != "OK":
                 problems[box_id] = identity
-            elif box_id in pending:
-                problems[box_id] = "GITHUB_INCOMPLETE"
             elif agy_binary.pending() is not None:
                 problems[box_id] = "AGY_UPDATE_PENDING"
             elif execution.excluded(box_id):
                 problems[box_id] = "TRANSFER_PENDING" if execution.lifecycle(box) == "TRANSFER_PENDING" else "RECOVERY_PENDING"
             else:
                 try:
-                    fresh[box_id] = activation.diagnose(box)
+                    if box_id in pending:
+                        problems[box_id] = "GITHUB_INCOMPLETE"
+                    fresh[box_id] = activation.diagnose(box, probe=box_id not in pending)
                 except (StateError, ConfigError, NativeError, OSError):
                     problems[box_id] = "DIAGNOSTIC_ERROR"
         result = []

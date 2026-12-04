@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: p17
+      suite: p17 # native reply deadline and installer PTY retry

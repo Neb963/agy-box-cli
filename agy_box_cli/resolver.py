@@ -10,7 +10,7 @@ import time
 
 from .config import (CONFIG_DIR, RUNTIME_DIR, MAX_CONFIG_BYTES, ConfigError,
                      encode_record, parse_record)
-from .native import Tool, run_tool
+from .native import Tool, NativeError, run_tool
 from .proxy_identity import reserve_worker
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file, remove_private_file
 
@@ -90,7 +90,7 @@ def ca_bundle():
     raise StateError("System CA trust bundle unavailable")
 
 
-def configuration(upstream, ca):
+def configuration(upstream, ca, *, discard_timeout=False):
     if ca not in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"):
         raise ConfigError("Unsupported system CA trust bundle")
     lines = ["server:", ' interface: 127.0.0.1', " port: 53", " do-ip4: yes",
@@ -102,6 +102,9 @@ def configuration(upstream, ca):
              " serve-expired: no", " tcp-auth-query-timeout: 8000",
              # Forwarded TLS uses the infrastructure RTT even with TCP timeout set.
              " infra-cache-min-rtt: 6500",
+             # Newer Unbound may discard a completed recursion before the
+             # libc stub deadline. Retain the resource bound, not a bypass.
+             *([" discard-timeout: 7500"] if discard_timeout else []),
              " tls-cert-bundle: " + ca,
              "forward-zone:", ' name: "."', " forward-tls-upstream: yes", " forward-first: no"]
     lines += [f" forward-addr: {address}@853#{upstream.auth_name}" for address in upstream.addresses]
@@ -252,6 +255,17 @@ def start(record, upstream):
     path = RUNTIME_DIR + "/" + _filename(record, "unbound.conf")
     with open_trusted_directory(RUNTIME_DIR) as fd:
         atomic_write(fd, _filename(record, "unbound.conf"), config, mode=0o644)
+        run_tool(Tool.UNBOUND_CHECKCONF, (path,))
+        # Feature-detect on the already validated private configuration.
+        # Fedora's current Unbound has this option; older L-test Unbound
+        # does not. Never use an operator-controlled configuration here.
+        try:
+            run_tool(Tool.UNBOUND_CHECKCONF, ("-o", "discard-timeout", path))
+        except NativeError:
+            pass
+        else:
+            config = configuration(upstream, ca_bundle(), discard_timeout=True)
+            atomic_write(fd, _filename(record, "unbound.conf"), config, mode=0o644)
         atomic_write(fd, _filename(record, "nsswitch.conf"), NSS, mode=0o644)
         # Bind mounts retain the source inode's MAC label. Use the existing
         # distro config label on this verified, manager-owned file only.

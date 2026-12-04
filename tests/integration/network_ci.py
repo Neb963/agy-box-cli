@@ -404,7 +404,12 @@ def p04(directory, a_user, b_user):
     marker = directory / "p17-dns-delay"
     marker.write_text("5.5")
     try:
-        a = activate_box(a_box)
+        # Synthetic-only daemon trace. Production never logs DNS names.
+        original_configuration = resolver.configuration
+        def verbose_configuration(*args, **kwargs):
+            return original_configuration(*args, **kwargs).replace(b"verbosity: 0", b"verbosity: 3")
+        with patch.object(resolver, "configuration", side_effect=verbose_configuration):
+            a = activate_box(a_box)
         check(activation._runtime(BOX_B).gate_mode == "online", "Slow exit affected healthy box")
     finally:
         marker.unlink()

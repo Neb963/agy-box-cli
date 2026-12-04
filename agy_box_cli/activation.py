@@ -287,7 +287,7 @@ def _failed_layer(record, owner):
     return None
 
 
-def diagnose(box):
+def diagnose(box, *, probe=True):
     """Check only an already enabled path; never enable a disabled one."""
     record = _runtime(box.id)
     if record is None:
@@ -304,6 +304,8 @@ def diagnose(box):
         if failure is not None:
             _block(record)
             return _save(box, "OFFLINE", failure)
+        if not probe:
+            return observation(box)
         try:
             from .execution import diagnostic_probe_locked
             result = diagnostic_probe_locked(box, record)

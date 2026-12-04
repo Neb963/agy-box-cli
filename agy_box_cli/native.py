@@ -26,7 +26,7 @@ class Tool(Enum):
     SYSTEMD_RUN = "/usr/bin/systemd-run"
 
 
-def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None):
+def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None, allow_missing_unit=False):
     """Run a trusted native executable; callers validate action-specific arguments."""
     if not isinstance(tool, Tool):
         raise TypeError("Untrusted executable")
@@ -41,6 +41,8 @@ def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None):
     if input_data is not None and (not isinstance(input_data, bytes)
                                   or tool not in (Tool.IP, Tool.WG, Tool.NFT)):
         raise ValueError("Invalid native input")
+    if allow_missing_unit and (tool is not Tool.SYSTEMCTL or not args or args[0] != "show"):
+        raise ValueError("Missing-unit inspection is restricted to systemctl show")
     if not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
         raise ValueError("Invalid native timeout")
     try:
@@ -63,6 +65,7 @@ def run_tool(tool: Tool, args=(), *, timeout=10, pass_fds=(), input_data=None):
         raise NativeError(f"{tool.name}: timed out") from None
     except OSError:
         raise NativeError(f"{tool.name}: could not execute") from None
-    if result.returncode:
+    if result.returncode and not (allow_missing_unit and result.returncode == 1
+                                  and b"LoadState=not-found" in result.stdout.splitlines()):
         raise NativeError(f"{tool.name}: failed (exit {result.returncode})")
     return result.stdout

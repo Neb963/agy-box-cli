@@ -245,8 +245,12 @@ def _create_gateway(tunnel):
 
 def _unit_info(link):
     raw = run_tool(Tool.SYSTEMCTL, ("show", link.unit,
-                                    "--property=LoadState,ActiveState,MainPID,Description,User,NetworkNamespacePath,Transient"))
-    return dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
+                                    "--property=LoadState,ActiveState,MainPID,Description,User,NetworkNamespacePath,Transient"),
+                   allow_missing_unit=True)
+    info = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
+    if "LoadState" not in info:
+        raise StateError("Cannot determine proxy service load state")
+    return info
 
 
 def _owned_unit(record):

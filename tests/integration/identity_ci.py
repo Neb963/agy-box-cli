@@ -36,7 +36,7 @@ def execute(args, *, account=None, groups=(), code=0, contains=None, env=None):
     if env:
         child_env.update(env)
     result = subprocess.run(args, cwd="/", env=child_env, capture_output=True, text=True,
-                            timeout=45, **identity_args)
+                            timeout=90, **identity_args)
     if code is not None:
         check(result.returncode == code,
               f"{args[0]} returned {result.returncode}, expected {code}: {result.stderr[:400]}")

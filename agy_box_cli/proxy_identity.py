@@ -28,7 +28,7 @@ class Worker:
         return "agy-rs-" + self.id
 
 
-def verify_worker(worker):
+def _verify_worker(worker, *, pending=False):
     if worker.uid == 0:
         raise StateError("Proxy service identity reservation is incomplete")
     user = lookup(pwd.getpwnam, worker.name)
@@ -40,14 +40,20 @@ def verify_worker(worker):
             or sum(u.pw_uid == worker.uid for u in pwd.getpwall()) != 1
             or sum(u.pw_gid == worker.gid for u in pwd.getpwall()) != 1
             or sum(g.gr_gid == worker.gid for g in grp.getgrall()) != 1
-            or not locked_shadow(worker.name)):
+):
         raise StateError("Proxy service identity is not dedicated and locked")
+    if not pending and not locked_shadow(worker.name):
+        raise StateError("Proxy service account is not locked and expired")
     for path, number in (("/etc/subuid", worker.uid), ("/etc/subgid", worker.gid)):
         rows = read_subids(path)
         verify_real_id(rows, number)
         if any(owner in (worker.name, str(worker.uid)) for owner, _, _ in rows):
             raise StateError("Proxy service identity must not have subordinate IDs")
     return worker
+
+
+def verify_worker(worker):
+    return _verify_worker(worker)
 
 
 def reserve_worker(box_id):
@@ -84,6 +90,13 @@ def reserve_worker(box_id):
                                    "--shell", "/usr/sbin/nologin", "--expiredate", "1970-01-02",
                                    "--password", "!", "--", request.name), timeout=30)
             user = pwd.getpwnam(request.name)
-        record = verify_worker(Worker(box_id, user.pw_uid, group.gr_gid))
+        # Shadow's system-account creation can omit account aging fields,
+        # even with --expiredate. Verify the reserved identity before setting
+        # its explicit expiry using usermod, then verify the real shadow row.
+        record = _verify_worker(Worker(box_id, user.pw_uid, group.gr_gid), pending=True)
+        if not locked_shadow(record.name):
+            run_tool(Tool.USERMOD, ("--lock", "--expiredate", "1970-01-02", "--", record.name),
+                     timeout=30)
+        verify_worker(record)
         atomic_write(directory, filename, encode_record(record))
         return record

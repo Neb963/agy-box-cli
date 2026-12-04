@@ -1,5 +1,6 @@
 """NET-01/02: real host-born WireGuard, nftables, native redsocks and two exits."""
 
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import json
 import os
@@ -157,6 +158,25 @@ def denied(namespace, uid, gid, destination, port, source=""):
     as_identity(namespace, uid, gid, DENIED, destination, port, source)
 
 
+UNAVAILABLE = r"""
+import socket, sys
+try:
+    with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2) as sock:
+        sock.settimeout(2)
+        sock.sendall(b"unavailable-probe")
+        if sock.recv(1):
+            raise SystemExit(4)
+except OSError:
+    pass
+"""
+
+
+def unavailable(record, account):
+    # A local transparent proxy may accept TCP before its upstream connection
+    # fails. Availability is established by actual application bytes, not SYN.
+    as_identity(record.link.namespace, account.pw_uid, account.pw_gid, UNAVAILABLE, TARGET, PORT)
+
+
 def fixture_account(name):
     cmd("/usr/sbin/useradd", "--no-create-home", "--user-group", "--shell",
         "/usr/sbin/nologin", "--expiredate", "1970-01-02", "--password", "!", "--", name)
@@ -234,9 +254,11 @@ def main():
                 status = Path(f"/proc/{pid}/status").read_text()
                 check(f"Uid:\t{record.uid}\t{record.uid}\t{record.uid}\t{record.uid}" in status
                       and "CapEff:\t0000000000000000" in status, "Worker privilege boundary incorrect")
-            client(a, a_user, EXIT_A)
-            client(b, b_user, EXIT_B)
-            check(observe(directory) == [f"{EP_A} {TARGET} {PORT}", f"{EP_B} {TARGET} {PORT}"],
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = (pool.submit(client, a, a_user, EXIT_A), pool.submit(client, b, b_user, EXIT_B))
+                for future in futures:
+                    future.result()
+            check(sorted(observe(directory)) == sorted([f"{EP_A} {TARGET} {PORT}", f"{EP_B} {TARGET} {PORT}"]),
                   "Independent SOCKS observations did not match original destinations")
             print("PASS: real WireGuard, distinct actual redsocks workers, transparent TCP, 2 MiB each and half-close", flush=True)
 
@@ -262,7 +284,7 @@ def main():
             cmd(Tool.SYSTEMCTL.value, "kill", "--signal=KILL", a.link.unit)
             wait_for(lambda: gateway._unit_info(a.link).get("ActiveState") in ("failed", "inactive"),
                      "Worker did not stop")
-            denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, PORT)
+            unavailable(a, a_user)
             client(b, b_user, EXIT_B)
             with gateway.network_transaction() as network:
                 network.stop_box(BOX_A)
@@ -270,7 +292,7 @@ def main():
             client(a, a_user, EXIT_A)
             # Remove exact proxy route; no fallback. Restore and verify again.
             ipcmd("-n", gateway.GATEWAY, "route", "delete", EP_A + "/32", "dev", WG)
-            denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, PORT)
+            unavailable(a, a_user)
             client(b, b_user, EXIT_B)
             ipcmd("-n", gateway.GATEWAY, "route", "add", EP_A + "/32", "dev", WG,
                   "src", "10.64.10.1")
@@ -279,7 +301,7 @@ def main():
                 f"table inet agy_fixture {{ chain input {{ type filter hook input priority filter; "
                 f"policy accept; ip daddr {EP_A} tcp dport 1080 reject with tcp reset; }} }}\n"
             ).encode())
-            denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, PORT)
+            unavailable(a, a_user)
             client(b, b_user, EXIT_B)
             ns(PEER, NFT, "delete", "table", "inet", "agy_fixture")
             client(a, a_user, EXIT_A)
@@ -295,8 +317,8 @@ def main():
                   "Reassignment used stale exit")
             client(b, b_user, EXIT_B)
             ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "down")
-            denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, PORT)
-            denied(b.link.namespace, b_user.pw_uid, b_user.pw_gid, TARGET, PORT)
+            unavailable(a, a_user)
+            unavailable(b, b_user)
             ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "up")
             client(a, a_user, EXIT_C)
             client(b, b_user, EXIT_B)
@@ -327,10 +349,12 @@ def main():
                         network.stop()
             finally:
                 terminate(server)
-                if os.path.lexists("/run/netns/" + PEER):
-                    ipcmd("netns", "delete", PEER)
+                # Delete the veth before its peer namespace to avoid the
+                # kernel's asynchronous peer-deletion race in cleanup.
                 if OUTER in gateway._links():
                     ipcmd("link", "delete", OUTER)
+                if os.path.lexists("/run/netns/" + PEER):
+                    ipcmd("netns", "delete", PEER)
         check(not os.path.lexists("/run/netns/" + gateway.GATEWAY)
               and not any(p.name.startswith("net-") for p in Path(RUNTIME_DIR).iterdir())
               and not os.path.lexists("/run/netns/agy-box-cli-" + BOX_A)

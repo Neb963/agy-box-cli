@@ -18,3 +18,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - Run 21: a WireGuard interface being set up after administrative down did not restore the tested transparent path. Link-up is not evidence that proxy routes, listener state and policy are usable. Verify the managed teardown/rebuild and actual traffic; leave explicit offline activation/recovery verification to P04.
 
 - A box-local nftables OUTPUT drop can return EPERM to a UDP send (run 26), unlike downstream gateway drop. Both safe local rejection and silent drop are allowed; verify independent observations/captures, do not require that the send syscall succeeds. A negative assertion must still reject any external arrival.
+
+- Run 28: Ubuntu native Unbound AppArmor profile denied reads under `/run/credentials/agy-box-cli-dns-*.service/`. Service-specific read-only bind over its standard configuration pathname can satisfy path-based MAC without weakening policy or modifying host configuration. The config has no keys or credentials. Verify the same approach on SELinux Fedora rather than inferring label-based access from Ubuntu success.

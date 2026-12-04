@@ -1,6 +1,7 @@
 """NET-01/02: real host-born WireGuard, nftables, native redsocks and two exits."""
 
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 import ipaddress
 import json
 import os
@@ -280,7 +281,9 @@ def resolver_diagnostics(record):
 
 def activate_box(box, expected="ONLINE", detail=None):
     with mutation_lock():
-        result = activation.activate(box)
+        with patch("agy_box_cli.relay.catalog", side_effect=AssertionError("Activation used live catalog")), \
+             patch("agy_box_cli.relay.socket.getaddrinfo", side_effect=AssertionError("Activation used host DNS")):
+            result = activation.activate(box)
         if result.state != expected or detail is not None and result.detail != detail:
             # Scoped synthetic fixture logs only. No configuration/key dumps.
             print("Activation result:", result.state, result.detail, flush=True)
@@ -291,6 +294,24 @@ def activate_box(box, expected="ONLINE", detail=None):
               f"Unexpected activation state: {result.state}/{result.detail}")
         return activation._runtime(box.id)
 
+
+LOOPBACK = r"""
+import socket
+for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+    with socket.socket(socket.AF_INET, kind) as server, socket.socket(socket.AF_INET, kind) as client:
+        server.settimeout(2)
+        client.settimeout(2)
+        server.bind(('127.0.0.1', 0))
+        if kind == socket.SOCK_STREAM:
+            server.listen()
+            client.connect(server.getsockname())
+            with server.accept()[0] as accepted:
+                client.sendall(b'local')
+                assert accepted.recv(5) == b'local'
+        else:
+            client.sendto(b'local', server.getsockname())
+            assert server.recvfrom(5)[0] == b'local'
+"""
 
 DNS_CLIENT = r"""
 import os, socket, struct
@@ -339,6 +360,7 @@ def p04(directory, a_user, b_user):
         b_box = persisted_box(BOX_B, b_user, "se-got-wg-002", EP_B)
         a = network.start_box(BOX_A, EP_A)
     denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
+    as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid, LOOPBACK)
     with mutation_lock():
         try:
             worker = resolver.start(a, resolver.load_upstream())
@@ -347,7 +369,8 @@ def p04(directory, a_user, b_user):
             raise
         a = gate.set_mode(a, "probe", worker.uid, resolver.load_upstream().addresses)
     denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
-    print("PASS: new and preactivation kernel gates deny ordinary UID traffic", flush=True)
+    denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, "127.0.0.1", 53)
+    print("PASS: new and preactivation kernel gates deny ordinary UID traffic, offline loopback TCP/UDP works", flush=True)
     a = activate_box(a_box)
     b = activate_box(b_box)
     with mutation_lock():

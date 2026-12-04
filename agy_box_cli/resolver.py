@@ -97,10 +97,15 @@ def _filename(record, suffix):
     return "net-dns-" + record.id + "-" + suffix
 
 
-def mount_properties(record):
+def mount_properties(record, *, unbound=False):
     """Use identically for trusted probes and later ordinary execution."""
-    return ("--property=BindReadOnlyPaths=" + RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":/etc/resolv.conf "
-            + RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf",
+    binds = [RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":/etc/resolv.conf",
+             RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf"]
+    if unbound:
+        # Unbound's native MAC profile expects its standard config pathname.
+        # Only the private service mount is changed, never the host file.
+        binds.append(RUNTIME_DIR + "/" + _filename(record, "unbound.conf") + ":/etc/unbound/unbound.conf")
+    return ("--property=BindReadOnlyPaths=" + " ".join(binds),
             "--property=InaccessiblePaths=" + " ".join(MASKED),
             "--property=PrivateMounts=yes")
 
@@ -144,7 +149,7 @@ def start(record, upstream):
     config = configuration(upstream, ca_bundle())
     path = RUNTIME_DIR + "/" + _filename(record, "unbound.conf")
     with open_trusted_directory(RUNTIME_DIR) as fd:
-        atomic_write(fd, _filename(record, "unbound.conf"), config)
+        atomic_write(fd, _filename(record, "unbound.conf"), config, mode=0o644)
         atomic_write(fd, _filename(record, "resolv.conf"), RESOLV, mode=0o644)
         atomic_write(fd, _filename(record, "nsswitch.conf"), NSS, mode=0o644)
     run_tool(Tool.UNBOUND_CHECKCONF, (path,))
@@ -152,14 +157,13 @@ def start(record, upstream):
         "--quiet", "--unit=" + _unit(record), "--description=" + _description(record),
         "--service-type=exec", "--uid=" + str(worker.uid), "--gid=" + str(worker.gid),
         "--property=NetworkNamespacePath=" + NETNS_DIR + "/" + record.link.namespace,
-        "--property=LoadCredential=unbound.conf:" + path,
         "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
         "--property=AmbientCapabilities=CAP_NET_BIND_SERVICE",
         "--property=ProtectSystem=strict", "--property=ProtectHome=yes",
         "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX",
         "--property=Restart=no", "--property=KillMode=control-group", "--property=TimeoutStopSec=5s",
-        *mount_properties(record),
-        Tool.UNBOUND.value, "-d", "-c", "/run/credentials/" + _unit(record) + "/unbound.conf",
+        *mount_properties(record, unbound=True),
+        Tool.UNBOUND.value, "-d", "-c", "/etc/unbound/unbound.conf",
     ), timeout=30)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
@@ -178,7 +182,7 @@ def stop(record):
         if _owned(record) and _info(record).get("ActiveState") == "failed":
             run_tool(Tool.SYSTEMCTL, ("reset-failed", _unit(record)))
     with open_trusted_directory(RUNTIME_DIR) as fd:
-        for suffix, mode in (("unbound.conf", 0o600), ("resolv.conf", 0o644), ("nsswitch.conf", 0o644)):
+        for suffix, mode in (("unbound.conf", 0o644), ("resolv.conf", 0o644), ("nsswitch.conf", 0o644)):
             try:
                 remove_private_file(fd, _filename(record, suffix), mode=mode)
             except FileNotFoundError:

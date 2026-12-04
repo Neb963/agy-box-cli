@@ -1,6 +1,6 @@
 """Canonical TOML state, validated before any privileged operation."""
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 import json
 from pathlib import PurePosixPath
 import posixpath
@@ -104,6 +104,8 @@ class BoxRequest:
     color: str
     relay: str
     workdir: str
+    relay_hostname: str = field(default="", kw_only=True)
+    relay_endpoint: str = field(default="", kw_only=True)
 
     def __post_init__(self):
         validate_box_id(self.id)
@@ -111,6 +113,11 @@ class BoxRequest:
         object.__setattr__(self, "color", validate_color(self.color))
         validate_relay(self.relay)
         validate_workspace_path(self.workdir)
+        if self.relay_hostname or self.relay_endpoint:
+            from .relay import Assignment
+            Assignment(self.relay, self.relay_hostname, self.relay_endpoint)
+        elif self.relay_hostname != "" or self.relay_endpoint != "":
+            raise ConfigError("Invalid relay assignment")
 
     @property
     def account(self):
@@ -177,6 +184,10 @@ def parse_record(data: bytes, kind):
         values = tomllib.loads(data.decode("utf-8"))
     except (UnicodeError, tomllib.TOMLDecodeError):
         raise ConfigError("Invalid TOML configuration") from None
+    # P02/P03 identity records may predate provider assignment. Preserve
+    # their identity; explicit relay selection must complete them before activation.
+    if kind in (Box, BoxRequest) and not ({"relay_hostname", "relay_endpoint"} & values.keys()):
+        values.update(relay_hostname="", relay_endpoint="")
     if set(values) != {"version", *(f.name for f in fields(kind))}:
         raise ConfigError("Missing or unsupported configuration fields")
     if type(values["version"]) is not int or values.pop("version") != 1:

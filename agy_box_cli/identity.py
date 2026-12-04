@@ -152,7 +152,8 @@ def check_box_identity(request, project_gid, *, require_home=True):
             finally:
                 os.close(fd)
     return Box(request.id, request.name, request.color, request.relay, request.workdir,
-               account.pw_uid, group.gr_gid, subuid, subgid)
+               account.pw_uid, group.gr_gid, subuid, subgid,
+               relay_hostname=request.relay_hostname, relay_endpoint=request.relay_endpoint)
 
 
 def reserve_box_identity(request, project_gid):

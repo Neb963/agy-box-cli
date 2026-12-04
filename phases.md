@@ -37,8 +37,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P04 — Relay selection, DNS and activation
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P03 F/L/U green; P04 F/L/V pending.
 
 - [ ] Relay selection/catalog and numeric endpoint persistence.
 - [ ] per-box Unbound/DoT, NSS/mount configuration, trusted transparent-path checks, duplicate observation handling, offline activation, exit reassignment and status.

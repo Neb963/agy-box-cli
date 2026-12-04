@@ -157,6 +157,8 @@ def _unique(request, records, pending):
                 raise StateError("Box display name is already assigned")
             if box.relay == request.relay:
                 raise StateError("Relay identifier is already assigned")
+            if request.relay_endpoint and box.relay_endpoint == request.relay_endpoint:
+                raise StateError("Numeric SOCKS5 endpoint is already assigned")
 
 
 def _resolve(reference, records, pending):
@@ -167,6 +169,19 @@ def _resolve(reference, records, pending):
     if len(matches) != 1:
         raise StateError("Unknown or ambiguous box name/ID")
     return matches.pop()
+
+
+def _assign(request):
+    from .wireguard import load_tunnel
+    from .relay import resolve_assignment
+    try:
+        tunnel = load_tunnel()
+    except FileNotFoundError:
+        # Preserve the identity-only development checkpoint. Such records are
+        # explicitly unassigned and cannot activate. Final creation requires VPN.
+        return request
+    selected = resolve_assignment(request.relay, tunnel)
+    return replace(request, relay_hostname=selected.hostname, relay_endpoint=selected.endpoint)
 
 
 def create(name=None, color=None, relay=None, workdir=None, resume=None):
@@ -194,6 +209,8 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
         verify_workdir(config, request.workdir)
         _unique(request, records, pending)
         if resume is None:
+            request = _assign(request)
+            _unique(request, records, pending)
             _write(STATE_DIR, _pending_name(box_id), request)
         try:
             if box_id in records:
@@ -213,7 +230,7 @@ def create(name=None, color=None, relay=None, workdir=None, resume=None):
         return box
 
 
-def configure(reference, *, name=None, color=None, relay=None, workdir=None):
+def configure(reference, *, name=None, color=None, relay=None, workdir=None, confirm=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
@@ -227,7 +244,19 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None):
         changes = {key: value for key, value in
                    (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
                    if value is not None}
+        if relay is not None:
+            changes.update(relay_hostname="", relay_endpoint="")
         updated = replace(box, **changes)
+        if relay is not None:
+            updated = _assign(updated)
+            if (box.relay, box.relay_hostname, box.relay_endpoint) != (
+                    updated.relay, updated.relay_hostname, updated.relay_endpoint):
+                if box.relay_endpoint and not confirm:
+                    raise StateError("Relay change requires --confirm")
+                from .gateway import _read as read_runtime, BoxNetwork
+                if read_runtime("net-box-" + box.id + ".toml", BoxNetwork) is not None:
+                    from .activation import stop_box
+                    stop_box(box.id)
         verify_workdir(config, updated.workdir)
         _unique(updated, records, pending)
         if updated != box:

@@ -45,6 +45,7 @@ def parser():
         if name == "config":
             for option in ("name", "color", "relay", "workdir"):
                 command.add_argument("--" + option)
+            command.add_argument("--confirm", action="store_true", help="Confirm explicit relay reassignment")
     copy = commands.add_parser("copy", help="Transfer an individual conversation")
     copy.add_argument("src", metavar="SRC")
     copy.add_argument("dst", metavar="DST")
@@ -64,6 +65,11 @@ def main(argv=None):
     if args.command is None:
         cli.print_help()
     try:
+        if args.command == "relays":
+            from .relay import catalog
+            for relay in sorted(catalog().values(), key=lambda entry: entry.id):
+                print(f"{relay.id}\t{relay.hostname}")
+            return 0
         if args.command in ("init", "create", "list", "config"):
             from . import management
             if args.command == "init":
@@ -98,7 +104,7 @@ def main(argv=None):
                 return 3
             if args.command == "config":
                 box = management.configure(args.box, name=args.name, color=args.color,
-                                           relay=args.relay, workdir=args.workdir)
+                                           relay=args.relay, workdir=args.workdir, confirm=args.confirm)
                 print(f"{box.id}\t{box.name}\t{box.color}\t{box.relay}\t{box.workdir}")
                 return 0
             print("ID\tNAME\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tPROVISIONING")

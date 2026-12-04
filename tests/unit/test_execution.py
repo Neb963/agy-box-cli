@@ -41,7 +41,8 @@ class ExecutionTests(unittest.TestCase):
         defaults = tomllib.loads(runtime.CONTAINERS_CONF.decode())
         self.assertEqual(defaults, {"engine": {"cgroup_manager": "cgroupfs",
                                              "events_logger": "file", "remote": False},
-                                    "containers": {"log_driver": "k8s-file", "default_sysctls": []},
+                                    "containers": {"log_driver": "k8s-file", "default_sysctls": [],
+                                                   "cgroups": "disabled"},
                                     "network": {"default_rootless_network_cmd": "pasta",
                                                 "pasta_options": ["--dns-host", "127.0.0.1"]}})
         intent = execution.Intent(self.box.id, "fedcba9876543210")

@@ -17,10 +17,14 @@ from .state import StateError, atomic_write, open_trusted_directory, read_privat
 # manager is needed. File events/logs do not depend on host journal sockets.
 # Do not request Podman's optional default ping_group_range write.
 # TCP/UDP workloads do not require ICMP ping support.
+# Inherit the delegated systemd service cgroup by default: a new terminal
+# cannot migrate an exec process into a sibling service's cgroup (cgroup v2
+# common-ancestor permission rule). Explicit per-container limits can use
+# --cgroups=enabled from the creating service. Never delegate the box slice.
 CONTAINERS_NAME = "agy-box-containers.conf"
 CONTAINERS_PATH = "/run/" + CONTAINERS_NAME
 CONTAINERS_CONF = (b'[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nremote = false\n'
-                   b'[containers]\nlog_driver = "k8s-file"\ndefault_sysctls = []\n'
+                   b'[containers]\nlog_driver = "k8s-file"\ndefault_sysctls = []\ncgroups = "disabled"\n'
                    b'[network]\ndefault_rootless_network_cmd = "pasta"\n'
                    b'pasta_options = ["--dns-host", "127.0.0.1"]\n')
 

@@ -100,8 +100,13 @@ not a storage or box-count limit.
 Use the native Fedora `podman` command from an ordinary box terminal, without
 `sudo`, a remote engine, a privileged daemon or a separate host user manager.
 The box-local runtime supplies cgroupfs, private file events/logs and the native
-pasta rootless network default. The delegated shell subtree includes container
-processes and helpers. Images and writable storage belong to the box's own home;
+pasta rootless network default. Containers inherit the invoking delegated
+shell service cgroup by default, so native `podman exec` from another box tab
+works without migrating across separately delegated systemd services. Container
+processes and helpers remain inside the box slice; `stop` accounts for all tabs.
+Separate per-container cgroups/resource limits are opt-in (`--cgroups=enabled`)
+and require managing that container from its creating service while it lives.
+Images and writable storage belong to the box's own home;
 run state belongs to its private XDG runtime. Use normal fully qualified image
 references, `podman pull`, `podman build`, and `podman run`.
 

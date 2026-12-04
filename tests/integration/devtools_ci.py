@@ -340,8 +340,10 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
         replacement = Session(a, cfg)
         sessions.append(replacement)
         sa = replacement
-        work(sa, script, "local", "alpha")
+        work(sa, script, "cross_tab", "alpha", fixture.EXIT_C)
         check(old_a & set(process_ids(a)), "Detached native process identity not retained")
+        observe_processes(a)
+        print("PASS: native cross-tab exec and assigned exit after original PTY close", flush=True)
         # Actual tunnel loss while both native engines/containers remain active.
         fixture.ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "down")
         try:

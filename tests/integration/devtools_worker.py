@@ -99,7 +99,8 @@ def start(tag):
     line(HOST_PORT, "host-" + tag)
     observed = {}
     for name in ("p13-pasta", "p13-host"):
-        state = json.loads(command("container", "inspect", name))[0]["State"]
+        details = json.loads(command("container", "inspect", name))[0]
+        state = details["State"]
         require(state["Running"] and state["Pid"] > 0 and state["ConmonPid"] > 0,
                 "Missing native container or conmon process")
         waiter = subprocess.Popen([PODMAN, "wait", name], stdin=subprocess.DEVNULL,
@@ -134,6 +135,16 @@ def shared(project):
             "Native keep-id bind mount did not preserve collaborator owner")
 
 
+def cross_tab(tag, exit_address):
+    line(PORT, tag)
+    line(HOST_PORT, "host-" + tag)
+    for name in ("p13-pasta", "p13-host"):
+        require(command("exec", name, "/probe", "version").strip() == "p13-static-fixture",
+                "Native container exec failed from another terminal")
+        command("exec", name, "/probe", "fetch",
+                "p13-cross-" + name + "-" + tag + ".agy-ci.net", "18080", exit_address)
+
+
 def offline(tag):
     for name in ("p13-pasta", "p13-host"):
         command("exec", name, "/probe", "deny", "93.184.216.34", "18080", timeout=20)
@@ -154,7 +165,7 @@ def reopen():
 def main():
     mode, *args = sys.argv[1:]
     actions = {"pull": pull, "start": start, "network": network, "shared": shared,
-               "offline": offline, "local": lambda tag: (line(PORT, tag), line(HOST_PORT, "host-" + tag)),
+               "offline": offline, "cross_tab": cross_tab, "local": lambda tag: (line(PORT, tag), line(HOST_PORT, "host-" + tag)),
                "reopen": reopen}
     actions[mode](*args)
     print("PASS: P13 native box workload " + mode, flush=True)

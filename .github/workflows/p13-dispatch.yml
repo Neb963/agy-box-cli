@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Requalify Fedora rootless workload proc mounts
+      - name: Requalify native cross-tab rootless cgroups
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

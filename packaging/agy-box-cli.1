@@ -80,6 +80,9 @@ for retained overwrite backup restoration and cleanup.
 .SH ROOTLESS CONTAINERS
 Use ordinary podman pull, build and run inside a box without sudo. The native
 local engine uses the box's private home, runtime and delegated cgroup.
+Containers inherit the invoking service cgroup by default to allow exec from
+another box tab. Separate per-container cgroups and limits are opt-in; manage
+such containers from the creating service. All tabs remain in the box slice.
 Publish local previews with -p 127.0.0.1:PORT:CONTAINERPORT; the listener stays
 inside the box. Host networking refers to the box network, not the workstation.
 Never use a host engine socket or remote engine. Use --userns=keep-id and

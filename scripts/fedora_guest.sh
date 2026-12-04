@@ -201,6 +201,13 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
     export AGY_BOX_MULLVAD_CI=1
   fi
   if [[ $3 == desktop ]]; then
+    # A workstation has one persistent host identity. Cloud Base otherwise
+    # changes its transient hostname at reboot, triggering Chromium's native
+    # other-host profile lock protection. Set the disposable guest's static
+    # hostname; never remove a Chromium singleton lock or change its profile.
+    hostnamectl set-hostname agy-ci-fedora
+    test "$(cat /etc/hostname)" = agy-ci-fedora
+    test "$(hostname)" = agy-ci-fedora
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard /usr/bin/weston-screenshooter
     export AGY_BOX_DESKTOP_CI=1
     rpm -q kwin weston konsole chromium waypipe
@@ -239,6 +246,8 @@ set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
 test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "1.$1.fc43"
+test "$(cat /etc/hostname)" = agy-ci-fedora
+test "$(hostname)" = agy-ci-fedora
 AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot
 test "$(getenforce)" = Enforcing
 REBOOT

@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Request exact main Fedora desktop guest (post-reboot native browser startup diagnostics)
+      - name: Request exact main Fedora desktop guest (static disposable guest identity and native Chromium reboot recovery)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

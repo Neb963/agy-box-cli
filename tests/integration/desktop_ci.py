@@ -591,7 +591,9 @@ def reboot():
           "Disposable desktop guest only")
     marker = Path("/var/lib/agy-box-cli-ci-desktop-reboot")
     prior_boot, box_id, prior_hostname = marker.read_text().splitlines()
-    print("Guest hostname after reboot:", "unchanged" if socket.gethostname() == prior_hostname else "changed", flush=True)
+    check(socket.gethostname() == prior_hostname,
+          "Disposable guest changed its static host identity across reboot")
+    print("PASS: persistent guest hostname unchanged across actual reboot", flush=True)
     check(Path("/proc/sys/kernel/random/boot_id").read_text().strip() != prior_boot,
           "Guest kernel boot ID did not change")
     cfg = management.load_config()

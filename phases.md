@@ -48,12 +48,12 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P05 — Execution and runtime lifecycle
 
 **Status:** ACTIVE  
-**Evidence:** P04 F/L/U/V qualification complete. P05 host egress guard, persistent user-manager masks, fixed PTY and private runtime lifecycle implemented; [CI run 37](https://github.com/Neb963/agy-box-cli/actions/runs/47259107071) F/L/U passed on the first implementation; full real public PTY, native mapping, alternate IPC/host guard and lifecycle integration added, verification pending.
+**Evidence:** Tested code `73ca8eb33be03ac93c6ef1a963a99bca6dab969f`: [CI run 44](https://github.com/Neb963/agy-box-cli/actions/runs/47261631782) passed all four F/L/U jobs (38 fast tests); [Fedora guest run 8](https://github.com/Neb963/agy-box-cli/actions/runs/47261631768) passed the exact installed RPM network/DNS/execution suite on booted Fedora 43, kernel 6.17.1-300.fc43.x86_64, systemd 258, Python 3.14.0, KVM, SELinux enforcing throughout. RPM SHA-256 `ffbbc7ef0818135b1a2e3498ce3a4eb0da0a39c2319706dec12d47cf9b2575d8`. Actual authorized concurrent PTYs, UID/GID/cgroup/network/mount identity, clean environment, private shared runtime and host IPC/scheduler/user-service denials, primary/subordinate UID IPv4/IPv6 host egress denial, detached process survival, complete stop without disturbing the other box, offline/retry, confirmed live reassignment and interrupted-operation exclusion all passed. Native UID/GID maps and parent namespace confinement independently verified. Nested network namespace creation was explicitly NOT RUN successfully on Ubuntu: independent stock control and confined operation both denied by the runner's AppArmor restriction. Actual child creation and namespace/cgroup observation plus initial-host listener denial passed on enforcing Fedora. No MAC restrictions weakened. Temporary guest push trigger removed; cleanup CI pending.
 
-- [ ] Authorized shell entry, clean environment, namespaces/mounts, private runtime and IPC, cgroup placement, user service/login prevention, host UID/subuid egress guard.
-- [ ] `open` shell backend, `stop`, detached work, activation/recovery exclusion.
+- [x] Authorized shell entry, clean environment, namespaces/mounts, private runtime and IPC, cgroup placement, user service/login prevention, host UID/subuid egress guard.
+- [x] `open` shell backend, `stop`, detached work, activation/recovery exclusion.
 
-**Required checks:** F/L/U; real systemd, PTY, identities, cgroups, denied paths and native user namespaces. Fedora guest confirmation is assigned to P06. EXEC-01/02, LIFE-01.
+**Required checks:** F/L/U passed; early V resolves native nested-namespace platform limitation and confirms actual execution. Combined execution/coexistence V remains mandatory in P06. EXEC-01/02, LIFE-01. Reboot lifecycle verification remains assigned to later phases.
 
 ## P06 — Desktop Mullvad coexistence
 

@@ -67,6 +67,8 @@ def check():
         return parse_response(response.read(LIMIT + 1))
     except (ssl.SSLError, http.client.HTTPException, ValueError, UnicodeError):
         return {"result": "UNVERIFIED"}
+    except socket.gaierror:
+        return {"result": "DNS"}
     except OSError:
         return {"result": "OFFLINE"}
     finally:

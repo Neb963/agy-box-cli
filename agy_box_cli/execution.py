@@ -71,7 +71,7 @@ def cgroup(box_id):
 
 
 def unit_name(intent, purpose="shell"):
-    if purpose not in ("shell", "auth", "inspect", "transfer"):
+    if purpose not in ("shell", "auth", "inspect", "transfer", "diagnostic"):
         raise ValueError("Invalid execution service purpose")
     return "agy-box-cli-" + purpose + "-" + intent.id + "-" + intent.nonce + ".service"
 
@@ -98,7 +98,7 @@ def _owned(box, unit, info):
     if kind is not None:
         expected = credentials.description(box.id, kind)
     else:
-        match = re.fullmatch(r"agy-box-cli-(shell|auth|inspect|transfer)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
+        match = re.fullmatch(r"agy-box-cli-(shell|auth|inspect|transfer|diagnostic)-" + box.id + r"-([0-9a-f]{16})\.service", unit)
         if match is None:
             raise StateError("Unexpected execution unit name")
         expected = description(Intent(box.id, match[2]), match[1])
@@ -121,6 +121,7 @@ def units(box):
                       "agy-box-cli-auth-" + box.id + "-*.service",
                       "agy-box-cli-inspect-" + box.id + "-*.service",
                       "agy-box-cli-transfer-" + box.id + "-*.service",
+                      "agy-box-cli-diagnostic-" + box.id + "-*.service",
                       *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
     owned = []
     for line in result.decode().splitlines():
@@ -437,6 +438,59 @@ def github_locked(box, config, data, *, action="provision"):
         raise StateError("GitHub worker failed to complete; run stop before retrying auth refresh")
     except BaseException:
         _log("github-" + action, box, "ERROR", intent.nonce)
+        raise
+
+
+def diagnostic_arguments(box, record, intent):
+    """Fixed HTTPS check with the same UID, network and mount view as a box."""
+    return ("--quiet", "--wait", "--pipe", "--collect",
+            "--unit=" + unit_name(intent, "diagnostic"),
+            "--description=" + description(intent, "diagnostic"),
+            "--slice=" + slice_name(box.id), "--service-type=exec",
+            "--uid=" + str(box.uid), "--gid=" + str(box.gid),
+            "--working-directory=/",
+            "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
+            "--property=ProtectHome=read-only",
+            "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
+            "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
+            "--property=LimitCORE=0", "--property=RuntimeMaxSec=20s",
+            "--property=TimeoutStopSec=3s", "--property=KillMode=control-group",
+            "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-inspect "
+            + intent.id + " " + intent.nonce,
+            *runtime.mount_properties(box),
+            "/usr/bin/env", "-i", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",
+            "/usr/bin/python3", "-I", "-m", "agy_box_cli.network_probe")
+
+
+def diagnostic_probe_locked(box, record):
+    """Read-only bounded application-UID probe; caller holds mutation lock."""
+    from .agy_binary import require_clear
+    require_clear()
+    if excluded(box.id):
+        raise StateError("Interrupted operation; recover before checking connectivity")
+    verify_processes(box, units(box))
+    temporary = not os.path.lexists(runtime.path(box))
+    intent = Intent(box.id, secrets.token_hex(8))
+    _save(intent, "inspect")
+    try:
+        runtime.prepare(box)
+        try:
+            raw = run_tool(Tool.SYSTEMD_RUN, diagnostic_arguments(box, record, intent), timeout=30)
+        except NativeError:
+            raw = b""
+        unit = unit_name(intent, "diagnostic")
+        info = _info(unit)
+        if _owned(box, unit, info) and info.get("ActiveState") not in ("inactive", "failed"):
+            raise StateError("Diagnostic worker remains active; run stop before retrying")
+        verify_processes(box, units(box))
+        if temporary:
+            runtime.remove(box)
+        _clear(box.id, "inspect")
+        result = activation.parse_probe(raw)
+        _log("doctor", box, result["result"], intent.nonce)
+        return result
+    except BaseException:
+        _log("doctor", box, "ERROR", intent.nonce)
         raise
 
 

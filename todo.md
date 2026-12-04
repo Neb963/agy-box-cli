@@ -7,4 +7,4 @@
 - [ ] Complete command reference, installation, recovery and migration instructions; remove stale development guidance.
 - [ ] F/L/U plus affected enforcing Fedora guest suites; inspect actual results and record exact SHA.
 
-**Next action:** Finish layer-specific diagnostics, application probe, journal and documentation; extend installed and real Linux regression tests.
+**Next action:** Finish global and per-box diagnostic reporting, audit and documentation; validate the new owned application-UID probe and status logic in CI.

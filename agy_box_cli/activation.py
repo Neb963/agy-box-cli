@@ -108,11 +108,18 @@ def _trusted_probe(record, worker):
         *resolver.mount_properties(record),
         "/usr/bin/python3", "-I", "-m", "agy_box_cli.network_probe",
     ), timeout=25)
+    return parse_probe(raw)
+
+
+def parse_probe(raw):
+    """Validate bounded fixed-probe output before using it as exit evidence."""
     try:
+        if len(raw) > 65536:
+            raise ValueError
         result = json.loads(raw)
         if not isinstance(result, dict):
             raise ValueError
-        if result.get("result") in ("OFFLINE", "UNVERIFIED") and set(result) == {"result"}:
+        if result.get("result") in ("OFFLINE", "UNVERIFIED", "DNS") and set(result) == {"result"}:
             return result
         if (set(result) != {"result", "ip", "hostname", "mullvad"}
                 or result["result"] != "OBSERVED" or type(result["mullvad"]) is not bool
@@ -173,8 +180,8 @@ def _finish(box, record, result, *, previously_online, enable):
     kind = result["result"]
     if kind != "OBSERVED":
         _block(record)
-        return _save(box, "OFFLINE" if kind == "OFFLINE" else "UNVERIFIED",
-                     "TRANSPORT" if kind == "OFFLINE" else "CHECK_FAILED")
+        return _save(box, "OFFLINE" if kind in ("OFFLINE", "DNS") else "UNVERIFIED",
+                     {"OFFLINE": "TRANSPORT", "DNS": "RESOLVER"}.get(kind, "CHECK_FAILED"))
     wrong = not result["mullvad"] or not _matches(box, result["hostname"])
     collisions = []
     for other, active, observed in _other_active(box):
@@ -256,7 +263,7 @@ def activate(box, *, allow_rebuild=True):
 def diagnose(box):
     """Check only an already enabled path; never enable a disabled one."""
     record = _runtime(box.id)
-    if record is None or not record.ready or record.gate_mode != "online":
+    if record is None:
         return observation(box)
     if record.endpoint != box.relay_endpoint:
         _block(record)
@@ -264,6 +271,8 @@ def diagnose(box):
     try:
         owner = gateway.verify_enforcement(load_tunnel())
         gate.verify(record)
+        if not record.ready or record.gate_mode != "online":
+            return observation(box)
         if not transport.independent(owner):
             _block(record)
             return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
@@ -272,7 +281,8 @@ def diagnose(box):
             _block(record)
             return _save(box, "OFFLINE", "RESOLVER")
         try:
-            result = _trusted_probe(record, worker)
+            from .execution import diagnostic_probe_locked
+            result = diagnostic_probe_locked(box, record)
         except (NativeError, OSError):
             result = {"result": "UNVERIFIED"}
         return _finish(box, record, result, previously_online=True, enable=False)
@@ -297,26 +307,29 @@ def stop_box(box_id):
 
 
 def status(box, *, fresh=None):
-    """A listing is not a new verification; show last observation separately."""
+    """Report current enforcement separately from the last exit observation."""
     if not box.relay_endpoint:
         return ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", "UNASSIGNED")
     record = _runtime(box.id)
-    old = fresh if fresh is not None else observation(box)
+    old = observation(box)
     runtime = "STOPPED" if record is None else ("READY" if record.ready else "ERROR")
-    enabled = bool(record is not None and record.ready and record.gate_mode == "online")
-    state = "UNVERIFIED" if old is None else old.state
-    if enabled:
+    enabled = False
+    state = "UNVERIFIED"
+    detail = "STOPPED" if record is None else (old.detail if old else "CHECK_FAILED")
+    if record is not None:
         try:
             owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
-            if owner is None:
-                raise StateError("Missing gateway")
+            if owner is None or record.endpoint != box.relay_endpoint or not record.ready:
+                raise StateError("Invalid owned network runtime")
             gateway._verify_gateway(owner)
             gate.verify(record)
+            enabled = record.gate_mode == "online"
+            if old is not None and old.state == "OFFLINE":
+                state = "OFFLINE"
+            elif enabled and old is not None and fresh == old and old.state == "ONLINE":
+                state = "ONLINE"
         except (StateError, NativeError, OSError, ValueError):
-            runtime, state, enabled = "ERROR", "UNVERIFIED", False
-    if state == "ONLINE" and (fresh is None or not enabled):
-        state = "UNVERIFIED"
+            runtime, state, enabled, detail = "ERROR", "UNVERIFIED", False, "ENFORCEMENT"
     return (runtime, state, old.address if old and old.address else "-",
             str(old.checked_at) if old else "-", str(old.observed_at) if old and old.observed_at else "-",
-            "yes" if enabled else "no",
-            old.detail if old else "CHECK_FAILED")
+            "yes" if enabled else "no", detail)

@@ -41,6 +41,17 @@ def main():
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):
         private_directory(path)
 
+    root_info = Path("/").stat()
+    print(f"System root: uid={root_info.st_uid} gid={root_info.st_gid} "
+          f"mode={stat.S_IMODE(root_info.st_mode):04o}")
+    # Exercise the actual DAC boundary with no privileged supplementary groups.
+    root_access = subprocess.run(
+        ["/usr/bin/python3", "-I", "-c",
+         "import os; assert not os.access('/', os.W_OK)"],
+        user=65534, group=65534, extra_groups=[], capture_output=True, timeout=10,
+    )
+    require(root_access.returncode == 0, "Unprivileged identity could write to system root")
+
     entry = Path(CLI)
     info = entry.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0

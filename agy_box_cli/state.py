@@ -19,20 +19,29 @@ class StateError(RuntimeError):
     """Unsafe or unavailable state."""
 
 
-def _check_directory(fd, owner):
+def _check_directory(fd, owner, *, system_root=False):
     info = os.fstat(fd)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
-        raise StateError("Untrusted management directory")
+    forbidden = 0o022
+    # Fedora Cloud may ship / as root:root 0775. GID 0 is a trusted
+    # system group; box identities must never receive it. This exception
+    # applies only to /, not to any managed directory or other ancestor.
+    if system_root and owner == 0 and info.st_gid == 0:
+        forbidden = 0o002
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & forbidden:
+        raise StateError(
+            f"Untrusted management directory (uid={info.st_uid}, gid={info.st_gid}, "
+            f"mode={stat.S_IMODE(info.st_mode):04o})"
+        )
 
 
 @contextmanager
 def open_trusted_directory(path):
-    """Open an absolute path without following any symlink or writable ancestor."""
+    """Open an absolute path through system-owned ancestors without symlinks."""
     if not isinstance(path, str) or not path.startswith("/") or os.path.normpath(path) != path:
         raise StateError("Invalid management directory path")
     fd = os.open("/", _DIR_FLAGS)
     try:
-        _check_directory(fd, 0)
+        _check_directory(fd, 0, system_root=True)
         for part in path.split("/")[1:]:
             if not part:
                 raise StateError("Invalid management directory component")
@@ -87,6 +96,8 @@ def atomic_write(directory, name, data, *, owner=0):
     """Flush file, atomically replace, then flush directory; never follow links."""
     _check_directory(directory, owner)
     _check_name(name)
+    if name == LOCK_NAME:
+        raise StateError("The mutation lock inode must never be replaced")
     if not isinstance(data, bytes):
         raise TypeError("Management file content must be bytes")
     try:

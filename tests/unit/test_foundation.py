@@ -3,10 +3,12 @@ import fcntl
 import io
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from agy_box_cli import cli, config, native, state
@@ -110,6 +112,31 @@ class StateTests(unittest.TestCase):
                 with state._lock(self.fd, owner=self.uid, timeout=0):
                     self.fail("double acquisition")
         with state._lock(self.fd, owner=self.uid, timeout=0):
+            self.assertEqual((self.root / state.LOCK_NAME).stat().st_ino, inode)
+
+    def test_system_root_group_exception_is_narrow(self):
+        for uid, gid, mode, root, allowed in (
+            (0, 0, 0o775, True, True),
+            (0, 0, 0o775, False, False),
+            (0, 99, 0o775, True, False),
+            (99, 0, 0o775, True, False),
+            (0, 0, 0o777, True, False),
+            (0, 0, 0o755, True, True),
+        ):
+            with self.subTest(uid=uid, gid=gid, mode=mode, root=root):
+                info = SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=uid, st_gid=gid)
+                with patch("agy_box_cli.state.os.fstat", return_value=info):
+                    if allowed:
+                        state._check_directory(self.fd, 0, system_root=root)
+                    else:
+                        with self.assertRaises(state.StateError):
+                            state._check_directory(self.fd, 0, system_root=root)
+
+    def test_atomic_write_never_replaces_lock_inode(self):
+        with state._lock(self.fd, owner=self.uid):
+            inode = (self.root / state.LOCK_NAME).stat().st_ino
+            with self.assertRaisesRegex(state.StateError, "must never be replaced"):
+                self.write(state.LOCK_NAME, b"unsafe")
             self.assertEqual((self.root / state.LOCK_NAME).stat().st_ino, inode)
 
     def test_lock_rejects_symlink(self):

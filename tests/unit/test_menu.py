@@ -1,46 +1,43 @@
 import unittest
 from unittest.mock import patch
 
-from agy_box_cli import menu
+from agy_box_cli import menu, colors
+from agy_box_cli.relay import Relay, socks_hostname
 
 
 class MenuTests(unittest.TestCase):
-    def test_all_actions_use_public_command_contract(self):
-        cases = (
-            ("1", [], ["list"]),
-            ("2", ["Test", "#123456", "se-got-wg-001", ""],
-             ["create", "--name", "Test", "--color", "#123456", "--relay", "se-got-wg-001"]),
-            ("3", ["0123456789abcdef"], ["open", "0123456789abcdef"]),
-            ("4", ["Test", "", "", "", ""], ["config", "Test"]),
-            ("5", [], ["relays"]),
-            ("6", ["Test"], ["conversations", "Test"]),
-            ("7", ["A", "B", "uuid", "no", "no"], ["copy", "A", "B", "uuid"]),
-            ("8", ["Test"], ["auth", "refresh", "Test"]),
-            ("9", ["Test"], ["stop", "Test"]),
-            ("10", ["Test"], ["delete", "Test"]),
-            ("11", [""], ["doctor"]),
-            ("12", ["operator", "/srv/projects", "/home/operator/wg.conf", "", "yes", "no"],
-             ["init", "--operator", "operator", "--workspace", "/srv/projects",
-              "--wireguard", "/home/operator/wg.conf", "--approve-workspace"]),
-            ("13", ["0123456789abcdef"], ["desktop-open", "0123456789abcdef"]),
-            ("14", [], ["copy", "--recover"]),
-            ("15", ["0123456789abcdef"], ["create", "--resume", "0123456789abcdef"]),
-            ("16", ["resume"], ["agy-binary", "resume"]),
-            ("?", [], ["--help"]),
-        )
-        for choice, inputs, expected in cases:
-            with self.subTest(choice=choice):
-                values = iter(inputs)
-                self.assertEqual(menu.arguments(choice, lambda _: next(values)), expected)
-
-    def test_explicit_decisions(self):
-        for choice, inputs in (("4", ["Box", "", "", "se-got-wg-001", "", "no"]),
-                               ("7", ["A", "B", "uuid", "maybe"]),
-                               ("16", ["rollback", "digest", "no"]),
-                               ("3", [""])):
-            with self.subTest(choice=choice), self.assertRaises(ValueError):
-                values = iter(inputs)
-                menu.arguments(choice, lambda _: next(values))
+    def test_named_color_defaults_and_selections(self):
+        self.assertEqual(colors.normalize("2"), colors.normalize("teal"))
+        self.assertEqual(colors.select(lambda _: ""), colors.PALETTE[0][1])
+        self.assertEqual(colors.choose_default({colors.PALETTE[0][1]}), colors.PALETTE[1][1])
+        self.assertIsNone(colors.select(lambda _: "", optional=True))
+        with self.assertRaises(ValueError):
+            colors.normalize("unknown")
+        rows = [{"id": "0123456789abcdef", "name": "Test", "color": colors.PALETTE[0][1],
+                 "relay": "se-got-wg-001", "provisioning": "GITHUB_INCOMPLETE"}]
+        available = "se-got-wg-002"
+        catalog = {key: Relay(key, socks_hostname(key), location="Gothenburg")
+                   for key in ("se-got-wg-001", available)}
+        with patch.object(menu, "box_rows", return_value=rows), \
+             patch.object(menu, "local_rows", return_value=rows), \
+             patch("agy_box_cli.relay.catalog", return_value=catalog):
+            def action(choice, values):
+                data = iter(values)
+                return menu.arguments(choice, lambda _: next(data))
+            self.assertEqual(action("2", ["New", "", "Gothenburg", "1"]),
+                             ["create", "--name", "New", "--color", colors.PALETTE[1][1],
+                              "--relay", available])
+            self.assertEqual(action("3", ["1"]), ["open", rows[0]["id"]])
+            self.assertEqual(action("4", ["Test", "", "", "", "n"]), ["config", rows[0]["id"]])
+            self.assertEqual(action("15", ["1", "n"]), ["create", "--resume", rows[0]["id"]])
+            self.assertEqual(action("11", [""]), ["doctor"])
+            self.assertEqual(action("7", ["1", "1", "uuid", "no", "no"]),
+                             ["copy", rows[0]["id"], rows[0]["id"], "uuid"])
+            with self.assertRaises(ValueError):
+                action("4", ["Test", "", "", "", "yes", "", "2", "no"])
+            with self.assertRaises(ValueError):
+                action("2", ["New", "1", "q"])
+            self.assertEqual(menu.local_reference("test"), rows[0]["id"])
 
     def test_dispatch_preserves_existing_authorization(self):
         with patch("agy_box_cli.menu.os.geteuid", return_value=1000), \

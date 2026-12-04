@@ -1,8 +1,14 @@
 """TTY-only menu; every action uses the same public argument parser."""
 
+import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+
+from . import colors
+from .config import ConfigError, validate_box_id, validate_name
+from .state import StateError
 
 
 def _ask(label, *, optional=False, read=input):
@@ -10,6 +16,105 @@ def _ask(label, *, optional=False, read=input):
     if not value and not optional:
         raise ValueError("A value is required; no changes made")
     return value
+
+
+def box_rows():
+    command = ["/usr/bin/agy-box-cli", "list", "--json"]
+    if os.geteuid() != 0:
+        command = ["/usr/bin/sudo", "--", *command]
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=60, check=False)
+    if result.returncode:
+        raise StateError("Cannot list boxes; run installation doctor")
+    return json.loads(result.stdout)
+
+
+def local_rows():
+    """Unprivileged display data only; the fixed launcher revalidates the ID."""
+    from .desktop import MARKER, PREFIX
+    result = []
+    for path in sorted((Path.home() / ".local/share/applications").glob(PREFIX + "*.desktop")):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 8192:
+                continue
+            box_id = validate_box_id(path.stem.removeprefix(PREFIX))
+            lines = path.read_text(encoding="utf-8").splitlines()
+            if (not lines or lines[0] != MARKER.rstrip() + " " + box_id
+                    or "Exec=/usr/bin/agy-box-cli desktop-open " + box_id not in lines):
+                continue
+            names = [line.removeprefix("Name=AGY: ").replace("\\\\", "\\")
+                     for line in lines if line.startswith("Name=AGY: ")]
+            if len(names) == 1:
+                result.append({"id": box_id, "name": validate_name(names[0])})
+        except (OSError, ValueError):
+            continue
+    return result
+
+
+def local_reference(name):
+    matches = [row["id"] for row in local_rows() if row["name"].casefold() == name.casefold()]
+    if len(matches) != 1:
+        raise StateError("Unknown or ambiguous box name; use the menu or desktop shortcut")
+    return matches[0]
+
+
+def pick_box(read=input, *, local=False, pending=False, optional=False, label="Box"):
+    rows = (local_rows() if local and os.geteuid() != 0 else box_rows())
+    if pending:
+        rows = [row for row in rows if row.get("provisioning") in ("CREATING", "GITHUB_INCOMPLETE")]
+    for index, row in enumerate(rows, 1):
+        print(f" {index:2}  {row['name']}  {row.get('provisioning', '')}")
+    value = _ask(label + " (number or name" + (", blank: all" if optional else "") + ")",
+                 optional=optional, read=read)
+    if not value and optional:
+        return None
+    if value.isdecimal() and 1 <= int(value) <= len(rows):
+        return rows[int(value)-1]["id"]
+    matches = [row["id"] for row in rows if row["id"] == value or row["name"].casefold() == value.casefold()]
+    if len(matches) != 1:
+        raise ValueError("Select an existing box; no changes made")
+    return matches[0]
+
+
+def pick_relay(read=input, *, optional=False, current=None, rows=None):
+    from .relay import catalog
+    rows = box_rows() if rows is None else rows
+    used = {row["relay"] for row in rows if row["id"] != current}
+    entries = [item for key, item in sorted(catalog().items()) if key not in used]
+    if not entries:
+        raise StateError("No unused supported relay is available")
+    if optional:
+        if read("Change exit relay? [y/N]: ").strip().lower() not in ("y", "yes"):
+            return None
+    while True:
+        query = read("Filter unused relays (country, city or ID; Enter: all, q: cancel): ").strip()
+        if query.lower() == "q":
+            raise ValueError("Relay selection canceled; no changes made")
+        matches = [item for item in entries if query.casefold() in
+                   (item.id + " " + item.location).casefold()]
+        if not matches:
+            print("No matching unused relay.")
+            continue
+        page = 0
+        while True:
+            start = page * 20
+            for index, item in enumerate(matches[start:start+20], start+1):
+                print(f" {index:3}  {item.location or item.id.rsplit('-wg-', 1)[0]}  [{item.id}]")
+            print(f"{start+1}-{min(start+20, len(matches))} of {len(matches)}")
+            value = read("Relay number (n: next, p: previous, f: filter, q: cancel): ").strip().lower()
+            if value == "q":
+                raise ValueError("Relay selection canceled; no changes made")
+            if value == "f":
+                break
+            if value == "n" and start+20 < len(matches):
+                page += 1
+            elif value == "p" and page:
+                page -= 1
+            elif value.isdecimal() and 1 <= int(value) <= len(matches):
+                return matches[int(value)-1].id
+            elif any(item.id == value for item in matches):
+                return value
+            else:
+                print("Select a listed relay.")
 
 
 def arguments(choice, read=input):
@@ -33,25 +138,32 @@ def arguments(choice, read=input):
     if choice == "1":
         return ["list"]
     if choice == "2":
-        return ["create", "--name", ask("Name"), "--color", ask("Color (#RRGGBB)"),
-                "--relay", ask("Relay ID"), *options((("--workdir", "Working directory"),))]
+        rows = box_rows()
+        name = ask("Name")
+        color = colors.select(read, used={row["color"] for row in rows})
+        relay = pick_relay(read, rows=rows)
+        print(f"Create {name}: exit {relay}, shared workspace.")
+        return ["create", "--name", name, "--color", color, "--relay", relay]
     if choice == "3":
-        return ["open", ask("Box ID (or name when running with sudo)")]
+        return ["open", pick_box(read, local=True)]
     if choice == "4":
-        reference = ask("Box")
-        args = options((("--name", "Name"), ("--color", "Color (#RRGGBB)"),
-                        ("--relay", "Relay ID"), ("--workdir", "Working directory")))
-        if "--relay" in args:
+        reference = pick_box(read)
+        args = options((("--name", "Name"), ("--workdir", "Working directory")))
+        color = colors.select(read, optional=True)
+        if color is not None:
+            args.extend(("--color", color))
+        relay = pick_relay(read, optional=True, current=reference)
+        if relay is not None:
             if not yes("Confirm stopping runtime and reassigning the relay"):
                 raise ValueError("Relay change canceled; no changes made")
-            args.append("--confirm")
+            args.extend(("--relay", relay, "--confirm"))
         return ["config", reference, *args]
     if choice == "5":
         return ["relays"]
     if choice == "6":
-        return ["conversations", ask("Box")]
+        return ["conversations", pick_box(read)]
     if choice == "7":
-        args = ["copy", ask("Stopped source box"), ask("Stopped destination box"),
+        args = ["copy", pick_box(read, label="Stopped source box"), pick_box(read, label="Stopped destination box"),
                 ask("Full conversation UUID")]
         if yes("Authorize replacing colliding selected artifacts"):
             args.append("--overwrite")
@@ -59,14 +171,14 @@ def arguments(choice, read=input):
             args.append("--allow-incomplete")
         return args
     if choice == "8":
-        return ["auth", "refresh", ask("Box")]
+        return ["auth", "refresh", pick_box(read)]
     if choice == "9":
-        return ["stop", ask("Box")]
+        return ["stop", pick_box(read)]
     if choice == "10":
         # The direct command displays the exact home and confirms the decision.
-        return ["delete", ask("Box")]
+        return ["delete", pick_box(read)]
     if choice == "11":
-        reference = ask("Box (blank: all and host)", True)
+        reference = pick_box(read, optional=True)
         return ["doctor", *([reference] if reference else [])]
     if choice == "12":
         args = ["init", *options((("--operator", "Operator"), ("--workspace", "Workspace"),
@@ -82,11 +194,17 @@ def arguments(choice, read=input):
                 args.append("--repair-existing")
         return args
     if choice == "13":
-        return ["desktop-open", ask("Immutable box ID")]
+        return ["desktop-open", pick_box(read, local=True)]
     if choice == "14":
         return ["copy", "--recover"]
     if choice == "15":
-        return ["create", "--resume", ask("Immutable box ID")]
+        reference = pick_box(read, pending=True)
+        relay = pick_relay(read, optional=True, current=reference)
+        if relay is not None:
+            if not yes("Confirm changing the incomplete box exit and stopping its runtime"):
+                raise ValueError("Relay change canceled; no changes made")
+            return ["create", "--resume", reference, "--relay", relay, "--confirm"]
+        return ["create", "--resume", reference]
     if choice == "16":
         action = ask("Shared AGY action (promote/rollback/resume)")
         if action == "resume":
@@ -135,7 +253,7 @@ def run():
         except (EOFError, KeyboardInterrupt):
             print("\nMenu closed.")
             return 0
-        except ValueError as error:
+        except (ValueError, StateError) as error:
             print(str(error), file=sys.stderr)
         except OSError:
             print("Cannot start installed CLI; check the RPM installation", file=sys.stderr)

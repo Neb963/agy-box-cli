@@ -1,6 +1,7 @@
 """Public provider metadata; never access account APIs or choose another exit."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import unicodedata
 import http.client
 import json
 import re
@@ -28,6 +29,7 @@ def socks_hostname(relay):
 class Relay:
     id: str
     hostname: str
+    location: str = field(default="", kw_only=True)
 
     def __post_init__(self):
         if self.hostname != socks_hostname(self.id):
@@ -73,7 +75,15 @@ def parse_catalog(data):
                 continue
             if type(row.get("socks_port")) is not int or row["socks_port"] != 1080:
                 raise ValueError
-            result[name] = Relay(name, row["socks_name"])
+            # Display-only provider metadata; never used for assignment.
+            parts = []
+            for key in ("country_name", "city_name"):
+                value = row.get(key)
+                if (isinstance(value, str) and 0 < len(value) <= 100
+                        and not any(unicodedata.category(char).startswith("C")
+                                    or unicodedata.category(char) in ("Zl", "Zp") for char in value)):
+                    parts.append(value)
+            result[name] = Relay(name, row["socks_name"], location=", ".join(parts))
         if not result:
             raise ValueError
         return result

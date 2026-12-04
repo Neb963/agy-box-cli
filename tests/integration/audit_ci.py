@@ -2,6 +2,8 @@
 import re
 import subprocess
 from collections import Counter
+from pathlib import Path
+import time
 
 
 def read(*args, allowed=(0,)):
@@ -14,9 +16,18 @@ def read(*args, allowed=(0,)):
 status = read("/usr/sbin/auditctl", "-s")
 assert re.search(r"^enabled\s+[12]\s*$", status, re.M), "Kernel audit disabled"
 assert re.search(r"^lost\s+0\s*$", status, re.M), "Kernel audit lost records"
-sentinel = read("/usr/sbin/ausearch", "-m", "USER", "-ts", "boot", "--raw")
-assert "agy_box_cli_audit_probe" in sentinel, "Audit sentinel absent"
-raw = read("/usr/sbin/ausearch", "-m", "AVC,USER_AVC", "-ts", "boot", "--raw", allowed=(0, 1))
+# Read the actual auditd disk records, not ausearch's boot-time heuristic
+# (the guest clock may be corrected after boot).
+for attempt in range(10):
+    files = sorted(Path("/var/log/audit").glob("audit.log*"))
+    raw = ""
+    for path in files:
+        assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 64 * 1024 * 1024
+        raw += path.read_text(errors="replace") + "\n"
+    if "agy_box_cli_audit_probe" in raw:
+        break
+    time.sleep(1)
+assert "agy_box_cli_audit_probe" in raw, "Audit sentinel absent from actual log"
 records = Counter()
 resolver_denials = 0
 for line in raw.splitlines():

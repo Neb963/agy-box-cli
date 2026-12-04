@@ -99,7 +99,8 @@ def configuration(upstream, ca):
              ' directory: "/"', ' pidfile: ""', " do-daemonize: no", " use-syslog: no",
              " verbosity: 0", " log-queries: no", " log-replies: no",
              ' module-config: "iterator"', " hide-identity: yes", " hide-version: yes",
-             " serve-expired: no", " tls-cert-bundle: " + ca,
+             " serve-expired: no", " tcp-auth-query-timeout: 8000",
+             " tls-cert-bundle: " + ca,
              "forward-zone:", ' name: "."', " forward-tls-upstream: yes", " forward-first: no"]
     lines += [f" forward-addr: {address}@853#{upstream.auth_name}" for address in upstream.addresses]
     return ("\n".join(lines) + "\n").encode("ascii")

@@ -1,4 +1,4 @@
-name: P11 native format observation
+name: P11 native format observation (default model)
 on:
   push:
     branches: [main]

@@ -7,4 +7,4 @@
 - [x] Add real UID/SQLite, pinned vendor executable, installed service, isolation, unknown metadata and recovery regression.
 - [ ] Run F/L/U, resolve failures, remove temporary observation workflow and close phase.
 
-Next: inspect network/execution L in CI 90 (F/identity L/U passed). Native writer observation 3 failed obsolete explicit model selection; retry current default model against isolated local provider. Remove temporary workflow after verified evidence. No phase completion claim.
+CI 90 all four F/L/U jobs passed at `5b14637cb5996b2c3f48412a07c897392a096409`. Next: inspect current-default-model native writer observation and exact-SHA CI, remove temporary workflow, verify cleanup, close P11. No phase completion claim.

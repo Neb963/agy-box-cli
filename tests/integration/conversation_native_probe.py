@@ -17,8 +17,8 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agy_box_cli import conversations as conv
 
-MODELS = ("gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-2.5-flash",
-          "gemini-2.5-pro", "gemini-3.5-flash", "p11-fixture")
+MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon",
+          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro")
 REPLY = "P11 synthetic reply"
 
 
@@ -90,9 +90,14 @@ def main():
                "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{provider.server_port}",
                "NO_PROXY": "127.0.0.1,localhost"}
         try:
+            (app / "conversations").mkdir(mode=0o700)
+            empty = subprocess.run([str(binary), "conversations", "list", "--limit", "0"],
+                                   cwd=alpha, env=env, stdin=subprocess.DEVNULL,
+                                   capture_output=True, check=True, timeout=15)
+            print("Observed empty native output:", repr(empty.stdout), flush=True)
             for n, workspace in enumerate((alpha, alpha, beta), 1):
-                result = subprocess.run([str(binary), "--model", "gemini-3-flash-preview",
-                                         "--print-timeout=15s", "--print", f"P11 synthetic prompt {n}"],
+                result = subprocess.run([str(binary), "--print-timeout=15s",
+                                         "--print", f"P11 synthetic prompt {n}"],
                                         cwd=workspace, env=env, stdin=subprocess.DEVNULL,
                                         capture_output=True, timeout=30)
                 if result.returncode or REPLY.encode() not in result.stdout:
@@ -121,8 +126,20 @@ def main():
         print("Observed native workspace sources:",
               "summary" if workspace is not None else "none",
               "per-conversation" if fallback is not None else "none", flush=True)
+        if workspace is None and fallback is None:
+            path = app / "conversations" / (row.id + ".db")
+            with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                print("Observed main trajectory type/source:",
+                      db.execute("SELECT trajectory_type, source FROM trajectory_meta").fetchall(),
+                      flush=True)
+                blobs = db.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchall()
+                if len(blobs) == 1:
+                    print("Observed main workspace/identity field sizes:",
+                          [(number, len(value)) for number, value in conv._fields(blobs[0][0])],
+                          flush=True)
         paths.append(tuple(workspace or fallback or []))
     assert sorted(paths) == sorted([(str(alpha),), (str(alpha),), (str(beta),)]), "Current native workspace metadata mismatch"
+    assert conv.parse_list(empty.stdout) == [], "Initialized empty listing format mismatch"
     assert len(rows) == 3 and all(row.status == "idle" for row in rows)
     print("PASS: actual 1.5.24 credential-free writer generated three histories in two workspaces; adapter reads authoritative workspace metadata", flush=True)
 

@@ -228,7 +228,7 @@ def verify_process(record, worker):
                        for key in ("CapEff", "CapPrm", "CapBnd"))):
             raise ValueError
         if Path("/sys/fs/selinux/enforce").exists():
-            context = (proc / "attr/current").read_text().strip("\\0\\n").split(":")
+            context = (proc / "attr/current").read_text().strip("\0\n").split(":")
             if len(context) < 4 or context[2] != SELINUX_DOMAIN:
                 raise ResolverError("RESOLVER_DOMAIN")
         if _info(record).get("MainPID") != str(pid):

@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle || $2 == upgrade ]]
+[[ $2 == package || $2 == network || $2 == network-updated || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle || $2 == upgrade ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -184,7 +184,7 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle || $suite == upgrade ]]; then
+if [[ $suite == network || $suite == network-updated || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle || $suite == upgrade ]]; then
   for path in "$repo"/tests/integration/*.py "$repo"/tests/integration/*.c; do
     file=$(basename "$path")
     [[ $file =~ ^[a-z0-9_]+\.(py|c)$ ]]
@@ -218,7 +218,7 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$initial_sha" "$initial_release"
-if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle || $3 == upgrade ]]; then
+if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle || $3 == upgrade ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip btrfs-progs
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
@@ -248,6 +248,28 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $
   if [[ $3 == lifecycle || $3 == upgrade ]]; then
     export AGY_BOX_LIFECYCLE_CI=1
   fi
+  # Observe actual SELinux domain and relevant denial categories even on success.
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install audit
+  if [[ $3 == network-updated ]]; then
+    timeout 600 dnf -y --refresh --setopt=timeout=30 upgrade selinux-policy selinux-policy-targeted
+  fi
+  systemctl start auditd.service
+  /usr/sbin/auditctl -m agy_box_cli_audit_probe
+  # Only in the disposable guest, include normally suppressed denial records.
+  # This never disables enforcing mode.
+  /usr/sbin/semodule -DB
+  rpm -q unbound redsocks selinux-policy-targeted systemd
+  audit_report() {
+    rc=$?
+    trap - EXIT
+    set +e
+    python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py
+    audit_rc=$?
+    /usr/sbin/semodule -B
+    if (( rc != 0 )); then exit "$rc"; fi
+    exit "$audit_rc"
+  }
+  trap audit_report EXIT
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
   if [[ $3 == upgrade ]]; then

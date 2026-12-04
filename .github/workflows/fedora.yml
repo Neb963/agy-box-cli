@@ -16,6 +16,11 @@ on:
           - lifecycle
           - diagnostics
           - full
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -35,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || inputs.suite == 'network' && '["network","network-updated"]' || format('["{0}"]', inputs.suite)) }}
     env:
       SUITE: ${{ matrix.suite }}
       RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
@@ -45,7 +50,7 @@ jobs:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ ]]
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"

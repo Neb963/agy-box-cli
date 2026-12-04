@@ -195,7 +195,6 @@ class NativeTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def test_all_operations_refuse_without_mutation(self):
         commands = [[], ["open", "box"],
-                    ["copy", "a", "b", "id"],
                     ["delete", "box"]]
         for argv in commands:
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:
@@ -207,7 +206,8 @@ class CliTests(unittest.TestCase):
         with patch("agy_box_cli.management.os.geteuid", return_value=1000), \
              patch("agy_box_cli.management.mutation_lock") as lock, \
              contextlib.redirect_stderr(io.StringIO()) as err:
-            for args in (["auth", "refresh", "box"], ["conversations", "box"]):
+            for args in (["auth", "refresh", "box"], ["conversations", "box"],
+                         ["copy", "a", "b", "id"], ["copy", "--recover"]):
                 self.assertEqual(cli.main(args), 3)
                 self.assertIn("sudo", err.getvalue())
             lock.assert_not_called()
@@ -215,7 +215,9 @@ class CliTests(unittest.TestCase):
     def test_help_version_invalid_arguments(self):
         for argv, status in ((["--help"], 0), (["--version"], 0), (["open"], 2),
                              (["--ver"], 2), (["open", "box", "unexpected"], 2),
-                             (["copy", "a", "b", "id", "--over"], 2)):
+                             (["copy", "a", "b", "id", "--over"], 2),
+                             (["copy", "a", "b"], 2), (["copy", "--recover", "--overwrite"], 2),
+                             (["copy", "a", "b", "id", "--recover"], 2)):
             with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
                     cli.main(argv)

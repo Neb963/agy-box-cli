@@ -597,6 +597,8 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         baseline["recovery"](cfg, a, b, reject_launch=reject_launch)
         runpy.run_path(str(Path(__file__).with_name("conversation_ci.py")))["exercise"](
             cfg, a, b, service=True, session_factory=lambda box: Session(box, cfg))
+        runpy.run_path(str(Path(__file__).with_name("transfer_ci.py")))["exercise"](
+            cfg, a, b, service=True, session_factory=lambda box: Session(box, cfg))
         if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
             runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))["exercise"](
                 cfg, a, b, Session, check_shell, sessions, fixture, directory)

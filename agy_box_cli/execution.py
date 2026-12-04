@@ -232,13 +232,13 @@ def check_start(intent, *, auth=False, inspect=False):
     The launcher owns the global lock until the exec start is acknowledged.
     Never take that lock again in this fixed pre-start command.
     """
-    from .transfer import excluded as transfer_excluded
-    if transfer_excluded(intent.id):
-        raise StateError("Conversation transfer incomplete; run copy --recover")
     kind = "inspect" if inspect else "auth" if auth else "start"
     if (os.geteuid() != 0 or _intent(intent.id, kind) != intent
             or any(_intent(intent.id, other) is not None for other in ("start", "auth", "inspect", "stop") if other != kind)):
         raise StateError("Execution start is excluded or no longer authorized")
+    from .transfer import excluded as transfer_excluded
+    if transfer_excluded(intent.id):
+        raise StateError("Conversation transfer incomplete; run copy --recover")
     from .agy_binary import require_clear
     require_clear()
     if not auth and management.pending_create(intent.id) is not None:
@@ -275,7 +275,7 @@ def launch_locked(box, config, term):
     from .agy_binary import require_clear, verify_installed
     require_clear()
     if excluded(box.id):
-        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before opening")
+        raise StateError("Interrupted execution operation; run stop or copy --recover before opening")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir)
@@ -378,7 +378,7 @@ def github_locked(box, config, data, *, action="provision"):
     if action not in ("provision", "remove") or not isinstance(data, bytes):
         raise StateError("Invalid GitHub provisioning operation")
     if excluded(box.id):
-        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before GitHub refresh")
+        raise StateError("Interrupted execution operation; run stop or copy --recover before GitHub refresh")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir)
@@ -468,7 +468,7 @@ def inspect_locked(box, config):
     from .conversations import MAX_OUTPUT, refusal_reason, validate_result
     require_clear()
     if excluded(box.id):
-        raise StateError("Interrupted operation; recover transfer with copy --recover or execution with stop before listing")
+        raise StateError("Interrupted execution operation; run stop or copy --recover before listing")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     if not host_guard.running_systemd():

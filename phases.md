@@ -124,7 +124,7 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 ## P12 — Conversation transfer
 
 **Status:** ACTIVE  
-**Evidence:** P11 exact implementation CI 91 passed all four F/L/U jobs. Source/destination descriptor-relative worker and root-owned durable transfer coordination implemented. Fixed offline per-UID service, late start exclusion, explicit dependency acknowledgement, SQLite/WAL snapshots, private staged artifact manifest and pre/post-commit recovery. No P12 verification claimed.
+**Evidence:** P11 exact implementation CI 91 passed all four F/L/U jobs. Source/destination descriptor-relative worker and root-owned durable transfer coordination implemented. Fixed offline per-UID service, late start exclusion, explicit dependency acknowledgement, SQLite/WAL snapshots, private staged artifact manifest and pre/post-commit recovery. [CI 93](https://github.com/Neb963/agy-box-cli/actions/runs/47370541346) failed F on obsolete unavailable-copy assertion and uninstalled state directory in the isolated execution pre-start test; L/U skipped. Corrected existing assertions and pre-start validation order; added actual installed per-UID WAL, collision, source preservation, backup/rollback, systemd worker, process interruption, exclusion and Btrfs fixtures. Final verification pending.
 
 - [ ] Explicit ID, quiescent runtime exclusion, staged SQLite backup/WAL, brain/annotation/dependency copy, safe user-context I/O, explicit overwrite, durable recovery and source preservation.
 

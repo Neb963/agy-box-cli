@@ -321,7 +321,7 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         box = records[box_id]
         from .execution import excluded
         if excluded(box_id):
-            raise StateError("Interrupted execution operation; run stop before configuring")
+            raise StateError("Interrupted execution operation; run stop or copy --recover before configuring")
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")
         changes = {key: value for key, value in

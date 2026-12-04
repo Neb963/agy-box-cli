@@ -121,7 +121,15 @@ class Tree:
                 yield None
                 return
             try:
-                fd = os.open(name_valid(path[-1]), DIR if directory else FILE, dir_fd=parent)
+                name = name_valid(path[-1])
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                # Refuse special devices before opening them, as well as
+                # verifying the actual opened descriptor after the open.
+                if (info.st_uid != self.uid or info.st_dev != self.device
+                        or (not stat.S_ISDIR(info.st_mode) if directory else
+                            not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)):
+                    fail("Unsafe transfer ownership, type, link or mount")
+                fd = os.open(name, DIR if directory else FILE, dir_fd=parent)
             except FileNotFoundError:
                 if missing:
                     yield None
@@ -227,8 +235,10 @@ def app_tree(home, *, optional=False):
         private = Tree(fd)
         if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
             fail("Unsafe private home")
-        with private.opened((".gemini", "antigravity-cli"), True, missing=optional) as app:
+        with private.opened((".gemini", "antigravity-cli"), True, missing=True) as app:
             if app is None:
+                if not optional:
+                    fail("AGY conversation store is not initialized")
                 yield None
                 return
             tree = Tree(app)

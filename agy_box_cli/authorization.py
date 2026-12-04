@@ -90,7 +90,7 @@ def main(argv=None):
                 from .display import ensure_locked
                 require_clear()
                 if excluded(box_id):
-                    raise StateError("Interrupted execution operation; run stop before opening")
+                    raise StateError("Interrupted execution operation; run stop or copy --recover before opening")
                 if check_box_identity(box, config.project_gid) != box:
                     raise StateError("Box identity differs from canonical configuration")
                 verify_installed()

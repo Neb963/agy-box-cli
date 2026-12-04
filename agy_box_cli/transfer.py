@@ -6,7 +6,7 @@ filesystem/SQLite/archive operations run under the corresponding box UID.
 """
 import json
 import os
-import re
+from pathlib import Path
 import secrets
 import subprocess
 import sys
@@ -17,7 +17,7 @@ from .agy_binary import require_clear
 from .config import STATE_DIR, validate_box_id
 from .conversations import validate_id
 from .identity import check_box_identity
-from .native import Tool, run_tool
+from .native import NativeError, Tool, run_tool
 from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file, remove_private_file
 from .transfer_worker import MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_valid, stage_name, validate_manifest
 
@@ -215,10 +215,21 @@ def worker_cleanup(box):
     execution.verify_processes(box, owned)
     for unit, info in owned:
         if info.get("ActiveState") not in ("inactive", "failed"):
-            run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+            try:
+                run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+            except NativeError:
+                current = execution._info(unit)
+                if execution._owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
+                    raise
     remaining = execution.units(box)
     if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
         raise StateError("Transfer worker remains active")
+    execution.verify_processes(box, remaining)
+    directory = Path("/sys/fs/cgroup" + execution.cgroup(box.id))
+    if directory.exists():
+        if "populated 0" not in (directory / "cgroup.events").read_text().splitlines():
+            raise StateError("Transfer worker cgroup remains populated")
+        run_tool(Tool.SYSTEMCTL, ("stop", execution.slice_name(box.id)), timeout=30)
     execution.verify_processes(box, [])
     if activation._runtime(box.id) is not None or os.path.lexists(display.path(box.id)):
         raise StateError("Unexpected runtime during conversation transfer")

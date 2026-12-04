@@ -19,7 +19,7 @@ for directory in /usr/local /usr/local/bin; do
   fi
 done
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip gh git
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip gh git btrfs-progs
 if ! command -v npm >/dev/null || ! command -v node >/dev/null; then
   sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends nodejs npm
 fi

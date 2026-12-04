@@ -5,6 +5,21 @@ set -euo pipefail
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends acl sudo passwd
+# GitHub's Ubuntu 24.04 image has shipped /etc/sudoers.d/runner with
+# non-0440 mode (run 15). Tighten only this known regular root-owned
+# fixture file on the disposable hosted runner; never edit its contents.
+if sudo test -e /etc/sudoers.d/runner; then
+  sudo test -f /etc/sudoers.d/runner
+  sudo test ! -L /etc/sudoers.d/runner
+  test "$(sudo stat -c '%u:%g:%h' /etc/sudoers.d/runner)" = "0:0:1"
+  mode=$(sudo stat -c '%a' /etc/sudoers.d/runner)
+  [[ $mode =~ ^[0-7]{3}$ ]]
+  (( (8#$mode & 8#022) == 0 ))
+  if [[ $mode != 440 ]]; then
+    echo "Tightening disposable runner sudoers file mode $mode to 0440"
+    sudo chmod 0440 /etc/sudoers.d/runner
+  fi
+fi
 sudo /usr/sbin/visudo -c
 site=$(/usr/bin/python3 -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 [[ $site = /usr/local/lib/python*/dist-packages || $site = /usr/lib/python*/site-packages ]]

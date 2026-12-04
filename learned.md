@@ -8,3 +8,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 
 - When direct dispatch is unavailable through the GitHub connector, an explicitly gated one-shot job on trusted main can request a real workflow_dispatch using the built-in short-lived token with Actions write permission, no checkout and fixed repository/ref/suite. Verify actual dispatched SHA, remove the job immediately, and keep test workflows read-only. Never use a personal token or an untrusted PR trigger.
 - A superseded Fedora guest run (47245790192) reported cloud-init status exit 2 after a hostname-setting warning; a fresh actual guest succeeded. If this recurs, collect detailed cloud-init status and avoid unnecessary hostname mutation (preserve_hostname), rather than ignoring the status or weakening package/SELinux assertions.
+
+- Hosted Ubuntu 24.04 runner shipped `/etc/sudoers.d/runner` with a mode rejected by full `visudo -c` (runs 14/15). Check host baseline before testing application policy; tighten only the known verified fixture file on a disposable runner. Production must not repair or ignore unrelated invalid sudoers policy.

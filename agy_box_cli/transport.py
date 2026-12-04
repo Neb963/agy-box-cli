@@ -232,11 +232,15 @@ def policy(record, *, existing=False, blocked=False):
         action = f"ct mark set {record.connection_mark} " if record.connection_mark else ""
         lines.append(f"  {exact} ct direction original ct state {{ new, established }} {action}counter accept")
     # Scope denial to the dedicated source port, not other marked desktop traffic.
-    lines += [f"  {socket} counter drop", " }",
+    # During mark changes the socket port remains reserved; block it before
+    # changing the mark, so neither the old nor new mark can escape.
+    denial = f"udp sport {record.port}" if blocked else socket
+    lines += [f"  {denial} counter drop", " }",
               " chain egress { type filter hook postrouting priority -1; policy accept;"]
     if active:
         lines.append(f"  {exact} counter accept")
-    lines += [f"  {socket} counter drop", " }", "}"]
+    # Egress also rejects a later hook changing the native mark or route.
+    lines += [f"  udp sport {record.port} counter drop", " }", "}"]
     return ("\n".join(lines) + "\n").encode("ascii")
 
 

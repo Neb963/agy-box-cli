@@ -552,6 +552,9 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
                                intent.id, intent.nonce], capture_output=True, timeout=5)
         check(proc.returncode == 3, "Late service pre-start passed after stop")
         print("PASS: durable interrupted-start exclusion and late systemd pre-start denial", flush=True)
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("coexistence_ci.py")))["exercise"](
+            directory, fixture, cfg, a, b, Session, check_shell, sessions)
     finally:
         for box in (a, b):
             management.stop(box.id)

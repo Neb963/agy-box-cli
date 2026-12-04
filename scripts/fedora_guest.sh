@@ -148,7 +148,20 @@ ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
 if [[ $suite == network ]]; then
-  for file in network_ci.py network_fixture.py execution_ci.py; do
+  # Pin the official immutable desktop RPM and verify its detached signature.
+  # It is a test-only dependency, never installed on an operator host.
+  mvpn=MullvadVPN-2026.6_x86_64.rpm
+  origin=https://github.com/mullvad/mullvadvpn-app/releases/download/2026.6
+  curl_secure "$origin/$mvpn" -o "$mvpn"
+  curl_secure "$origin/$mvpn.asc" -o "$mvpn.asc"
+  printf '%s  %s\n' 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 "$mvpn" | sha256sum --check
+  curl_secure https://mullvad.net/media/mullvad-code-signing.asc -o mullvad-key.asc
+  gpg --batch --homedir "$tmp/gnupg" --import mullvad-key.asc >/dev/null 2>&1
+  gpg --batch --homedir "$tmp/gnupg" --export A1198702FC3E0A09A9AE5B75D5A1D4F266DE8DDF > mullvad.gpg
+  test -s mullvad.gpg
+  gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
+  ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
+  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
 fi
@@ -172,8 +185,11 @@ start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
 if [[ $3 == network ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at
+  printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /home/fedora/agy-box-cli-ci/mullvad.rpm
+  rpm -q mullvad-vpn
   modprobe wireguard
-  AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
+  AGY_BOX_CI=1 AGY_BOX_MULLVAD_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
   echo "PASS: real network and DNS suite on Fedora enforcing guest"
 fi
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli

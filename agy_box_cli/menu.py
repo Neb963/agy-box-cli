@@ -53,7 +53,7 @@ def local_rows():
 def local_reference(name):
     matches = [row["id"] for row in local_rows() if row["name"].casefold() == name.casefold()]
     if len(matches) != 1:
-        raise StateError("Unknown or ambiguous box name; use the menu or desktop shortcut")
+        raise StateError("Unknown or ambiguous box name; use the menu or desktop shortcut; no changes made")
     return matches[0]
 
 

@@ -22,7 +22,7 @@ def status(*, check=False):
             "wireguard": "missing", "agy": "missing",
             "agy_pending": agy_binary.pending() is not None,
             "boxes": [{"id": box.id, "name": box.name, "pending": box.id in creating}
-                      for box in records.values()],
+                      for box in {**creating, **records}.values()],
             "checks": [], "ready": False,
         }
         try:
@@ -58,6 +58,22 @@ def status(*, check=False):
         # or any API result in this diagnostic.
         verify("GITHUB_SOURCE", lambda: bool(github.source(existing)) if existing else False,
                "Sign into GitHub using the administrator's native gh account")
+        # A stopped box is normal. An offline or incomplete live path is
+        # not. Doctor performs no activation; it can only block unsafe paths.
+        if result["initialized"]:
+            try:
+                states = {box.id: values for box, values in management.diagnose()}
+                for box in result["boxes"]:
+                    values = states.get(box["id"])
+                    if values is not None:
+                        box.update(runtime=values[0], network=values[1],
+                                   github=values[-3], detail=values[-1])
+                        box["problem"] = (values[0] == "ERROR" or values[1] == "OFFLINE"
+                                          or values[-3] == "INCOMPLETE"
+                                          or values[-1] in ("WRONG_EXIT", "DUPLICATE", "ENFORCEMENT"))
+            except ERRORS:
+                rows.append(("BOX_STATE", "ERROR", "Inspect agy-box-cli doctor and recover incomplete operations"))
         result["checks"] = rows
-        result["ready"] = all(row[1] == "OK" for row in rows)
+        result["ready"] = all(row[1] == "OK" for row in rows) and not any(
+            box["pending"] or box.get("problem") for box in result["boxes"])
     return result

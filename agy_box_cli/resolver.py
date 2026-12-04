@@ -100,6 +100,8 @@ def configuration(upstream, ca):
              " verbosity: 0", " log-queries: no", " log-replies: no",
              ' module-config: "iterator"', " hide-identity: yes", " hide-version: yes",
              " serve-expired: no", " tcp-auth-query-timeout: 8000",
+             # Forwarded TLS uses the infrastructure RTT even with TCP timeout set.
+             " infra-cache-min-rtt: 6500",
              " tls-cert-bundle: " + ca,
              "forward-zone:", ' name: "."', " forward-tls-upstream: yes", " forward-first: no"]
     lines += [f" forward-addr: {address}@853#{upstream.auth_name}" for address in upstream.addresses]

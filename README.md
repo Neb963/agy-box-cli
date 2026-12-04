@@ -6,46 +6,29 @@ Target: Fedora 43 x86_64, KDE Plasma Wayland, SELinux enforcing. See [the specif
 
 ## Status and installation
 
-Development is tracked in [phases.md](phases.md). The implementation requires exact-candidate automated qualification and operator acceptance before release; intermediate CI RPMs are disposable test artifacts. Do not install them on the workstation. The software license remains an owner decision.
+Development is tracked in [phases.md](phases.md). Use only the exact qualified acceptance or owner-approved release bundle, never an intermediate CI RPM or raw source checkout. P17 acceptance and the software license decision are still pending.
 
-After P16 completes, the exact qualified acceptance artifact may be installed by the operator solely for the P17 acceptance procedure. It is not a public release. For acceptance or a subsequent qualified release, download the RPM and trusted checksum manifest to a private directory. Use the exact artifact identified by the recorded qualification SHA and digest; never rebuild it for release. Verify the manifest against the published release evidence and check the exact RPM bytes with `sha256sum -c agy-box-cli.rpm.sha256`. Install the verified RPM with one native command:
+Download and extract the complete approved bundle into a private directory. In your ordinary Fedora KDE Wayland administrator session, run:
 
-```sh
-sudo dnf install ./agy-box-cli.rpm
+```bash
+bash ./install.sh
 ```
 
-DNF resolves the native dependencies. The RPM supplies the CLI, manual, root-owned code and launcher, and host guard service. Installation does not create boxes, change the existing desktop profile, import a VPN key, start workloads or initialize AGY. Use the designated administrator's normal KDE Wayland session on Fedora 43 with SELinux enforcing.
+Choose **Install**. The script verifies the pinned RPM and qualification provenance, resolves native dependencies with DNF, and guides setup. Paste the entire dedicated Mullvad WireGuard configuration when prompted; input is hidden. Finish the paste with a line containing `END`, or cancel with `CANCEL` or Ctrl-C. Choose the shared workspace, approve scoped permissions if necessary, and authorize reuse of your native GitHub account. The installer uses your existing administrator-local AGY or offers Google's supported installer as your ordinary user, then asks approval for the exact shared executable. Native GitHub browser authorization remains under your control.
 
-### First setup
+When installation doctor reports ready, run `agy-box-cli` and choose Create. Enter a box name, choose a named/numbered color (or accept the default), filter the available exits by location or relay ID, and select a relay. Existing box names and numbers are selectable; no hex color or immutable ID transcription is required. Native keyring prompts remain explicit; incomplete boxes cannot launch. A failed exit is reported independently from credential provisioning and can be corrected explicitly using Resume create.
 
-1. Obtain a dedicated Mullvad WireGuard configuration from the operator account, separate from the desktop client's key. Store it privately (mode 0600, owned by the administrator). Do not paste it into commands, logs or issue reports. Ensure the administrator's ordinary `gh auth status --hostname github.com` succeeds and that the credential reuse is authorized. Install and verify the administrator-local AGY using supported Google tooling as an ordinary user.
-2. Initialize the infrastructure using the selected canonical workspace and private configuration file (replace the filename with your own):
+Run the same installer again for **Update**, **Uninstall (retain all data)**, or **Installation doctor**. Updating requires approval before stopping work; retained configuration, identities, workspace, credentials and private homes are not purged. Repeat Install to resume an interrupted setup or restore a retained installation. The direct script actions are `install`, `update`, `uninstall`, and `doctor`.
 
-   ```sh
-   sudo agy-box-cli init --operator "$USER" --workspace /srv/projects --wireguard "$HOME/.config/mullvad/agy-wireguard.conf"
-   ```
-
-   If the selected workspace exists and its root needs permission changes, add `--approve-workspace`; add `--repair-existing` only with explicit approval for one-time recursive repair of that exact tree. Repair never follows symlinks or nested mounts and refuses special or multiply linked files. Choose a directory whose ancestors allow box traversal. Default ACLs do not override restrictive modes imposed by programs; repeat scoped repair only when needed. The operator's numeric ACL grants access even before a new login picks up group membership. For staged setup, init without --wireguard initializes identities only; a valid dedicated import is required before creating or activating boxes. To replace the tunnel or DNS upstream, stop all managed runtimes first. The default authenticated DoT upstream can be explicitly changed using repeatable `--dns-address IPv4` and `--dns-name HOSTNAME`.
-3. Promote the trusted shared AGY executable from the administrator's `~/.local/bin/agy` using the digest and procedure below. Then list supported exit relays with `agy-box-cli relays` and select distinct relay IDs.
-4. Create each identity, for example:
-
-   ```sh
-   sudo agy-box-cli create --name Work --color '#3366CC' --relay RELAY_ID
-   sudo agy-box-cli list
-   sudo agy-box-cli doctor Work
-   ```
-
-   Replace RELAY_ID with a supported unused relay. Create provisions a dedicated locked user, private home, GitHub configuration and desktop shortcut; it does not create AGY conversation files. Use the native keyring prompt, not a plaintext fallback. If provisioning stops, use the displayed recovery instruction; never remove a transaction marker manually.
-
-5. Click the generated shortcut, or run `agy-box-cli open IMMUTABLE_ID` as the designated administrator. Normal immutable-ID launch is passwordless; configuration and other management actions require ordinary administrator sudo. Use `agy-box-cli` without arguments in an interactive terminal for the compact menu. No-argument noninteractive invocation refuses without changes.
+For advanced recovery, direct CLI commands remain available. Existing workspace permission changes require `--approve-workspace`; `--repair-existing` explicitly approves recursive repair within that tree only. To change the authenticated DNS upstream or WireGuard entry, stop managed runtimes first. Do not copy secret configuration into logs or issue reports.
 
 ### Commands and diagnostics
 
 | Direct command (prefix management commands with `sudo`) | Purpose |
 | --- | --- |
 | `init [--operator USER] [--workspace PATH] [--wireguard FILE]` | Initialize or verify configuration; explicit workspace/DNS options above |
-| `create --name NAME --color '#RRGGBB' --relay RELAY [--workdir PATH]` | Provision; interactive missing fields are prompted |
-| `create --resume ID` | Resume interrupted identity creation |
+| `create --name NAME [--color COLOR] --relay RELAY [--workdir PATH]` | Provision; interactive missing fields are prompted |
+| `create --resume ID [--relay RELAY --confirm]` | Resume interrupted identity creation or explicitly correct its exit |
 | `list` / `relays` | List identities / supported relay catalog (relays does not require sudo) |
 | `open ID` / `desktop-open ID` | Operator-only terminal / native graphical shortcut |
 | `config BOX [--name NAME] [--color COLOR] [--relay RELAY] [--workdir PATH]` | Show or modify metadata; relay reassignment requires `--confirm` and stops affected runtime |

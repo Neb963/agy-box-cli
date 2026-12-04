@@ -223,7 +223,15 @@ def verify_package():
     if result.returncode:
         print("Package/dependency verification: ERROR. Use Install with the same approved bundle to repair.")
         return False
-    print("Package/dependency verification: OK")
+    # RPM payload verification alone cannot prove its post-install policy
+    # transaction completed. Check the actual installed targeted module.
+    policy = command([SUDO, "--", "/usr/sbin/semodule", "-lfull"], capture=True, allowed=(0, 1))
+    if policy.returncode or not any(
+            re.fullmatch(rb"200\s+agy_box_cli\s+cil\s*", line)
+            for line in policy.stdout.splitlines()):
+        print("Resolver SELinux policy: ERROR. Repair with the approved bundle.")
+        return False
+    print("Package/dependency and resolver SELinux policy verification: OK")
     return True
 
 
@@ -245,6 +253,10 @@ def doctor():
         print("Workspace: " + state["workspace"])
     for component, result, action in state["checks"]:
         print(component + ": " + result + ("" if result == "OK" else " - " + action))
+    for row in state["boxes"]:
+        if row.get("problem"):
+            print("Box " + row["name"] + ": " + row["runtime"] + "/" + row["network"]
+                  + " (" + row["detail"] + "); inspect doctor or resume the affected box")
     pending = [row for row in state["boxes"] if row["pending"]]
     if pending:
         for row in pending:
@@ -258,7 +270,6 @@ def read_wireguard():
     """Private multiline paste with explicit termination, cancellation and limit."""
     print("\nPaste ONE complete dedicated Mullvad WireGuard .conf, not just its key.")
     print("This sets the shared entry tunnel; choose each box's exit relay later.")
-    print("Input is hidden. End with a line containing END; CANCEL or Ctrl-C cancels.", flush=True)
     fd = sys.stdin.fileno()
     if not os.isatty(fd):
         raise Refused("Private paste requires an interactive terminal")
@@ -268,6 +279,7 @@ def read_wireguard():
     buf = bytearray()
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, after)
+        print("Paste now (input is hidden). End with a line containing END; CANCEL or Ctrl-C cancels.", flush=True)
         while True:
             line = sys.stdin.buffer.readline(WG_LIMIT + 1)
             if not line or line.strip() == b"CANCEL":
@@ -384,6 +396,10 @@ def finish_setup():
         state = setup_state()
     promote_agy(state, user)
     state = setup_state(check=True)
+    guard = next((row for row in state["checks"] if row[0] == "HOST_GUARD"), None)
+    if guard and guard[1] != "OK" and state["initialized"]:
+        root_cli("init", "--operator", user.pw_name)
+        state = setup_state(check=True)
     source = next((row for row in state["checks"] if row[0] == "GITHUB_SOURCE"), None)
     if source and source[1] != "OK":
         print("GitHub needs native authorization in your administrator session.")

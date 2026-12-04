@@ -58,3 +58,5 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     echo "PASS: actual Fedora userspace RPM; no booted host or SELinux claim"
   '
 (cd "$output" && sha256sum -c agy-box-cli.rpm.sha256)
+python3 scripts/bundle_installer.py install.sh "$output"
+(cd "$output" && sha256sum -c install.sh.sha256)

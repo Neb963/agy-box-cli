@@ -77,14 +77,13 @@ def pick_box(read=input, *, local=False, pending=False, optional=False, label="B
 
 def pick_relay(read=input, *, optional=False, current=None, rows=None):
     from .relay import catalog
+    if optional and read("Change exit relay? [y/N]: ").strip().lower() not in ("y", "yes"):
+        return None
     rows = box_rows() if rows is None else rows
     used = {row["relay"] for row in rows if row["id"] != current}
     entries = [item for key, item in sorted(catalog().items()) if key not in used]
     if not entries:
         raise StateError("No unused supported relay is available")
-    if optional:
-        if read("Change exit relay? [y/N]: ").strip().lower() not in ("y", "yes"):
-            return None
     while True:
         query = read("Filter unused relays (country, city or ID; Enter: all, q: cancel): ").strip()
         if query.lower() == "q":

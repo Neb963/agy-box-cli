@@ -20,6 +20,7 @@ class Tool(Enum):
     IP = "/usr/sbin/ip"
     WG = "/usr/bin/wg"
     NFT = "/usr/sbin/nft"
+    CONNTRACK = "/usr/sbin/conntrack"
     REDSOCKS = "/usr/sbin/redsocks"
     UNBOUND = "/usr/sbin/unbound"
     UNBOUND_CHECKCONF = "/usr/sbin/unbound-checkconf"

@@ -57,8 +57,8 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P06 — Desktop Mullvad coexistence
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P05 verified F/L/U/V and closed. P06 native socket mark, owned exact-tuple host transport guard, live vendor mark/priority discovery, route/source validation and scoped conntrack cleanup implemented; real coexistence verification pending.
 
 - [ ] Integrate encrypted host transport, probe actual route/marks, safe manager-owned exception when needed, correct source selection and cleanup.
 - [ ] retain desktop protections.

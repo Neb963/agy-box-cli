@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import gate, gateway, management, resolver
+from . import gate, gateway, management, resolver, transport
 from .config import STATE_DIR, ConfigError, validate_box_id, validate_relay
 from .native import NativeError, Tool, run_tool
 from .network_probe import public_ipv4
@@ -16,7 +16,7 @@ from .wireguard import load_tunnel
 
 STATES = ("ONLINE", "OFFLINE", "UNVERIFIED")
 DETAILS = ("VERIFIED", "TRANSPORT", "RESOLVER", "CHECK_FAILED", "WRONG_EXIT", "DUPLICATE",
-           "STOPPED", "UNASSIGNED")
+           "STOPPED", "UNASSIGNED", "DESKTOP_TRANSPORT")
 
 
 @dataclass(frozen=True)
@@ -212,6 +212,10 @@ def activate(box, *, allow_rebuild=True):
     was_online = previous is not None and previous.gate_mode == "online"
     network = gateway.Network(load_tunnel())
     record = network.prepare(box.id, box.relay_endpoint, allow_rebuild=allow_rebuild)
+    owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+    if not transport.independent(owner):
+        _block(record)
+        return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
     try:
         upstream = resolver.load_upstream()
         worker = resolver.start(record, upstream)
@@ -224,6 +228,18 @@ def activate(box, *, allow_rebuild=True):
             result = _trusted_probe(record, worker)
         except (NativeError, OSError):
             result = {"result": "UNVERIFIED"}
+        # Only an actual failed direct probe (or unavailable direct route in
+        # refresh) justifies the narrowly scoped vendor exception.
+        if result["result"] != "OBSERVED" and transport.retry_possible(owner):
+            transport.refresh(owner, network.tunnel, allow_exception=True)
+            if transport.independent(owner):
+                try:
+                    result = _trusted_probe(record, worker)
+                except (NativeError, OSError):
+                    result = {"result": "UNVERIFIED"}
+        if not transport.independent(owner):
+            _block(record)
+            return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
         return _finish(box, record, result, previously_online=was_online, enable=True)
     except BaseException:
         _block(_runtime(box.id) or record)
@@ -239,8 +255,11 @@ def diagnose(box):
         _block(record)
         raise StateError("Runtime relay differs from canonical assignment")
     try:
-        gateway.verify_enforcement(load_tunnel())
+        owner = gateway.verify_enforcement(load_tunnel())
         gate.verify(record)
+        if not transport.independent(owner):
+            _block(record)
+            return _save(box, "OFFLINE", "DESKTOP_TRANSPORT")
         worker = reserve_worker(box.id, resolver=True)
         if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
             _block(record)

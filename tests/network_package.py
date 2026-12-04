@@ -12,7 +12,7 @@ from agy_box_cli.network_policy import Link, redsocks_config
 def main():
     if os.environ.get("AGY_BOX_CI") != "1" or os.geteuid() != 0:
         raise SystemExit("Disposable CI only")
-    for tool in (Tool.IP, Tool.WG, Tool.NFT, Tool.REDSOCKS, Tool.SYSCTL,
+    for tool in (Tool.IP, Tool.WG, Tool.NFT, Tool.CONNTRACK, Tool.REDSOCKS, Tool.SYSCTL,
                  Tool.SYSTEMCTL, Tool.SYSTEMD_RUN, Tool.UNBOUND, Tool.UNBOUND_CHECKCONF, Tool.SS):
         path = Path(tool.value)
         if not path.is_file() or not os.access(path, os.X_OK):

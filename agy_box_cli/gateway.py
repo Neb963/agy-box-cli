@@ -24,6 +24,7 @@ from .proxy_identity import Worker, reserve_worker, verify_worker
 from .state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
                     read_private_file, remove_private_file)
 from .wireguard import load_tunnel
+from . import transport
 
 GATEWAY = "agy-box-cli-gw"
 GATEWAY_RECORD = "net-gateway.toml"
@@ -244,6 +245,7 @@ def _verify_gateway(record):
             raise StateError("Missing owned gateway link")
     if not record.policy_digest or _policy_digest() != record.policy_digest:
         raise StateError("Gateway firewall differs from enforced policy")
+    transport.verify(record)
     if _ip("-n", GATEWAY, "-4", "route", "show", "default").strip():
         raise StateError("Unexpected gateway default route")
     return record
@@ -301,6 +303,7 @@ def _create_gateway(tunnel):
     _ip("link", "set", "dev", WG, "alias", record.alias)
     _ip("link", "set", "dev", WG, "netns", GATEWAY)
     _ns(GATEWAY, Tool.WG, "setconf", WG, "/dev/stdin", input_data=tunnel.native_config())
+    transport.create(record, tunnel)
     for address in tunnel.addresses:
         _ip("-n", GATEWAY, "address", "add", str(address), "dev", WG)
     _ip("-n", GATEWAY, "link", "set", "dev", WG, "mtu", str(tunnel.mtu), "up")
@@ -451,6 +454,7 @@ def _stop_gateway(gateway, tunnel):
             _stop_box(gateway, tunnel, record)
         if _pids(GATEWAY):
             raise StateError("Gateway still has processes; refusing namespace deletion")
+        transport.revoke(gateway)
         if _owned_link(GATEWAY, WG, gateway.alias):
             _ip("-n", GATEWAY, "link", "delete", "dev", WG)
         if set(_links(GATEWAY)) != {"lo"}:
@@ -461,6 +465,7 @@ def _stop_gateway(gateway, tunnel):
     # A failed move can leave a down, unconfigured host-born link.
     if _owned_link(None, WG, gateway.alias):
         _ip("link", "delete", "dev", WG)
+    transport.remove(gateway)
     _remove(GATEWAY_RECORD)
 
 
@@ -495,6 +500,7 @@ class Network:
         from .gate import set_mode, verify
         validate_box_id(box_id)
         gateway = _create_gateway(self.tunnel)
+        transport.refresh(gateway, self.tunnel)
         record = _read("net-box-" + box_id + ".toml", BoxNetwork)
         if record is None:
             if not allow_rebuild:

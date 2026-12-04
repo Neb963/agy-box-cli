@@ -1,7 +1,10 @@
 # Current work
 
-**Active phase:** none.
+**Active phase:** P06 — Desktop Mullvad coexistence.
 
-P05 — Execution and runtime lifecycle: COMPLETE. All mandatory F/L/U and early enforcing Fedora V passed on `73ca8eb33be03ac93c6ef1a963a99bca6dab969f` ([CI 44](https://github.com/Neb963/agy-box-cli/actions/runs/47261631782), [V 8](https://github.com/Neb963/agy-box-cli/actions/runs/47261631768)). Successful nested child namespace creation verified on enforcing Fedora; Ubuntu platform denial explicitly recorded. Manual guest dispatch restored and cleanup [CI 45](https://github.com/Neb963/agy-box-cli/actions/runs/47262304315) passed on `bfca767346904d209833492d4789ddd3ff30d637`.
+- [ ] Native WireGuard source port/mark, direct path first, actual marked route/source selection, scoped host exception only if needed.
+- [ ] Discover documented split-tunnel marks and safe hook priority from installed policy; deny unknown, nested or unavailable routing; remove only owned table and exact connection state.
+- [ ] Real representative host firewall transitions, direct/independent transport captures, ordinary host/box denial, retry, cleanup and concurrent PTY regression.
+- [ ] Actual official Mullvad daemon in available credential-free states on enforcing Fedora; F/L/U and combined V.
 
-**Next eligible phase:** P06 — Desktop Mullvad coexistence. Start only on operator instruction; retain desktop protections, verify manager-owned transport exception and cleanup, run combined execution/coexistence guest V. Actual authenticated provider and desktop states remain operator verification. No workstation installation or release authorized by P05.
+Initial implementation added transport module and integrated gateway/activation. Next: review/fix implementation, add fast and actual kernel coexistence tests; run F/L/U, then exact candidate Fedora V. No changes to host default routes, DNS, vendor table, desktop protections or real credentials.

@@ -20,6 +20,7 @@ Requires:       sudo
 Requires:       iproute
 Requires:       wireguard-tools
 Requires:       nftables
+Requires:       conntrack-tools
 Requires:       redsocks
 Requires:       unbound
 Requires:       ca-certificates

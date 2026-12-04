@@ -1,0 +1,63 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bootstrap:
+    name: Repository bootstrap validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate repository contracts (not product tests)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+
+          required = ("AGENTS.md", "SPEC.md", "phases.md", "todo.md",
+                      "ci-guidelines.md", "memory.md", "learned.md", "README.md",
+                      ".gitignore")
+          for name in required:
+              path = Path(name)
+              assert path.is_file() and path.read_text().strip(), f"Missing or empty: {name}"
+          phases = Path("phases.md").read_text()
+          ids = re.findall(r"^## (P\d{2})\s", phases, re.M)
+          assert ids == [f"P{i:02d}" for i in range(1, 18)], "Missing or out-of-order phases"
+          spec = Path("SPEC.md").read_text()
+          assert "## 11. Release verification matrix" in spec
+          assert "## 13. Primary references" in spec
+          # Focused guard for obvious credential material; not a comprehensive scanner.
+          forbidden = (
+              rb"-----BEGIN (?:OPENSSH|RSA|EC|DSA|ENCRYPTED )?PRIVATE KEY-----",
+              rb"\b(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{24,}",
+              rb"(?m)^\s*PrivateKey\s*=\s*[A-Za-z0-9+/]{43}=",
+          )
+          for raw in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):
+              if not raw:
+                  continue
+              path = Path(raw.decode())
+              data = path.read_bytes()
+              if path.suffix in {".md", ".yml", ".yaml", ".py", ".sh", ".toml", ".conf", ".json"}:
+                  # Avoid self-matching the scanner's literal pattern definitions.
+                  if path.as_posix() != ".github/workflows/ci.yml":
+                      assert not any(re.search(p, data) for p in forbidden), f"Potential credential: {path}"
+          print("PASS: repository bootstrap contracts; no product acceptance claimed")
+          PY
+      - name: Run existing deterministic unit tests
+        run: |
+          if [ -d tests/unit ] && find tests/unit -name 'test_*.py' -print -quit | grep -q .; then
+            python3 -m unittest discover -s tests/unit -p 'test_*.py' -v
+          else
+            echo "Product tests not implemented yet; P01 owns the real test harness."
+          fi

@@ -1,0 +1,44 @@
+# Python/build products
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+*.rpm
+*.srpm
+# Disposable test and guest outputs
+*.qcow2
+*.raw
+*.iso
+*.log
+artifacts/
+test-results/
+# Local/private state (synthetic text fixtures belong in tests/fixtures/)
+.env
+.env.*
+!.env.example
+*.local.toml
+local/
+private/
+secrets/
+wireguard.conf
+mullvad.conf
+mullvad-*.conf
+*.wg.conf
+*.key
+*.pem
+*.p12
+id_rsa
+id_ed25519
+.gemini/
+.config/gh/
+.config/chromium/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3

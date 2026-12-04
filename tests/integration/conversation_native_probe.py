@@ -1,6 +1,6 @@
 """Credential-free current AGY writer observation using only local model traffic.
 
-Runs as an unprivileged user in a disposable loopback-only network namespace.
+Runs as an unprivileged user in the real disposable box execution boundary.
 No native binaries, credentials, or native databases are committed/uploaded.
 """
 import contextlib
@@ -14,7 +14,6 @@ import sys
 import threading
 from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agy_box_cli import conversations as conv
 
 MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon",
@@ -69,7 +68,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
 def main():
     assert os.geteuid() != 0
     temp = Path(sys.argv[1])
-    binary = temp / "agy"
+    binary = Path(sys.argv[2])
+    assert binary == Path("/usr/local/bin/agy")
     home = temp / "generated-home"
     home.mkdir(mode=0o700)
     app = home / ".gemini" / "antigravity-cli"
@@ -137,7 +137,8 @@ def main():
                     print("Observed main workspace/identity field sizes:",
                           [(number, len(value)) for number, value in conv._fields(blobs[0][0])],
                           flush=True)
-        paths.append(tuple(workspace or fallback or []))
+        assert workspace is not None and fallback is not None and workspace == fallback, "Native metadata sources disagree"
+        paths.append(tuple(workspace))
     assert sorted(paths) == sorted([(str(alpha),), (str(alpha),), (str(beta),)]), "Current native workspace metadata mismatch"
     assert conv.parse_list(empty.stdout) == [], "Initialized empty listing format mismatch"
     assert len(rows) == 3 and all(row.status == "idle" for row in rows)

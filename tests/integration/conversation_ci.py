@@ -180,6 +180,23 @@ print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
                 rows = {row["id"]: row for row in data["conversations"]}
                 check(direct(cfg, b) == {"initialized": False, "conversations": []},
                       "Other UID inventory leaked")
+            # Actual current native empty-store output, distinct from an
+            # uninitialized home. Nothing may be added by listing.
+            empty_root = Path(b.home) / ".gemini" / "antigravity-cli"
+            created = as_box(cfg, b, [sys.executable, "-I", "-c",
+                "from pathlib import Path; (Path.home()/'.gemini/antigravity-cli/conversations').mkdir(parents=True, mode=0o700)"])
+            check(created.returncode == 0, "Initialized empty native fixture failed")
+            try:
+                if service:
+                    output = cli(b)
+                    check(output.startswith("ID\tTITLE\t") and len(output.splitlines()) == 1,
+                          "Initialized-empty public result incorrect")
+                else:
+                    check(direct(cfg, b) == {"initialized": True, "conversations": []},
+                          "Initialized-empty native worker result incorrect")
+                check(snapshot(empty_root) == {}, "Empty native listing created AGY state")
+            finally:
+                shutil.rmtree(Path(b.home) / ".gemini")
             check(set(rows) == expected, "Native inventory does not include every history")
             check(rows[first]["title"] == "First fixture" and rows[second]["title"] == "Second fixture",
                   "Native picker title metadata missing")
@@ -214,6 +231,26 @@ print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
                           "Listing disturbed an already-running box")
                     session.run("assert True")
                     check(snapshot(root) == before, "Active-runtime listing changed AGY bytes")
+                    # Generate real native 1.5.24 histories through the same
+                    # actual box UID/cgroup/network, with an isolated synthetic
+                    # HOME and a loopback-only model provider. No operator data.
+                    script = Path(cfg.workspace_root) / ".p11-native-probe.py"
+                    check(not os.path.lexists(script), "Unexpected native writer fixture path")
+                    script.write_bytes(Path(__file__).with_name("conversation_native_probe.py").read_bytes())
+                    script.chmod(0o644)
+                    try:
+                        output = session.run(
+                            "import subprocess,sys,tempfile\nfrom pathlib import Path\n"
+                            "with tempfile.TemporaryDirectory(dir=Path.home()) as temp:\n"
+                            "    subprocess.run([sys.executable,'-I'," + repr(str(script)) +
+                            ",temp,'/usr/local/bin/agy'],check=True,timeout=100)", timeout=115)
+                        check(b"PASS: actual 1.5.24 credential-free writer" in output,
+                              "Actual native writer assertions did not run")
+                        print("PASS: real native writer in box boundary, three histories in two workspaces, "
+                              "native picker and per-conversation workspace metadata agree", flush=True)
+                    finally:
+                        script.unlink()
+                    check(snapshot(root) == before, "Native writer fixture modified existing history")
                 finally:
                     management.stop(a.id)
                     session.close()

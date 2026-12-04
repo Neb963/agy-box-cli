@@ -51,7 +51,7 @@ def parse_list(raw):
         raise StateError("Native conversation listing exceeds safe output bound")
     lines = raw.decode("utf-8").splitlines()
     lines = [line for line in lines if line.strip()]
-    if lines in (["No saved conversations."], ["No saved conversations"]):
+    if lines in (["No saved conversations found."], ["No saved conversations."], ["No saved conversations"]):
         return []
     if not lines or not (header := HEADER.fullmatch(lines[0])):
         raise StateError("Unsupported native AGY conversation list format")
@@ -122,7 +122,8 @@ def _columns(db, table, needed):
 
 
 def workspace_uri(value):
-    if not isinstance(value, str) or len(value) > 16384:
+    if (not isinstance(value, str) or len(value) > 16384
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)):
         raise ValueError("Invalid workspace URI")
     uri = urlsplit(value)
     if uri.scheme != "file" or uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
@@ -302,8 +303,8 @@ def inspect(home):
         raise StateError("Conversation inspection must never run as root")
     gemini = home / ".gemini"
     root = gemini / "antigravity-cli"
+    _directory(home, private=True)
     try:
-        _directory(home, private=True)
         _directory(gemini)
         _directory(root)
     except FileNotFoundError:

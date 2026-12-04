@@ -20,6 +20,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual((row.id, row.size, row.modified, row.status, row.title),
                          (A, "40.0 KB", "2026-12-04 15:24", "idle", "First fixture"))
         self.assertEqual(conv.parse_list(b"No saved conversations.\n"), [])
+        self.assertEqual(conv.parse_list(b"No saved conversations found.\n"), [])
         for raw in (HEADER, HEADER + ROW + ROW, HEADER + ROW.replace(A, "../etc"),
                     HEADER + ROW.replace("idle", "other"),
                     HEADER + ROW.replace("2026-12-04", "2026-99-04")):
@@ -29,7 +30,7 @@ class ConversationTests(unittest.TestCase):
     def test_local_workspace_uri_and_dependencies(self):
         self.assertEqual(conv.workspace_uri("file:///srv/projects/a%20b"), "/srv/projects/a b")
         for value in ("file://other/srv/projects/a", "https://example.com/a",
-                      "file:///srv/../etc", "file:///bad%00path", "file:///bad%xx"):
+                      "file:///srv/../etc", "file:///bad%00path", "file:///bad%xx", "file:///a\nb"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 conv.workspace_uri(value)
         index = {A: ("a", ["/srv/projects/a"], None),

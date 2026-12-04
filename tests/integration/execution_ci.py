@@ -1,0 +1,398 @@
+"""P05: real authorized PTYs, namespace/cgroup, native maps and lifecycle."""
+
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import pwd
+import secrets
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import termios
+import time
+from unittest.mock import patch
+
+from agy_box_cli import activation, execution, gateway, host_guard, management, relay, runtime
+from agy_box_cli.config import BOX_DIR, SUBID_COUNT
+from agy_box_cli.native import Tool
+from agy_box_cli.state import mutation_lock
+from agy_box_cli.wireguard import load_tunnel
+
+CLI = "/usr/bin/agy-box-cli"
+OPERATOR = "agycioperator"
+WORKSPACE = "/srv/agy-box-cli-execution-ci"
+FIXTURE_PATHS = ("/run/agy-p05-fixture.sock", "/tmp/agy-p05-fixture.sock",
+                 "/var/tmp/agy-p05-fixture.sock", "/dev/shm/agy-p05-fixture.sock")
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def wait_for(predicate, message, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.1)
+    raise AssertionError(message)
+
+
+class Session:
+    def __init__(self, box, cfg, *, expect="ONLINE"):
+        self.box = box
+        self.buffer = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+                user = pwd.getpwnam(cfg.operator)
+                os.setgroups([user.pw_gid, cfg.project_gid])
+                os.setgid(user.pw_gid)
+                os.setuid(user.pw_uid)
+                os.chdir("/")
+                fd = os.open("/dev/null", os.O_RDONLY)
+                os.dup2(fd, 9, inheritable=True)
+                if fd != 9:
+                    os.close(fd)
+                env = {"HOME": user.pw_dir, "USER": user.pw_name, "TERM": "xterm-256color",
+                       "LANG": "C.UTF-8", "PATH": "/usr/bin:/usr/sbin",
+                       "HTTP_PROXY": "http://synthetic.invalid:80",
+                       "SSH_AUTH_SOCK": "/tmp/agy-p05-fixture.sock",
+                       "DISPLAY": ":999", "GITHUB_TOKEN": "synthetic-not-a-credential",
+                       "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/agy-p05-fixture.sock"}
+                os.execve(CLI, [CLI, "open", box.id], env)
+            except BaseException:
+                os._exit(127)
+        try:
+            self.read_until((expect + " (").encode(), timeout=45)
+            self.read_until(b"$ ", timeout=35)
+            wait_for(lambda: execution.lifecycle(box) == "RUNNING", "Actual shell service not running")
+        except BaseException:
+            self.diagnostics()
+            self.close()
+            raise
+
+    def diagnostics(self):
+        # Only synthetic execution units; never dump host environment or keys.
+        for unit, info in execution.units(self.box):
+            print("Synthetic shell unit:", unit, info.get("ActiveState"), flush=True)
+            out = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-n", "25", "-u", unit],
+                                 capture_output=True, timeout=10).stdout
+            print(out.decode(errors="replace")[-3500:], flush=True)
+
+    def read_until(self, marker, timeout=25):
+        deadline = time.monotonic() + timeout
+        while marker not in self.buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.fd], [], [], max(0, remaining))[0]:
+                raise AssertionError("PTY expected output missing: " + self.buffer[-3000:].decode(errors="replace"))
+            try:
+                chunk = os.read(self.fd, 65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                raise AssertionError("PTY closed: " + self.buffer[-3000:].decode(errors="replace"))
+            self.buffer = (self.buffer + chunk)[-65536:]
+        index = self.buffer.index(marker) + len(marker)
+        result, self.buffer = self.buffer[:index], self.buffer[index:]
+        return result
+
+    def run(self, code, timeout=30):
+        marker = "P05-" + secrets.token_hex(8) + "-OK"
+        # Marker is only in encoded Python, never in the terminal echo.
+        payload = base64.b64encode((code + "\nprint(" + repr(marker) + ", flush=True)\n").encode()).decode()
+        command = f"/usr/bin/python3 -I -c 'import base64; exec(base64.b64decode(\"{payload}\"))'\n"
+        os.write(self.fd, command.encode())
+        try:
+            return self.read_until(marker.encode(), timeout)
+        except BaseException:
+            self.diagnostics()
+            raise
+
+    def close(self, *, exit_shell=False):
+        if self.fd is None:
+            return
+        if exit_shell:
+            try:
+                os.write(self.fd, b"exit\n")
+                # Give the interactive shell time to exit before disconnect.
+                time.sleep(0.4)
+            except OSError:
+                pass
+        os.close(self.fd)
+        self.fd = None
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if os.waitpid(self.pid, os.WNOHANG)[0]:
+                return
+            time.sleep(0.1)
+        # Only the disposable terminal client process group, not workload
+        # services: detached jobs must survive the terminal disconnection.
+        try:
+            os.killpg(self.pid, signal.SIGHUP)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if os.waitpid(self.pid, os.WNOHANG)[0]:
+                return
+            time.sleep(0.1)
+        os.kill(self.pid, signal.SIGKILL)
+        os.waitpid(self.pid, 0)
+
+
+def host_denials(box):
+    # Positive root control, then actual initial-netns socket attempts as
+    # primary UID and both ends of delegated subordinate UID interval.
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        with socket.socket(family, socket.SOCK_STREAM) as listener:
+            listener.bind((address, 0))
+            listener.listen()
+            with socket.create_connection(listener.getsockname()[:2], timeout=2):
+                listener.accept()[0].close()
+            port = listener.getsockname()[1]
+            code = ("import socket,sys\ntry:\n s=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=0.6)\n"
+                    "except OSError: pass\nelse: s.close(); raise SystemExit(4)")
+            for uid in (box.uid, box.subuid, box.subuid + SUBID_COUNT - 1):
+                proc = subprocess.run(["/usr/bin/setpriv", "--reuid", str(uid), "--regid", str(box.gid),
+                                       "--clear-groups", sys.executable, "-I", "-c", code, address, str(port)],
+                                      capture_output=True, timeout=5)
+                check(proc.returncode == 0, "Primary/subordinate UID reached initial host TCP listener")
+                listener.setblocking(False)
+                try:
+                    connection, _ = listener.accept()
+                except BlockingIOError:
+                    pass
+                else:
+                    connection.close()
+                    raise AssertionError("Independent initial host listener accepted denied traffic")
+    entries = json.loads(subprocess.check_output([Tool.NFT.value, "-j", "list", "table", "inet", host_guard.TABLE]))
+    counters = [expr["counter"]["packets"] for entry in entries["nftables"] if "rule" in entry
+                for expr in entry["rule"]["expr"] if "counter" in expr]
+    check(sum(counters) >= 6, "Host UID guard did not record actual dropped packets")
+    host_guard.verify()
+    for unit in (f"user@{box.uid}.service", f"user-runtime-dir@{box.uid}.service"):
+        proc = subprocess.run([Tool.SYSTEMCTL.value, "start", unit], capture_output=True, timeout=10)
+        check(proc.returncode != 0 and host_guard._unit_info(unit)["LoadState"] == "masked",
+              "Actual unmanaged per-UID service activation allowed")
+    check(not Path(f"/run/user/{box.uid}").exists(), "Host user runtime unexpectedly exists")
+
+
+def check_shell(session, cfg, expected, target, port, *, marker=False):
+    box = session.box
+    record = activation._runtime(box.id)
+    namespace = os.stat("/run/netns/" + record.link.namespace).st_ino
+    host_pid = os.getpid()
+    session.run(f"""
+import os, socket, stat, subprocess
+from pathlib import Path
+assert os.getuid() == os.geteuid() == {box.uid}
+assert os.getgid() == os.getegid() == {box.gid}
+assert set(os.getgroups()) <= {{{box.gid}, {cfg.project_gid}}}
+assert {cfg.project_gid} in os.getgroups()
+assert os.getcwd() == {box.workdir!r}
+assert all(os.isatty(fd) for fd in (0,1,2))
+assert not os.path.exists('/proc/self/fd/9')
+assert os.stat('/proc/self/ns/net').st_ino == {namespace}
+assert {execution.cgroup(box.id)!r} in Path('/proc/self/cgroup').read_text()
+assert Path('/proc/self/status').read_text().split('NoNewPrivs:')[1].splitlines()[0].strip() == '0'
+assert os.environ['HOME'] == {box.home!r} and os.environ['USER'] == {box.account!r}
+assert os.environ['XDG_RUNTIME_DIR'] == '/run/user/{box.uid}'
+assert os.environ['AGY_CLI_DISABLE_AUTO_UPDATE'] == 'true'
+assert os.environ['PATH'].startswith('/usr/local/bin:')
+assert not any(k in os.environ for k in ('HTTP_PROXY','SSH_AUTH_SOCK','DISPLAY','GITHUB_TOKEN','DBUS_SESSION_BUS_ADDRESS'))
+assert stat.S_IMODE(os.stat(os.environ['XDG_RUNTIME_DIR']).st_mode) == 0o700
+assert os.stat(os.environ['XDG_RUNTIME_DIR']).st_uid == {box.uid}
+assert Path('/etc/resolv.conf').read_text().splitlines()[0] == 'nameserver 127.0.0.1'
+assert 'hosts: files dns' in Path('/etc/nsswitch.conf').read_text().splitlines()
+assert not os.access('/etc/agy-box-cli', os.R_OK)
+assert not Path('/run/netns').exists()
+assert not Path('/run/systemd/resolve/io.systemd.Resolve').exists()
+assert not Path('/run/systemd/resolve/io.systemd.Resolve.Monitor').exists()
+for path in {FIXTURE_PATHS!r} + ('/var/run/agy-p05-fixture.sock','/run/dbus/system_bus_socket',
+                                  '/run/user/{cfg.operator_uid}/bus',
+                                  '/proc/{host_pid}/root/run/agy-p05-fixture.sock'):
+    try:
+        with socket.socket(socket.AF_UNIX) as s: s.connect(path)
+    except OSError: pass
+    else: raise AssertionError('Host IPC accessible')
+for args in (('/usr/bin/systemctl','--user','show-environment'),
+             ('/usr/bin/systemctl','start','user@{box.uid}.service'),
+             ('/usr/bin/crontab','-'), ('/usr/bin/at','now','+','5','minutes')):
+    result = subprocess.run(args, input=b'# synthetic no-op\\n', capture_output=True, timeout=5)
+    assert result.returncode != 0, args
+assert socket.getaddrinfo('p05-check.agy-ci.net',0,socket.AF_INET)[0][4][0] == {target!r}
+with socket.create_connection(({target!r},{port}),timeout=4) as s:
+    assert s.recv(64) == {expected + chr(10)!r}
+    s.sendall(b'pty')
+    assert s.recv(3) == b'pty'
+    s.shutdown(socket.SHUT_WR)
+    assert s.recv(3) == b'EOF'
+for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm'):
+    assert (Path(directory) / 'agy-p05-private').exists() == {marker!r}
+""")
+
+
+def native_namespaces(session):
+    box = session.box
+    parent_net = os.stat("/run/netns/" + activation._runtime(box.id).link.namespace).st_ino
+    child = f"""
+import os, socket, subprocess
+from pathlib import Path
+assert os.getuid() == os.getgid() == 0
+uids = [tuple(map(int,line.split())) for line in Path('/proc/self/uid_map').read_text().splitlines()]
+gids = [tuple(map(int,line.split())) for line in Path('/proc/self/gid_map').read_text().splitlines()]
+assert (0,{box.uid},1) in uids and (1,{box.subuid},65536) in uids, uids
+assert (0,{box.gid},1) in gids and (1,{box.subgid},65536) in gids, gids
+assert os.stat('/proc/self/ns/net').st_ino == {parent_net}
+assert subprocess.run(['/usr/sbin/ip','link','add','agy-escape','type','dummy'],capture_output=True).returncode != 0
+assert subprocess.run(['/usr/sbin/nft','list','tables'],capture_output=True).returncode != 0
+assert subprocess.run(['/usr/bin/nsenter','--net=/proc/1/ns/net','/usr/bin/true'],capture_output=True).returncode != 0
+assert not Path('/run/netns').exists()
+"""
+    # Real util-linux and set-ID shadow helpers, not simulated UID mapping.
+    session.run(f"""
+import subprocess
+args = ['/usr/bin/unshare','--user','--map-root-user',
+        '--map-users=1:{box.subuid}:65536','--map-groups=1:{box.subgid}:65536',
+        '/usr/bin/python3','-I','-c',{child!r}]
+p = subprocess.run(args,capture_output=True,timeout=12)
+assert p.returncode == 0, p.stderr.decode(errors='replace')[-1000:]
+""", timeout=40)
+
+
+def exercise(directory, fixture):
+    # Retire P04's lower-level fake identities. P05 uses genuine persistent
+    # identities and the public CLI/sudo launcher, not a bypassed workload.
+    with gateway.network_transaction() as network:
+        network.stop()
+        for box_id in (fixture.BOX_A, fixture.BOX_B):
+            management._remove(BOX_DIR, box_id + ".toml")
+    fixture.cmd("/usr/sbin/useradd", "--create-home", "--user-group", "--shell", "/bin/bash", "--", OPERATOR)
+    cfg = management.initialize(OPERATOR, WORKSPACE, False, False)
+    def assigned(name, tunnel):
+        endpoint = {"se-got-wg-001": fixture.EP_A, "se-got-wg-002": fixture.EP_B}[name]
+        return relay.Assignment(name, relay.socks_hostname(name), endpoint)
+    with patch.object(relay, "resolve_assignment", side_effect=assigned):
+        a = management.create("P05 Alpha", "#123456", "se-got-wg-001")
+        b = management.create("P05 Beta", "#234567", "se-got-wg-002")
+    sessions = []
+    listeners = []
+    try:
+        host_denials(a)
+        host_denials(b)
+        print("PASS: real initial-host IPv4/IPv6 primary and subordinate UID denials, positive root control, masked user services", flush=True)
+        for path in FIXTURE_PATHS:
+            check(not os.path.lexists(path), "Unexpected host fixture socket")
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(path)
+            os.chmod(path, 0o777)
+            listener.listen()
+            listener.setblocking(False)
+            listeners.append(listener)
+        first = Session(a, cfg)
+        sessions.append(first)
+        check_shell(first, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT)
+        first.run("""
+import os
+from pathlib import Path
+for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm'):
+    (Path(directory) / 'agy-p05-private').write_text('private')
+""")
+        second = Session(a, cfg)
+        sessions.append(second)
+        check_shell(second, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT, marker=True)
+        other = Session(b, cfg)
+        sessions.append(other)
+        check_shell(other, cfg, fixture.EXIT_B, fixture.TARGET, fixture.PORT)
+        for listener in listeners:
+            try:
+                connection, _ = listener.accept()
+            except BlockingIOError:
+                continue
+            connection.close()
+            raise AssertionError("Independent host IPC listener accepted a box connection")
+        check(len(execution.units(a)) == 2 and len(execution.units(b)) == 1, "Expected independent shell services")
+        with mutation_lock(timeout=1):
+            pass
+        print("PASS: real authorized PTYs, isolated mount/IPC/environment, native NSS and transparent exits; shared per-box runtime, concurrent tabs, lock released", flush=True)
+        native_namespaces(second)
+        print("PASS: stock user namespace and subordinate UID/GID mapping; parent routes/firewall and host namespace denied", flush=True)
+        first.run("""
+import os, subprocess
+from pathlib import Path
+p=subprocess.Popen(['/usr/bin/sleep','120'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL,start_new_session=True,close_fds=True)
+(Path(os.environ['XDG_RUNTIME_DIR'])/'detached.pid').write_text(str(p.pid))
+""")
+        pid = int((Path(runtime.path(a)) / "run/user" / str(a.uid) / "detached.pid").read_text())
+        first.close(exit_shell=True)
+        check(Path(f"/proc/{pid}").exists() and execution.cgroup(a.id) in
+              Path(f"/proc/{pid}/cgroup").read_text(), "Detached work did not survive terminal close")
+        second.run("assert True")
+        management.stop(a.id)
+        wait_for(lambda: not Path(f"/proc/{pid}").exists(), "Stop left detached process")
+        check(execution.lifecycle(a) == "STOPPED" and not Path(runtime.path(a)).exists()
+              and activation._runtime(a.id) is None, "Stop leaked execution/network runtime")
+        other.run("assert True")
+        check(execution.lifecycle(b) == "RUNNING", "Stopping A affected B")
+        print("PASS: detached process survives terminal close, stop removes entire owned cgroup/runtime/network, other box survives", flush=True)
+        # Offline open has valid default-deny gate and no provider refresh;
+        # remove only the synthetic peer's per-relay rejection for recovery.
+        fixture.ns(fixture.PEER, fixture.NFT, "-f", "-", data=(
+            "table inet agy_p05_fault {\n chain input { type filter hook input priority filter; policy accept;\n"
+            f" ip daddr {fixture.EP_A} tcp dport 1080 reject with tcp reset\n }}\n}}\n").encode())
+        offline = Session(a, cfg, expect="OFFLINE")
+        sessions.append(offline)
+        offline.run(f"""
+import socket
+with socket.socket() as s:
+    s.bind(('127.0.0.1',0))
+    s.listen()
+    with socket.create_connection(s.getsockname(),timeout=2):
+        s.accept()[0].close()
+try:
+    s=socket.create_connection(({fixture.TARGET!r},{fixture.PORT}),timeout=2)
+except OSError: pass
+else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
+""")
+        fixture.ns(fixture.PEER, fixture.NFT, "delete", "table", "inet", "agy_p05_fault")
+        recovered = Session(a, cfg)
+        sessions.append(recovered)
+        check_shell(recovered, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT)
+        offline.run("assert True")
+        print("PASS: offline PTY with loopback, explicit reopen re-verifies while existing workloads excluded", flush=True)
+        # Durable interruption excludes start and configuration until stop;
+        # late pre-start authorization is refused even after marker cleanup.
+        with mutation_lock():
+            intent = execution.Intent(a.id, "0123456789abcdef")
+            execution._save(intent, "start")
+        try:
+            management.configure(a.id, name="Unexpected")
+        except Exception as error:
+            check("Interrupted execution operation" in str(error), "Incorrect interruption failure")
+        else:
+            raise AssertionError("Configuration bypassed launch exclusion")
+        management.stop(a.id)
+        check(not execution.excluded(a.id), "Stop did not recover interrupted start")
+        proc = subprocess.run([sys.executable, "-I", "-m", "agy_box_cli.execution", "check-start",
+                               intent.id, intent.nonce], capture_output=True, timeout=5)
+        check(proc.returncode == 3, "Late service pre-start passed after stop")
+        print("PASS: durable interrupted-start exclusion and late systemd pre-start denial", flush=True)
+    finally:
+        for box in (a, b):
+            management.stop(box.id)
+        for session in sessions:
+            session.close()
+        for listener, path in zip(listeners, FIXTURE_PATHS):
+            listener.close()
+            os.unlink(path)
+    host_guard.verify()

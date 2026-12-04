@@ -48,7 +48,7 @@ Work on one phase at a time in the order below. All preceding phases must be com
 ## P05 — Execution and runtime lifecycle
 
 **Status:** ACTIVE  
-**Evidence:** P04 F/L/U/V qualification complete. P05 host egress guard, persistent user-manager masks, fixed PTY and private runtime lifecycle implemented; real execution integration and F/L/U verification pending.
+**Evidence:** P04 F/L/U/V qualification complete. P05 host egress guard, persistent user-manager masks, fixed PTY and private runtime lifecycle implemented; [CI run 37](https://github.com/Neb963/agy-box-cli/actions/runs/47259107071) F/L/U passed on the first implementation; full real public PTY, native mapping, alternate IPC/host guard and lifecycle integration added, verification pending.
 
 - [ ] Authorized shell entry, clean environment, namespaces/mounts, private runtime and IPC, cgroup placement, user service/login prevention, host UID/subuid egress guard.
 - [ ] `open` shell backend, `stop`, detached work, activation/recovery exclusion.

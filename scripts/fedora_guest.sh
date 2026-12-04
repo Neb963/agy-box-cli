@@ -148,7 +148,7 @@ ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
 if [[ $suite == network ]]; then
-  for file in network_ci.py network_fixture.py; do
+  for file in network_ci.py network_fixture.py execution_ci.py; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
 fi
@@ -171,7 +171,7 @@ rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
 if [[ $3 == network ]]; then
-  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
   echo "PASS: real network and DNS suite on Fedora enforcing guest"

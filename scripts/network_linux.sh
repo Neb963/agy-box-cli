@@ -4,8 +4,19 @@ set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables redsocks tcpdump passwd unbound openssl ca-certificates
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at
 sudo modprobe wireguard
+# Match the identity fixture's narrowly scoped hosted sudoers mode correction.
+if sudo test -e /etc/sudoers.d/runner; then
+  sudo test -f /etc/sudoers.d/runner
+  sudo test ! -L /etc/sudoers.d/runner
+  test "$(sudo stat -c '%u:%g:%h' /etc/sudoers.d/runner)" = "0:0:1"
+  mode=$(sudo stat -c '%a' /etc/sudoers.d/runner)
+  [[ $mode =~ ^[0-7]{3}$ ]]
+  (( (8#$mode & 8#022) == 0 ))
+  if [[ $mode != 440 ]]; then sudo chmod 0440 /etc/sudoers.d/runner; fi
+fi
+sudo /usr/sbin/visudo -c
 site=$(/usr/bin/python3 -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 [[ $site = /usr/local/lib/python*/dist-packages || $site = /usr/lib/python*/site-packages ]]
 test ! -e "$site/agy_box_cli"
@@ -14,5 +25,7 @@ test ! -e /run/agy-box-cli
 test ! -e /var/lib/agy-box-cli
 sudo install -d -m 0755 "$site/agy_box_cli"
 sudo install -m 0644 agy_box_cli/*.py "$site/agy_box_cli/"
+sudo install -D -m 0755 bin/agy-box-cli /usr/bin/agy-box-cli
+sudo install -D -m 0755 bin/agy-box-cli-launch /usr/libexec/agy-box-cli-launch
 sudo install -d -m 0700 /etc/agy-box-cli /etc/agy-box-cli/boxes /run/agy-box-cli /var/lib/agy-box-cli
 sudo env AGY_BOX_CI=1 /usr/bin/python3 -I tests/integration/network_ci.py

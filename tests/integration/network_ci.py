@@ -612,6 +612,9 @@ def main():
                   "Unencrypted application/relay traffic reached host outer link")
             print("PASS: independent inner and outer packet captures show SOCKS-only tunnel traffic and encrypted-only host transport", flush=True)
             p04(directory, a_user, b_user)
+            # Actual public execution path consumes the same verified fixture.
+            import runpy
+            runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["exercise"](directory, sys.modules[__name__])
         finally:
             terminate(inner_capture)
             terminate(outer_capture)

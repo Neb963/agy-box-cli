@@ -36,7 +36,8 @@ class InstallerTests(unittest.TestCase):
                     check()
                 (root / "qualification.txt").write_text(
                     f"source_commit={source}\nrpm_sha256={digest}\nqualification_run=12\n"
-                    "qualification_attempt=1\nsuites=F,L,U,V(setup)\nstatus=operator-acceptance-only\n")
+                    "qualification_attempt=1\nsuites=F,L,U,V(setup)\nstatus=operator-acceptance-only\n"
+                    f"installer_sha256={hashlib.sha256(self.path.read_bytes()).hexdigest()}\n")
                 (root / "agy-box-cli.rpm").write_bytes(data)
                 stream, provenance = check()
                 with stream:

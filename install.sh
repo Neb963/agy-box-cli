@@ -43,16 +43,18 @@ class Refused(RuntimeError):
     pass
 
 
-def command(args, *, capture=False, data=None, stdin=None, timeout=600, allowed=(0,)):
+def command(args, *, capture=False, data=None, stdin=None, timeout=600, allowed=(0,), operation="native command"):
     try:
         result = subprocess.run(args, input=data, stdin=stdin,
                                 stdout=subprocess.PIPE if capture else None,
                                 stderr=subprocess.DEVNULL if capture else None,
                                 timeout=timeout, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        raise Refused("Native operation unavailable or timed out; repeat Installation doctor") from None
+    except subprocess.TimeoutExpired:
+        raise Refused("Native operation timed out (" + operation + "); repeat Installation doctor") from None
+    except OSError:
+        raise Refused("Native operation unavailable (" + operation + "); repeat Installation doctor") from None
     if result.returncode not in allowed:
-        raise Refused("Native operation refused; inspect the reported layer and retry")
+        raise Refused(f"Native operation refused ({operation}, exit {result.returncode}); inspect the reported layer and retry")
     return result
 
 
@@ -103,7 +105,8 @@ def inspect_bundle():
         raise Refused("Invalid qualification record")
     record = dict(pairs)
     expected = {"source_commit": SOURCE, "rpm_sha256": DIGEST,
-                "qualification_run": RUN, "qualification_attempt": ATTEMPT}
+                "qualification_run": RUN, "qualification_attempt": ATTEMPT,
+                "installer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     if (any(record.get(key) != value for key, value in expected.items())
             or record.get("status") not in ("operator-acceptance-only", "released")
             or not record.get("suites", "").startswith("F,L,U,V(")):
@@ -190,7 +193,8 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
 
 
 def root_cli(*args, capture=False, data=None, allowed=(0,)):
-    return command([SUDO, "--", CLI, *args], capture=capture, data=data, allowed=allowed)
+    return command([SUDO, "--", CLI, *args], capture=capture, data=data, allowed=allowed,
+                   operation="manager " + args[0])
 
 
 def setup_state(check=False):
@@ -452,7 +456,7 @@ def main():
         if not confirm("Remove the manager and stop its workloads? Homes, keys and workspace remain"):
             return 0
         command([SUDO, "--", DNF, "-y", "--setopt=clean_requirements_on_remove=False",
-                 "remove", "agy-box-cli"])
+                 "remove", "agy-box-cli"], operation="retaining native package removal")
         if package() is not None:
             raise Refused("Native uninstall incomplete; run Installation doctor")
         print("Manager removed. Private homes, configuration and workspace retained.")
@@ -466,16 +470,17 @@ def main():
                            if mode == "install" else
                            "Upgrade to this package? Save your work; existing box runtimes will stop"):
                 return 0
-            command([SUDO, "-v"], timeout=120)
+            # Elevate the actual authorized command, not sudo -v: validate-only
+            # may require a password even when the requested command is NOPASSWD.
             if mode == "upgrade":
                 stop_before_upgrade()
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode,
-                     str(ROOT / "agy-box-cli.rpm")], timeout=960)
+                     str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
         elif not verify_package():
             if not confirm("Repair the installed package using these exact qualified bytes?"):
                 raise Refused("Package repair not approved")
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall",
-                     str(ROOT / "agy-box-cli.rpm")], timeout=960)
+                     str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
     return finish_setup()
 
 

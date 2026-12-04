@@ -11,4 +11,4 @@ jobs:
   verify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: p17 # native reply deadline and installer PTY retry
+      suite: p17 # fixed actual sudo transaction and credential diagnostics

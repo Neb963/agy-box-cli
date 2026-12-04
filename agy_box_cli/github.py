@@ -35,7 +35,8 @@ TOKEN_LIMIT = 4096
 STAGES = ("INPUT", "PROVIDER", "CONFIG", "LOGIN", "STORAGE", "ACCOUNT",
           "GIT", "REMOVE", "VERIFY_REMOVAL")
 REASONS = ("BUS_LIMIT", "LOCKED", "DENIED", "TIMEOUT", "UNAVAILABLE", "NETWORK",
-           "REFUSED", "UNSAFE_STORAGE", "INVALID", "NATIVE_ERROR")
+           "REFUSED", "UNSAFE_STORAGE", "INVALID", "NATIVE_ERROR", "NATIVE_SIGNAL",
+           "OBJECT_MISSING", "CRYPTO", "NO_DIAGNOSTIC")
 
 
 class NativeCredentialError(StateError):
@@ -173,7 +174,7 @@ def quiet(args, env, *, data=None, timeout=30, who=None, allowed=(0,)):
     except OSError:
         raise NativeCredentialError("UNAVAILABLE") from None
     if result.returncode not in allowed:
-        raise NativeCredentialError(credentials.native_failure(result.stderr))
+        raise NativeCredentialError(credentials.native_failure(result.stderr, result.returncode))
     if len(result.stdout) > LIMIT:
         raise NativeCredentialError("INVALID")
     return result.stdout

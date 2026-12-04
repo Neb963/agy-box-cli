@@ -115,7 +115,7 @@ def require_denied():
 def store():
     result = native([Tool.SECRET_TOOL.value, 'store', '--label=agy-ci fixture',
                      'application', 'agy-box-cli-ci', 'purpose', 'p07'], value)
-    assert result.returncode == 0, 'Native libsecret store failed: ' + c.native_failure(result.stderr)
+    assert result.returncode == 0, 'Native libsecret store failed: ' + c.native_failure(result.stderr,result.returncode) + ' exit=' + str(result.returncode)
 
 def lookup():
     result = native([Tool.SECRET_TOOL.value, 'lookup',

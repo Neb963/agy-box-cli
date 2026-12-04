@@ -82,11 +82,16 @@ def kind_for(box, unit):
     return next((kind for kind in KINDS if unit == unit_name(box.id, kind)), None)
 
 
-def native_failure(stderr):
+def native_failure(stderr, returncode=None):
     """Classify native failures without returning untrusted output or values."""
+    if returncode is not None and returncode < 0:
+        return "NATIVE_SIGNAL"
     text = stderr.lower()[:65536]
     for code, fragments in (
-        ("BUS_LIMIT", (b"too many", b"limits exceeded", b"limits exceeded")),
+        ("BUS_LIMIT", (b"too many", b"limits exceeded", b"limitsexceeded")),
+        ("OBJECT_MISSING", (b"unknownobject", b"no such object", b"no such interface",
+                            b"object does not exist", b"not a valid object path", b"no such secret")),
+        ("CRYPTO", (b"cryptographic", b"encryption", b"decrypt", b"invalid session", b"crypto error")),
         ("LOCKED", (b"locked", b"unlock", b"dismissed", b"cancelled", b"canceled")),
         ("DENIED", (b"access denied", b"permission denied", b"not authorized")),
         ("TIMEOUT", (b"timed out", b"timeout", b"no reply")),
@@ -96,7 +101,7 @@ def native_failure(stderr):
     ):
         if any(fragment in text for fragment in fragments):
             return code
-    return "REFUSED"
+    return "REFUSED" if text.strip() else "NO_DIAGNOSTIC"
 
 
 def _bus(*args):
@@ -118,7 +123,7 @@ def _bus(*args):
     if result.returncode:
         # Never forward native output. Classify only known transport errors
         # so a failed read is distinguishable from a policy refusal.
-        raise StateError("Private credential service: " + native_failure(result.stderr))
+        raise StateError("Private credential service: " + native_failure(result.stderr, result.returncode))
     return result.stdout.strip()
 
 
@@ -261,6 +266,7 @@ def _service_arguments(box, record, intent, kind, *, auth=False):
             "--property=KillMode=control-group", "--property=Restart=no",
             "--property=TimeoutStartSec=20s", "--property=TimeoutStopSec=5s",
             "--property=UMask=0077", "--property=NoNewPrivileges=yes",
+            "--property=LimitCORE=0",
             "--property=StandardOutput=null", "--property=StandardError=null",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution "
             + ("check-auth " if auth else "check-start ") + intent.id + " " + intent.nonce,

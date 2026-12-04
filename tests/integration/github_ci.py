@@ -61,9 +61,25 @@ def adapter(mode, revision):
                 return b''
             if mode == 'login-failure':
                 raise StateError('Controlled native login rejection')
-            for user in (login,''):
-                gh.quiet([Tool.SECRET_TOOL.value,'store','--label=P10 disposable credential',
-                          'service',gh.SERVICE,'username',user],env,data=token)
+            for index, user in enumerate((login,'')):
+                # Real libsecret, exactly one mutation per slot. If native
+                # storage fails, preserve only fixed metadata for diagnosis.
+                result = subprocess.run([Tool.SECRET_TOOL.value,'store','--label=P10 disposable credential',
+                          'service',gh.SERVICE,'username',user],env=env,input=token,
+                          capture_output=True,timeout=30,check=False)
+                if result.returncode:
+                    reason = c.native_failure(result.stderr, result.returncode)
+                    observation = 'UNKNOWN'
+                    try:
+                        unlocked, locked = gh.keyring_items(user)
+                        observation = f'unlocked={len(unlocked)} locked={len(locked)}'
+                    except (StateError,OSError):
+                        pass
+                    Path(os.environ['XDG_RUNTIME_DIR'],'p10-native-store-failure').write_text(
+                        f'slot={index} revision={revision} exit={result.returncode} '
+                        f'reason={reason} stderr_length={len(result.stderr)} '
+                        f'collection={c.collection_status()} items={observation}')
+                    raise gh.NativeCredentialError(reason)
             (stage/'hosts.yml').write_bytes(
                 b'github.com:\n    git_protocol: https\n    users:\n        synthetic-ci:\n    user: synthetic-ci\n')
             return b''
@@ -390,9 +406,11 @@ assert (target/'beta.txt').read_text()=='beta\n'
     except BaseException:
         for box in (a,b,cbox):
             if box:
-                failure=Path(runtime.path(box))/"run/user"/str(box.uid)/"p10-fixture-failure"
-                if failure.is_file():
-                    print("P10 fixture failure:",failure.read_text()[:250],flush=True)
+                base=Path(runtime.path(box))/"run/user"/str(box.uid)
+                for name in ("p10-fixture-failure", "p10-native-store-failure"):
+                    failure=base/name
+                    if failure.is_file():
+                        print("P10 fixture failure:",failure.read_text()[:250],flush=True)
         raise
     finally:
         if cbox is not None:

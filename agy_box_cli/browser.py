@@ -95,7 +95,7 @@ def verify_provider(env):
                                 stderr=subprocess.PIPE, env=env, cwd="/", timeout=180, check=False)
         if result.returncode:
             raise StateError("Native credential initialization or unlock refused: "
-                             + credentials.native_failure(result.stderr))
+                             + credentials.native_failure(result.stderr, result.returncode))
         stored = True
         credentials.verify_local(bus, provider)
         if credentials.settled_collection((bus, provider)) != "UNLOCKED":

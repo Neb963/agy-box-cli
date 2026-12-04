@@ -113,7 +113,9 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
         if result != expected or sent != len(prompts):
             # Fixed categories only. Fixture never publishes a transcript,
             # even if a future regression accidentally echoes private input.
-            categories = (b"Native operation refused", b"Native operation unavailable",
+            categories = (b"Native operation refused", b"Native operation unavailable", b"Native operation timed out",
+                          b"qualified RPM transaction", b"manager setup-status", b"manager list",
+                          b"manager init", b"retaining native package removal",
                           b"Qualified RPM bytes changed", b"Qualified RPM package identity mismatch",
                           b"Invalid qualified RPM source", b"Package appeared before install",
                           b"sudo: a terminal is required", b"sudo: a password is required",

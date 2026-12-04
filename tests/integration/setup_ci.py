@@ -1,0 +1,321 @@
+"""Actual bundled installer in a disposable enforcing Fedora KDE guest.
+
+The only GitHub service substitute is an authenticated HTTPS fixture on the
+guest's loopback, with a fixture-only CA and synthetic operator credential.
+No real provider key/token or operator filesystem is used.
+"""
+import base64
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import pty
+import pwd
+import re
+import runpy
+import select
+import signal
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+from unittest.mock import patch
+
+
+def check(ok, label):
+    if not ok:
+        raise AssertionError(label)
+
+
+def command(*args, data=None, allowed=(0,), timeout=180, **who):
+    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, **who)
+    check(result.returncode in allowed, "Native setup fixture failed: " + args[0])
+    return result.stdout
+
+
+def owned_file(path, data, user, mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for parent in path.parents:
+        if parent == Path(user.pw_dir):
+            break
+        os.chown(parent, user.pw_uid, user.pw_gid)
+    path.write_bytes(data)
+    path.chmod(mode)
+    os.chown(path, user.pw_uid, user.pw_gid)
+
+
+def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), forbidden=(), timeout=1000):
+    """Drive the public Bash entrypoint through a real PTY, never log transcript."""
+    master, slave = pty.openpty()
+    runtime = "/run/user/" + str(user.pw_uid)
+    env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
+           "PATH": "/usr/bin:/usr/sbin:/usr/local/bin", "LANG": "C.UTF-8",
+           "TERM": "xterm", "XDG_RUNTIME_DIR": runtime,
+           "WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland",
+           "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + runtime + "/bus"}
+    process = subprocess.Popen(["/usr/bin/bash", str(bundle / "install.sh"), *action],
+                               cwd=bundle, stdin=slave, stdout=slave, stderr=slave,
+                               user=user.pw_uid, group=user.pw_gid,
+                               extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
+                               env=env, start_new_session=True)
+    os.close(slave)
+    output = bytearray()
+    sent = 0
+    position = 0
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(master, 16384)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+                check(len(output) <= 8 * 1024 * 1024, "Installer output exceeded fixture bound")
+            if sent < len(prompts):
+                marker, answer = prompts[sent]
+                index = output.find(marker, position)
+                if index >= 0:
+                    if marker == b"Paste now":
+                        check(not (termios.tcgetattr(master)[3] & termios.ECHO),
+                              "WireGuard paste offered before disabling echo")
+                        for filename in ("cmdline", "environ"):
+                            raw = Path(f"/proc/{process.pid}/{filename}").read_bytes()
+                            check(not any(item in raw for item in hidden),
+                                  "Secret appeared in installer process arguments/environment")
+                    os.write(master, answer)
+                    sent += 1
+                    position = index + len(marker)
+            if process.poll() is not None and not select.select([master], [], [], 0)[0]:
+                break
+        result = process.wait(timeout=5)
+        check(sent == len(prompts), f"Installer {action} missed prompt {sent}/{len(prompts)} (exit={result})")
+        check(result == expected, f"Installer {action} returned {result}, expected {expected}")
+        check(not any(item in output for item in hidden), "Private input appeared in installer transcript")
+        for marker in required:
+            check(marker in output, "Expected installer diagnostic absent: " + marker.decode("ascii"))
+        for marker in forbidden:
+            check(marker not in output, "Unexpected setup prompt: " + marker.decode("ascii"))
+        return result
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+        os.close(master)
+        output[:] = b"\0" * len(output)
+
+
+def setup_wg():
+    private = command("/usr/bin/wg", "genkey").strip()
+    peer = command("/usr/bin/wg", "genkey").strip()
+    public = command("/usr/bin/wg", "pubkey", data=peer + b"\n").strip()
+    config = (b"[Interface]\nPrivateKey = " + private +
+              b"\nAddress = 10.64.10.1/32\n\n[Peer]\nPublicKey = " + public +
+              b"\nEndpoint = 192.0.2.2:51820\nAllowedIPs = 0.0.0.0/0\n")
+    return config, private
+
+
+def readiness_fixture(user, cfg, directory):
+    """Actual KWin session and native gh API/token reads, only server simulated."""
+    desktop = runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))
+    _, runtime, who = desktop["operator_session"](cfg)
+    bus = None
+    if not (runtime / "bus").exists():
+        bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, **who)
+        desktop["wait_for"](lambda: (runtime / "bus").exists(), "Operator bus failed")
+    kwin = None
+    server = None
+    anchor = Path("/etc/pki/ca-trust/source/anchors/agy-setup-ci.crt")
+    hosts = Path("/etc/hosts")
+    previous = hosts.read_bytes()
+    auth = Path(user.pw_dir) / ".config/gh/hosts.yml"
+    check(not auth.exists() and not anchor.exists(), "Unexpected preexisting synthetic fixture state")
+    token = hashlib.sha256(b"P17 disposable operator OAuth test").hexdigest().encode()
+    ca = directory / "ca.crt"
+    cert = directory / "server.crt"
+    key = directory / "server.key"
+    try:
+        kwin, _ = desktop["start_kwin"](user, runtime, who)
+        command("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=Disposable setup CA", "-keyout", str(directory / "ca.key"),
+                "-out", str(ca), "-addext", "basicConstraints=critical,CA:TRUE")
+        command("/usr/bin/openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+                "-subj", "/CN=api.github.com", "-keyout", str(key), "-out", str(directory / "server.csr"))
+        ext = directory / "extensions"
+        ext.write_text("subjectAltName=DNS:api.github.com\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
+        command("/usr/bin/openssl", "x509", "-req", "-in", str(directory / "server.csr"),
+                "-CA", str(ca), "-CAkey", str(directory / "ca.key"), "-CAcreateserial",
+                "-days", "1", "-extfile", str(ext), "-out", str(cert))
+        anchor.write_bytes(ca.read_bytes())
+        command("/usr/bin/update-ca-trust")
+        hosts.write_bytes(previous + b"\n127.0.0.1 api.github.com\n")
+        owned_file(auth, b"github.com:\n    user: synthetic-ci\n    git_protocol: https\n"
+                   b"    oauth_token: " + token + b"\n    users:\n        synthetic-ci:\n"
+                   b"            oauth_token: " + token + b"\n", user)
+
+        class API(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                if (self.path != "/user" or self.headers.get("Authorization", "").encode()
+                        not in (b"token " + token, b"Bearer " + token, b"bearer " + token)):
+                    self.send_error(401)
+                    return
+                body = b'{"login":"synthetic-ci","id":123}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), API)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield token
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        auth.unlink(missing_ok=True)
+        hosts.write_bytes(previous)
+        anchor.unlink(missing_ok=True)
+        command("/usr/bin/update-ca-trust")
+        desktop["terminate"](kwin)
+        desktop["terminate"](bus)
+
+
+def main(bundle, previous=None):
+    check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
+          "Disposable setup guest only")
+    user = pwd.getpwnam("fedora")
+    workspace = Path("/srv/agy-setup-ci")
+    workspace.mkdir(mode=0o750)
+    shared = workspace / "existing.txt"
+    shared.write_text("preserved synthetic shared state")
+    owned_file(Path(user.pw_dir) / ".local/bin/agy", b"#!/bin/sh\nprintf 'agy synthetic 1.0\\n'\n",
+               user, 0o700)
+    install_prompt = [(b"Install this exact package", b"y\n")]
+    setup_prompts = [(b"Shared workspace", str(workspace).encode()+b"\n"),
+                     (b"Approve collaboration permissions", b"y\n"),
+                     (b"Authorize reuse", b"y\n")]
+    old_release = None
+    if previous is None:
+        drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))
+        # Cancel safely after the actual native dependency transaction.
+        secret = b"synthetic-canceled-private-input"
+        drive(bundle, [], [(b"Choose:", b"1\n"), *install_prompt, *setup_prompts,
+                           (b"Paste now", secret+b"\nCANCEL\n")], user, expected=3,
+              hidden=(secret,), required=(b"import canceled",))
+        check(not Path("/etc/agy-box-cli/config.toml").exists(), "Canceled import initialized identities")
+        command("/usr/bin/rpm", "-q", "agy-box-cli", "nodejs", "npm", "python3-pip", "gcc", "make")
+        drive(bundle, ["install"], [*setup_prompts, (b"Paste now", b"[Interface]\ninvalid\nEND\n")],
+              user, expected=3)
+        check(not Path("/etc/agy-box-cli/config.toml").exists(), "Invalid import initialized identities")
+        wireguard, private = setup_wg()
+        drive(bundle, ["install"], [*setup_prompts, (b"Paste now", wireguard+b"END\n"),
+                                  (b"Approve this exact executable", b"y\n"),
+                                  (b"Open gh's native browser login now", b"n\n")],
+              user, expected=3, hidden=(private,), required=(b"GITHUB_SOURCE: ERROR", b"NOT READY"))
+        print("PASS: actual fresh Bash install, native dependencies, cancel/invalid private paste, "
+              "hidden valid multiline paste, custom workspace, AGY promotion, missing account diagnosis", flush=True)
+    else:
+        # Exact historical P16 RPM, not a reconstruction; exercise its
+        # actual protected state and the new installer upgrade action.
+        command("/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", "install", str(previous), timeout=900)
+        wireguard, private = setup_wg()
+        path = Path(user.pw_dir) / ".setup-ci-wireguard.conf"
+        owned_file(path, wireguard, user)
+        try:
+            command("/usr/bin/agy-box-cli", "init", "--operator", user.pw_name,
+                    "--workspace", str(workspace), "--approve-workspace", "--wireguard", str(path))
+        finally:
+            path.unlink()
+        source = Path(user.pw_dir) / ".local/bin/agy"
+        command("/usr/bin/agy-box-cli", "agy-binary", "promote", "--sha256",
+                hashlib.sha256(source.read_bytes()).hexdigest())
+        # A separate native process runs the baseline implementation.
+        script = """from agy_box_cli import management
+from agy_box_cli.state import mutation_lock
+with mutation_lock():
+    cfg=management.ensure_initialized()
+    box=management._create_identity_locked(cfg,"Upgrade retained","#123456","se-got-wg-001")
+    print(box.id)
+"""
+        old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
+        old_config = Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes()
+        old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
+        drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
+                                 (b"Open gh's native browser login now", b"n\n")],
+              user, expected=3, hidden=(private,), required=(b"NOT READY",),
+              forbidden=(b"Paste now", b"Shared workspace", b"Approve this exact executable"))
+        check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
+              "Installer upgrade replaced existing box")
+        check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") != old_release,
+              "Installer did not upgrade actual P16 package")
+        print("PASS: actual installer update from exact P16 RPM with preserved incomplete box and setup", flush=True)
+
+    from agy_box_cli import lifecycle, management, wireguard as wg
+    from agy_box_cli.state import mutation_lock
+    cfg = management.ensure_initialized()
+    stored = Path("/etc/agy-box-cli/wireguard.conf")
+    check(cfg.workspace_root == str(workspace) and cfg.operator == user.pw_name, "Wrong saved operator/workspace")
+    check(stat.S_IMODE(stored.stat().st_mode) == 0o600 and stored.stat().st_uid == 0,
+          "Imported key is not protected")
+    saved = hashlib.sha256(stored.read_bytes()).digest()
+    check(wg.load_tunnel().private_key.encode() == private, "Incorrect WireGuard import")
+    check(shared.read_text() == "preserved synthetic shared state", "Shared file lost")
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = readiness_fixture(user, cfg, Path(tmp))
+        token = next(fixture)
+        try:
+            if previous is None:
+                drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
+                      required=(b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"READY for box creation"))
+                with mutation_lock():
+                    box = management._create_identity_locked(cfg, "Pending setup", None, "se-got-wg-001")
+            else:
+                box = management.load_box(old_id)
+            marker = Path(box.home) / "retained-setup.txt"
+            marker.write_text("preserved private state")
+            os.chown(marker, box.uid, box.gid)
+            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token),
+                  required=(b"Incomplete box:", b"NOT READY"))
+            drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
+                  hidden=(private, token), required=(b"Manager removed",))
+            drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))
+            check(marker.read_text() == "preserved private state", "Uninstall removed private home")
+            drive(bundle, ["install"], install_prompt, user, expected=3, hidden=(private, token),
+                  required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace",
+                                                            b"Approve this exact executable"))
+            check(management.load_box(box.id) == box and management.pending_create(box.id) is not None,
+                  "Retained installation did not preserve the incomplete identity")
+            check(hashlib.sha256(stored.read_bytes()).digest() == saved, "Maintenance changed WireGuard key")
+            check(marker.read_text() == "preserved private state" and shared.is_file(), "Maintenance lost data")
+            lifecycle.delete(box.id, "retain")
+            drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
+                  required=(b"READY for box creation",))
+            drive(bundle, ["update"], [], user, expected=0, hidden=(private, token),
+                  required=(b"READY for box creation",), forbidden=(b"Paste now", b"Shared workspace"))
+            print("PASS: real KWin and native gh source readiness, pending-box diagnosis, retaining uninstall, "
+                  "reinstall and idempotent update without repasting secrets", flush=True)
+        finally:
+            fixture.close()
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

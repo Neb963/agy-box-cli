@@ -32,14 +32,23 @@ KWIN = "/usr/bin/kwin_wayland"
 INFO = "/usr/bin/wayland-info"
 FLAGS = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
 PARENT_NAME = re.compile(r"wayland-[0-9]{1,6}")
-# Do not accept a generic unrestricted compositor just because a client can
-# draw. These interfaces are not necessary for browser/prompt/terminal use.
-SENSITIVE = ("screencast", "screencopy", "screenshooter", "screen_capture",
-             "image_copy_capture", "virtual_keyboard", "virtual_pointer",
-             "fake_input", "input_method", "input_panel", "window_management",
-             "foreign_toplevel_management", "security_context", "session_lock",
+# Reject parent capture/input/window-management interfaces, including new
+# variants of the known families. Weston 14's standard nested desktop
+# advertises a few exact local interfaces: its shell and input-method bind
+# only their compositor-launched clients, its output-capture authorization
+# defaults to deny without --debug, and input-panel is a local surface role,
+# not a keyboard injection or parent-display interface. The enforcing guest
+# checks native bind/capture denial independently. Never allow these
+# exceptions for a direct or unknown compositor.
+SENSITIVE = ("capture", "screencast", "screencopy", "screenshooter",
+             "virtual_keyboard", "virtual_pointer", "fake_input",
+             "input_method", "input_panel", "keyboard_grab", "window_management",
+             "foreign_toplevel", "security_context", "session_lock",
              "lockscreen", "weston_desktop_shell", "output_management",
-             "virtual_desktop_management", "data_control")
+             "output_manager", "virtual_desktop_management", "data_control",
+             "weston_debug", "weston_test", "export_dmabuf")
+WESTON_LOCAL = frozenset(("weston_desktop_shell", "zwp_input_method_v1",
+                          "zwp_input_panel_v1", "weston_capture_v1"))
 
 
 @dataclass(frozen=True)
@@ -212,7 +221,12 @@ def _clean_stale(box, operator, fd):
 
 def _stop(box, operator, fd):
     if _info(box, operator) is not None:
-        run_tool(Tool.SYSTEMCTL, ("stop", unit(box.id)), timeout=20)
+        try:
+            run_tool(Tool.SYSTEMCTL, ("stop", unit(box.id)), timeout=20)
+        except NativeError:
+            info = _info(box, operator)
+            if info is not None and info.get("ActiveState") not in ("inactive", "failed"):
+                raise
         info = _info(box, operator)
         if info is not None and info.get("ActiveState") not in ("inactive", "failed"):
             raise StateError("Nested display still running")
@@ -221,12 +235,15 @@ def _stop(box, operator, fd):
         management._remove(RUNTIME_DIR, _record_name(box.id))
 
 
-def globals_from_info(output):
+def globals_from_info(output, *, nested=False):
     interfaces = set(re.findall(r"(?m)^\s*interface: '([A-Za-z0-9_]+)',", output))
     if not {"wl_compositor", "xdg_wm_base", "wl_data_device_manager"} <= interfaces:
-        raise StateError("Nested display lacks required Wayland globals")
-    if any(fragment in interface for interface in interfaces for fragment in SENSITIVE):
-        raise StateError("Nested display exposes a prohibited Wayland global")
+        raise StateError("Display lacks required Wayland globals")
+    prohibited = sorted(interface for interface in interfaces
+                        if any(fragment in interface for fragment in SENSITIVE)
+                        and not (nested and interface in WESTON_LOCAL))
+    if prohibited:
+        raise StateError("Display exposes prohibited Wayland globals: " + ", ".join(prohibited))
     return interfaces
 
 
@@ -241,7 +258,7 @@ def _verify_nested(operator, socket_path):
                             timeout=5, check=False)
     if result.returncode:
         raise StateError("Cannot connect to the restricted nested display")
-    globals_from_info(result.stdout.decode("utf-8", errors="replace"))
+    globals_from_info(result.stdout.decode("utf-8", errors="replace"), nested=True)
 
 
 def ensure_locked(box, config, *, required=False):
@@ -283,6 +300,7 @@ def ensure_locked(box, config, *, required=False):
             "HOME=" + operator.pw_dir, "XDG_RUNTIME_DIR=" + runtime,
             "WAYLAND_DISPLAY=" + parent.name,
             WESTON, "--backend=wayland", "--renderer=pixman", "--no-config",
+            "--shell=desktop-shell.so",
             "--socket=" + path(box.id) + "/" + SOCKET, "--idle-time=0",
         )
         try:
@@ -337,7 +355,7 @@ def verify_local():
         raise StateError("Restricted nested display is unavailable; reopen from its desktop shortcut") from None
     if result.returncode:
         raise StateError("Restricted nested display is unavailable; reopen from its desktop shortcut")
-    return globals_from_info(result.stdout.decode("utf-8", errors="replace"))
+    return globals_from_info(result.stdout.decode("utf-8", errors="replace"), nested=True)
 
 
 def open_desktop(box_id):

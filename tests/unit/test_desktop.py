@@ -34,3 +34,21 @@ class DesktopTests(unittest.TestCase):
                 display.globals_from_info(safe + "\ninterface: '" + interface + "', version: 1, name: 2")
         with self.assertRaises(StateError):
             display.globals_from_info("interface: 'wl_compositor', version: 1, name: 1")
+
+
+    def test_exact_native_weston_local_interfaces(self):
+        from agy_box_cli import display
+        from agy_box_cli.state import StateError
+        def info(names):
+            return "\n".join(f"interface: '{x}', version: 1, name: {i}"
+                             for i, x in enumerate(names, 1))
+        normal = ("wl_compositor", "xdg_wm_base", "wl_data_device_manager")
+        native = normal + tuple(sorted(display.WESTON_LOCAL))
+        with self.assertRaises(StateError):
+            display.globals_from_info(info(native))
+        self.assertEqual(display.globals_from_info(info(native), nested=True), set(native))
+        for bad in ("weston_capture_v2", "weston_debug_v1", "ext_image_copy_capture_manager_v1",
+                    "org_kde_kwin_fake_input", "zwlr_virtual_keyboard_manager_v1",
+                    "ext_foreign_toplevel_list_v1", "zwlr_output_manager_v1"):
+            with self.subTest(bad=bad), self.assertRaises(StateError):
+                display.globals_from_info(info(native + (bad,)), nested=True)

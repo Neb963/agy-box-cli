@@ -23,6 +23,7 @@ PORT = 16661
 COOKIE = "agy_ci"
 CLI = "/usr/bin/agy-box-cli"
 INPUT = "/usr/local/bin/agy-ci-fake-input"
+BIND_PROBE = "/usr/local/bin/agy-ci-wayland-bind-probe"
 
 
 def check(ok, message):
@@ -140,6 +141,10 @@ def setup_input(root):
     subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-o", INPUT, str(source), *cflags],
                    check=True, timeout=30)
     os.chmod(INPUT, 0o755)
+    subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-o", BIND_PROBE,
+                    str(source.with_name("desktop_bind.c")), *cflags],
+                   check=True, timeout=30)
+    os.chmod(BIND_PROBE, 0o755)
     entry = Path("/usr/share/applications/agy-ci-fake-input.desktop")
     entry.write_text("[Desktop Entry]\nType=Application\nName=AGY CI input\nExec=" + INPUT +
                      "\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n")
@@ -259,6 +264,30 @@ def native_konsole(cfg, box, user, who):
         raise
     finally:
         terminate(proc)
+
+
+def verify_nested_permissions(session):
+    # Exercise actual native authorization as the box UID, not just the
+    # compositor's socket ownership or an operator-side registry listing.
+    session.run("""
+import subprocess, tempfile
+from pathlib import Path
+from agy_box_cli import display
+names = display.verify_local()
+for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
+    result = subprocess.run(['/usr/local/bin/agy-ci-wayland-bind-probe', name],
+                            capture_output=True, timeout=8)
+    expected = b'DENIED' if name in names else b'ABSENT'
+    assert result.returncode == 0 and result.stdout.strip() == expected, (
+        'Privileged nested protocol was not denied: ' + name)
+if 'weston_capture_v1' in names:
+    with tempfile.TemporaryDirectory() as directory:
+        result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
+                                capture_output=True, timeout=10)
+        assert b'unauthorized' in result.stderr.lower(), 'Native capture authorization not denied'
+        assert not list(Path(directory).iterdir()), 'Unauthorized screenshot was written'
+""")
+    print("PASS: actual nested Wayland registry and native privileged bind/capture refusal", flush=True)
 
 
 def native_clipboard(session, box, who):
@@ -408,6 +437,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sa = Session(a,cfg)
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
+        verify_nested_permissions(sa)
         native_clipboard(sa,a,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sa,a,"set",user.pw_uid)
@@ -418,6 +448,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sb = Session(b,cfg)
         sessions.append(sb)
         check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
+        verify_nested_permissions(sb)
         native_clipboard(sb,b,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sb,b,"set",user.pw_uid)
@@ -466,6 +497,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         terminate(bus)
         permission.unlink(missing_ok=True)
         Path(INPUT).unlink(missing_ok=True)
+        Path(BIND_PROBE).unlink(missing_ok=True)
 
 def reboot():
     """Continue the same installed candidate and persisted cookie after a real reboot."""
@@ -521,6 +553,7 @@ def reboot():
             terminate(server)
             permission.unlink(missing_ok=True)
             Path(INPUT).unlink(missing_ok=True)
+            Path(BIND_PROBE).unlink(missing_ok=True)
             if anchor is not None:
                 anchor.unlink()
                 fixture.cmd(command)

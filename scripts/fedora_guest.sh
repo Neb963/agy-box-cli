@@ -165,7 +165,7 @@ if [[ $suite == coexistence ]]; then
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
 if [[ $suite == network || $suite == coexistence || $suite == desktop ]]; then
-  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py desktop_ci.py desktop_input.c; do
+  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py desktop_ci.py desktop_input.c desktop_bind.c; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
 fi
@@ -197,7 +197,7 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
     export AGY_BOX_MULLVAD_CI=1
   fi
   if [[ $3 == desktop ]]; then
-    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard /usr/bin/weston-screenshooter
     export AGY_BOX_DESKTOP_CI=1
     rpm -q kwin weston konsole chromium waypipe
     test -x /usr/bin/kwin_wayland

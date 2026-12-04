@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop ]]
+[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -168,12 +168,14 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == coexistence || $suite == desktop ]]; then
-  for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py credential_ci.py baseline_ci.py github_ci.py desktop_ci.py desktop_input.c desktop_bind.c; do
-    ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
+if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools ]]; then
+  for path in "$repo"/tests/integration/*.py "$repo"/tests/integration/*.c; do
+    file=$(basename "$path")
+    [[ $file =~ ^[a-z0-9_]+\.(py|c)$ ]]
+    ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$path"
   done
 fi
-ssh_guest 1200 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'GUEST'
+ssh_guest 1800 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
 test "$ID" = fedora && test "$VERSION_ID" = 43
@@ -191,8 +193,8 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
-if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
-  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip
+if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools ]]; then
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip btrfs-progs
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /home/fedora/agy-box-cli-ci/mullvad.rpm
@@ -212,6 +214,11 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop ]]; then
     export AGY_BOX_DESKTOP_CI=1
     rpm -q kwin weston konsole chromium waypipe
     test -x /usr/bin/kwin_wayland
+  fi
+  if [[ $3 == devtools ]]; then
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install gcc glibc-static
+    rpm -q podman passt crun fuse-overlayfs container-selinux
+    export AGY_BOX_DEVTOOLS_CI=1
   fi
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py

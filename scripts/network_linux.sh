@@ -19,7 +19,7 @@ for directory in /usr/local /usr/local/bin; do
   fi
 done
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip gh git btrfs-progs
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables conntrack redsocks tcpdump passwd unbound openssl ca-certificates acl sudo uidmap cron at dbus gnome-keyring gcr libsecret-tools libpam-gnome-keyring python3-venv python3-pip gh git btrfs-progs podman passt crun fuse-overlayfs slirp4netns gcc libc6-dev
 if ! command -v npm >/dev/null || ! command -v node >/dev/null; then
   sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends nodejs npm
 fi
@@ -48,4 +48,4 @@ sudo install -D -m 0755 bin/agy-box-cli-launch /usr/libexec/agy-box-cli-launch
 sudo install -D -m 0755 bin/chromium /usr/libexec/agy-box-cli/bin/chromium
 sudo ln -s chromium /usr/libexec/agy-box-cli/bin/chromium-browser
 sudo install -d -m 0700 /etc/agy-box-cli /etc/agy-box-cli/boxes /run/agy-box-cli /var/lib/agy-box-cli
-sudo env AGY_BOX_CI=1 /usr/bin/python3 -I tests/integration/network_ci.py
+sudo env AGY_BOX_CI=1 AGY_BOX_DEVTOOLS_CI=1 /usr/bin/python3 -I tests/integration/network_ci.py

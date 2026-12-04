@@ -93,3 +93,30 @@ The operation is bounded to 128 conversation IDs, 100,000 inspected entries,
 16 GiB of staged/exported bytes and ten minutes per worker; a larger operation
 is refused before publication or left recoverable. These are safety bounds,
 not a storage or box-count limit.
+
+
+### Rootless development containers
+
+Use the native Fedora `podman` command from an ordinary box terminal, without
+`sudo`, a remote engine, a privileged daemon or a separate host user manager.
+The box-local runtime supplies cgroupfs, private file events/logs and the native
+pasta rootless network default. The delegated shell subtree includes container
+processes and helpers. Images and writable storage belong to the box's own home;
+run state belongs to its private XDG runtime. Use normal fully qualified image
+references, `podman pull`, `podman build`, and `podman run`.
+
+For local preview use e.g. `podman run -p 127.0.0.1:8080:80 IMAGE`, then access
+`http://127.0.0.1:8080` from that box. Host-mode networking refers to the box's
+parent network namespace, not the workstation. Do not mount host engine sockets
+or run a remote engine. No host port publication is provided.
+
+For a deliberately shared container bind mount, use native UID mapping
+(`--userns=keep-id`) and, where needed, the crun supplemental group option
+`--group-add keep-groups`. Restrict any explicitly authorized shared SELinux
+`:z` relabel to the particular project subtree intended for container access.
+Never relabel the whole workspace, use `:U` ownership conversion, use a private
+`:Z` label on shared projects, or disable SELinux separation. Stop the container
+before permission repair. The ordinary approved workspace repair procedure
+remains available for restrictive file creation; it does not rewrite user
+namespaces or container storage. Do not put private container storage in the
+shared workspace.

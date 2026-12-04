@@ -1,6 +1,9 @@
 import unittest
 
-from agy_box_cli import config, execution
+from agy_box_cli import config, execution, runtime
+from types import SimpleNamespace
+from unittest.mock import patch
+import tomllib
 
 
 class ExecutionTests(unittest.TestCase):
@@ -33,3 +36,20 @@ class ExecutionTests(unittest.TestCase):
                          "/agybox.slice/agybox-0123456789abcdef.slice")
         with self.assertRaises(config.ConfigError):
             execution.Intent(self.box.id, "../etc")
+
+    def test_native_rootless_defaults_and_delegation(self):
+        defaults = tomllib.loads(runtime.CONTAINERS_CONF.decode())
+        self.assertEqual(defaults, {"engine": {"cgroup_manager": "cgroupfs",
+                                             "events_logger": "file", "remote": False},
+                                    "containers": {"log_driver": "k8s-file"},
+                                    "network": {"default_rootless_network_cmd": "pasta"}})
+        intent = execution.Intent(self.box.id, "fedcba9876543210")
+        record = SimpleNamespace(link=SimpleNamespace(namespace="agy-box-cli-" + self.box.id))
+        with patch("agy_box_cli.runtime.mount_properties", return_value=()):
+            args = execution.shell_arguments(self.box, record, intent, "xterm", (123, 124))
+        self.assertIn("--property=Delegate=yes", args)
+        self.assertIn("--property=DelegateSubgroup=workloads", args)
+        self.assertIn("CONTAINERS_CONF_OVERRIDE=" + runtime.CONTAINERS_PATH, args)
+        self.assertNotIn("--property=NoNewPrivileges=yes", args)
+        self.assertFalse(any(arg.startswith(("CONTAINER_HOST=", "DOCKER_HOST=", "CONTAINER_CONNECTION="))
+                             for arg in args))

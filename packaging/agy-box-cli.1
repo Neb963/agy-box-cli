@@ -76,3 +76,14 @@ before using either affected box. Recovery rolls back uncommitted changes
 or completes bookkeeping after a durable commit. Do not remove the protected
 transfer marker or staging directory while recovery is pending. See the README
 for retained overwrite backup restoration and cleanup.
+
+.SH ROOTLESS CONTAINERS
+Use ordinary podman pull, build and run inside a box without sudo. The native
+local engine uses the box's private home, runtime and delegated cgroup.
+Publish local previews with -p 127.0.0.1:PORT:CONTAINERPORT; the listener stays
+inside the box. Host networking refers to the box network, not the workstation.
+Never use a host engine socket or remote engine. Use --userns=keep-id and
+explicitly approved shared :z labels only for intended project subtrees;
+avoid :U, private :Z relabeling of shared data, or disabling SELinux separation.
+Stop the box to stop owned container processes and helpers; private image data
+is retained. See README for the development and scoped permission-repair workflow.

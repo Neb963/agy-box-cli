@@ -11,6 +11,16 @@ from .resolver import RESOLV, NSS
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file
 
 
+# A private, root-owned override for ordinary local rootless engines. The
+# system manager delegates the workload subtree; no host user bus or user
+# manager is needed. File events/logs do not depend on host journal sockets.
+CONTAINERS_NAME = "agy-box-containers.conf"
+CONTAINERS_PATH = "/run/" + CONTAINERS_NAME
+CONTAINERS_CONF = (b'[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nremote = false\n'
+                   b'[containers]\nlog_driver = "k8s-file"\n'
+                   b'[network]\ndefault_rootless_network_cmd = "pasta"\n')
+
+
 def name(box):
     return "exec-" + validate_box_id(box.id)
 
@@ -96,7 +106,9 @@ def prepare(box):
                         raise StateError("Unexpected private bus configuration")
                 finally:
                     os.close(private_bus)
-                if set(os.listdir(run)) != {"user", "systemd", "lock", "agy-box-display", credentials.DIRECTORY}:
+                _fixed_file(run, CONTAINERS_NAME, CONTAINERS_CONF)
+                if set(os.listdir(run)) != {"user", "systemd", "lock", "agy-box-display",
+                                           credentials.DIRECTORY, CONTAINERS_NAME}:
                     raise StateError("Unexpected private /run contents")
             finally:
                 os.close(run)

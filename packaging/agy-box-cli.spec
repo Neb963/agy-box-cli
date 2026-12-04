@@ -36,6 +36,10 @@ Requires:       konsole
 Requires:       chromium
 Requires:       gh
 Requires:       git
+Requires:       podman
+Requires:       passt
+Requires:       fuse-overlayfs
+Requires:       crun
 Requires(post): systemd
 
 %description

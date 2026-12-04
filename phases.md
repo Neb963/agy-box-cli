@@ -132,8 +132,8 @@ Earlier runs were not passing qualification: CI 79 corrected obsolete unavailabl
 
 ## P13 — Rootless development tooling
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P12 CI 94 passed on the recorded implementation. P13 started: native rootless defaults and delegated workload subgroup, required RPM tools and combined devtools/credential guest selection. No P13 verification claimed.
 
 - [ ] Rootless Podman mappings, cgroup placement, network helpers, resolver and local ports.
 - [ ] verify npm/pip/Git under ordinary user.

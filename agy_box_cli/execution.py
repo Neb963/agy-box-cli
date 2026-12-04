@@ -209,6 +209,7 @@ def clean_environment(box, term="xterm-256color"):
 
 def shell_arguments(box, record, intent, term, credential_pids):
     environment = clean_environment(box, term)
+    environment["CONTAINERS_CONF_OVERRIDE"] = runtime.CONTAINERS_PATH
     return (Tool.SYSTEMD_RUN.value, "--pty", "--wait", "--collect",
             "--unit=" + unit_name(intent), "--description=" + description(intent),
             "--slice=" + slice_name(box.id), "--service-type=exec",
@@ -216,7 +217,8 @@ def shell_arguments(box, record, intent, term, credential_pids):
             "--working-directory=" + box.workdir.replace("%", "%%"),
             "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
             "--property=ExitType=cgroup", "--property=KillMode=control-group",
-            "--property=Delegate=yes", "--property=Restart=no", "--property=TimeoutStopSec=5s",
+            "--property=Delegate=yes", "--property=DelegateSubgroup=workloads",
+            "--property=Restart=no", "--property=TimeoutStopSec=5s",
             "--property=UMask=0002",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-start "
             + intent.id + " " + intent.nonce,

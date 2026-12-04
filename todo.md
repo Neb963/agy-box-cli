@@ -1,15 +1,11 @@
 # Current work
 
-P12 is COMPLETE. Exact tested implementation: `11b7d1448c441d7ac0ee822c934ee59102926ee0`.
-[CI 94](https://github.com/Neb963/agy-box-cli/actions/runs/47371462429): F (72 tests), L identities/ACLs/sudo, L real systemd/network/PTY and Btrfs recovery, U Fedora 43 installed RPM all passed.
+**Active phase:** P13 — Rootless development tooling.
 
-- [x] Explicit UUID transfer with stopped-runtime exclusion.
-- [x] Source/destination UID workers, descriptor-relative path validation and SQLite backup of committed WAL.
-- [x] Brain, annotations and identified child artifacts; explicit unresolved-dependency acknowledgement.
-- [x] Collision refusal, protected overwrite backup, durable publication and idempotent recovery.
-- [x] Actual interruption, exclusion, Btrfs, preservation and installed-package verification.
-- [x] Record exact-SHA evidence and close phase.
+- [x] Configure native local rootless Podman with per-box defaults and systemd delegation; package required helpers. Preserve private runtime, UID maps and host user-manager denial.
+- [ ] Actual synthetic TLS registry pull/build/run with default pasta and host-mode namespace checks, local publication and distinct exits; inspect processes/cgroups.
+- [ ] Verify container DNS, tunnel-loss denial, detached survival and stop/reopen cleanup; validate shared-project UID/GID/ACL and scoped SELinux labeling.
+- [ ] Run required F/L/U and combined enforcing Fedora devtools/credential V; resolve failures and record exact-SHA evidence.
+- [ ] Close P13; real account/provider acceptance remains O.
 
-Deferred as specified: P14 booted Fedora recovery confirmation (V); operator native AGY resumption (O). No active blocker.
-
-Next eligible phase: P13 — Rootless development tooling (PENDING). Begin only on the next user instruction; consult SPEC.md, phases.md and ci-guidelines.md.
+Next: implement the controlled image registry and actual rootless workload fixture, then qualify.

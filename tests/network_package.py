@@ -21,6 +21,11 @@ def main():
     for tool, args in ((Tool.IP, ("-V",)), (Tool.WG, ("--version",)),
                        (Tool.NFT, ("--version",)), (Tool.SYSTEMCTL, ("--version",))):
         print(run_tool(tool, args).decode().splitlines()[0])
+    for executable in ("/usr/bin/podman", "/usr/bin/pasta", "/usr/bin/crun",
+                       "/usr/bin/fuse-overlayfs", "/usr/bin/newuidmap", "/usr/bin/newgidmap"):
+        if not Path(executable).is_file() or not os.access(executable, os.X_OK):
+            raise AssertionError("Required native rootless tool missing: " + executable)
+    print("PASS: native Fedora Podman, pasta, crun, fuse-overlayfs and UID/GID mapping helpers installed")
     with tempfile.TemporaryDirectory() as temporary:
         config = Path(temporary) / "redsocks.conf"
         config.write_bytes(redsocks_config(Link("0123456789abcdef", 0, 1000, "10.64.0.2")))

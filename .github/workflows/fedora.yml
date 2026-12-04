@@ -12,6 +12,7 @@ on:
           - network
           - coexistence
           - desktop
+          - devtools
 permissions:
   contents: read
 concurrency:
@@ -30,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence || $SUITE == desktop ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE"
           python3 -m scripts.fast_checks

@@ -8,9 +8,11 @@ import json
 import os
 from pathlib import Path
 import secrets
+import selectors
 import subprocess
 import sys
 import tempfile
+import time
 
 from . import activation, display, execution, host_guard, management, runtime
 from .agy_binary import require_clear
@@ -237,6 +239,86 @@ def worker_cleanup(box):
         runtime.remove(box)
 
 
+def stream_worker(args, *, input_file=None, output_file=None):
+    """Bound and relay opaque bytes through pipes, never pass root spool FDs.
+
+    A systemd service can have a different SELinux domain and mount view.
+    Keep the anonymous archive and any control buffers in the coordinator;
+    the worker sees only standard streams, as with the auth/list services.
+    """
+    deadline = time.monotonic() + TIMEOUT + 30
+    limit = MAX_BYTES + 1024 * 1024 * 1024 if output_file is not None else MAX_CONTROL
+    control, errors = bytearray(), bytearray()
+    sent_all = input_file is None
+    size = 0
+    pending_data = memoryview(b"")
+    proc = subprocess.Popen(args, cwd="/", close_fds=True, bufsize=0,
+                            stdin=subprocess.PIPE if input_file is not None else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream, event, role in ((proc.stdout, selectors.EVENT_READ, "output"),
+                                        (proc.stderr, selectors.EVENT_READ, "error"),
+                                        (proc.stdin, selectors.EVENT_WRITE, "input")):
+                if stream is not None:
+                    os.set_blocking(stream.fileno(), False)
+                    selector.register(stream, event, role)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, TIMEOUT + 30)
+                for key, _ in selector.select(remaining):
+                    stream = key.fileobj
+                    try:
+                        if key.data == "input":
+                            if not pending_data:
+                                pending_data = memoryview(input_file.read(65536))
+                                if not pending_data:
+                                    sent_all = True
+                                    selector.unregister(stream)
+                                    stream.close()
+                                    continue
+                            try:
+                                pending_data = pending_data[os.write(stream.fileno(), pending_data):]
+                            except BrokenPipeError:
+                                selector.unregister(stream)
+                                stream.close()
+                            continue
+                        chunk = os.read(stream.fileno(), 65536)
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        selector.unregister(stream)
+                        stream.close()
+                    elif key.data == "error":
+                        # Only fixed diagnostic messages are used by the caller.
+                        errors.extend(chunk[:max(0, 4096 - len(errors))])
+                    else:
+                        size += len(chunk)
+                        if size > limit:
+                            raise StateError("Conversation transfer stream exceeds bound")
+                        if output_file is None:
+                            control.extend(chunk)
+                        else:
+                            output_file.write(chunk)
+            code = proc.wait(timeout=max(0.01, deadline - time.monotonic()))
+        if not code and not sent_all:
+            raise StateError("Conversation transfer worker closed input early")
+        if output_file is not None:
+            output_file.flush()
+        return code, bytes(control), bytes(errors)
+    except subprocess.TimeoutExpired:
+        raise StateError("Conversation transfer worker timed out; run copy --recover") from None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+
+
 def run_worker(box, marker, action, payload=None, *, input_file=None, output_file=None):
     """Authorise exactly one transient worker. Revoke before any next action."""
     if marker["worker"] is not None:
@@ -247,36 +329,20 @@ def run_worker(box, marker, action, payload=None, *, input_file=None, output_fil
     runtime.prepare(box)
     args = arguments(box, marker, action, payload)
     # No raw stderr or conversation content goes into the journal.
-    with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as control:
-        try:
-            result = subprocess.run(args, cwd="/", close_fds=True,
-                                    stdin=input_file if input_file is not None else subprocess.DEVNULL,
-                                    stdout=output_file if output_file is not None else control,
-                                    stderr=err, timeout=TIMEOUT + 30,
-                                    env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
-        except subprocess.TimeoutExpired:
-            raise StateError("Conversation transfer worker timed out; run copy --recover") from None
-        marker["worker"] = None
-        save(marker)
-        worker_cleanup(box)
-        if result.returncode:
-            err.seek(0)
-            lines = err.read(4096).decode("ascii", errors="replace").splitlines()
-            reason = next((line for line in lines if line in REASONS), None)
-            raise StateError(reason or f"Conversation transfer {action} worker refused (exit {result.returncode})")
-        if output_file is not None:
-            output_file.flush()
-            if output_file.tell() > MAX_BYTES + 1024 * 1024 * 1024:
-                raise StateError("Conversation transfer stream exceeds bound")
-            return None
-        control.seek(0)
-        data = control.read(MAX_CONTROL + 1)
-        if len(data) > MAX_CONTROL:
-            raise StateError("Transfer worker control output exceeds bound")
-        try:
-            return json.loads(data)
-        except (ValueError, TypeError):
-            raise StateError("Invalid transfer worker control response") from None
+    code, data, errors = stream_worker(args, input_file=input_file, output_file=output_file)
+    marker["worker"] = None
+    save(marker)
+    worker_cleanup(box)
+    if code:
+        lines = errors.decode("ascii", errors="replace").splitlines()
+        reason = next((line for line in lines if line in REASONS), None)
+        raise StateError(reason or f"Conversation transfer {action} worker refused (exit {code})")
+    if output_file is not None:
+        return None
+    try:
+        return json.loads(data)
+    except (ValueError, TypeError):
+        raise StateError("Invalid transfer worker control response") from None
 
 
 def boxes_for(marker, config):

@@ -1,5 +1,7 @@
 """Transfer contracts; actual filesystem and UID operations live in integration."""
 import copy
+import io
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -102,3 +104,26 @@ class TransferTests(unittest.TestCase):
             bad[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(StateError):
                 transfer.validate_plan(bad, A)
+
+    def test_pipe_relay_preserves_bytes_and_drains_diagnostics(self):
+        data = bytes(range(256)) * 8192
+        output = io.BytesIO()
+        source = io.BytesIO(data)
+        code, control, errors = transfer.stream_worker(
+            [sys.executable, "-I", "-c",
+             "import sys; sys.stderr.buffer.write(b'x'*100000); "
+             "sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+            input_file=source, output_file=output)
+        self.assertEqual((code, control, errors), (0, b"", b"x" * 4096))
+        self.assertEqual(output.getvalue(), data)
+
+    def test_pipe_relay_control_bound_and_early_refusal(self):
+        with patch("agy_box_cli.transfer.MAX_CONTROL", 64):
+            with self.assertRaisesRegex(StateError, "exceeds bound"):
+                transfer.stream_worker([sys.executable, "-I", "-c", "print('x'*128)"])
+        code, control, errors = transfer.stream_worker(
+            [sys.executable, "-I", "-c",
+             "import sys; print('AGY conversation store is not initialized', file=sys.stderr); sys.exit(3)"],
+            input_file=io.BytesIO(b"x" * 1048576))
+        self.assertEqual((code, control), (3, b""))
+        self.assertEqual(errors, b"AGY conversation store is not initialized\n")

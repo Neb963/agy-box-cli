@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Request exact main Fedora devtools and credential guest
+      - name: Requalify Fedora devtools and credentials after transfer stream isolation
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

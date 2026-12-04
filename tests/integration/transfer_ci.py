@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from agy_box_cli import execution, management, transfer, transfer_worker as worker
 from agy_box_cli.state import mutation_lock
@@ -471,7 +472,19 @@ def service_suite(cfg, a, b, session_factory):
         print("PASS: actual offline systemd source/destination workers, running/unmanaged/unsafe/corrupt refusals, explicit dependency acknowledgement, process death mid-publication and before/after durable commit, activation/update exclusion and recovery", flush=True)
     finally:
         if transfer.pending() is not None:
-            transfer.recover()
+            # Only disposable synthetic input reaches this diagnostic path.
+            # Production exposes only fixed allowlisted refusal messages.
+            relay = transfer.stream_worker
+
+            def diagnostic(*args, **kwargs):
+                code, data, errors = relay(*args, **kwargs)
+                if code:
+                    print("Synthetic transfer recovery worker stderr:",
+                          errors.decode(errors="replace")[-2000:], flush=True)
+                return code, data, errors
+
+            with patch.object(transfer, "stream_worker", diagnostic):
+                transfer.recover()
         cleanup_home(a.home)
         cleanup_home(b.home)
 

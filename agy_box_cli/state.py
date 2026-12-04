@@ -109,7 +109,8 @@ def atomic_write(directory, name, data, *, owner=0, mode=0o600):
     _check_name(name)
     if name == LOCK_NAME:
         raise StateError("The mutation lock inode must never be replaced")
-    if mode not in (0o600, 0o440) or (mode == 0o440 and owner != 0):
+    # Non-secret resolver overlays are read-only bind mounts for unprivileged services.
+    if mode not in (0o600, 0o440, 0o644) or (mode != 0o600 and owner != 0):
         raise StateError("Invalid protected file mode")
     if not isinstance(data, bytes):
         raise TypeError("Management file content must be bytes")

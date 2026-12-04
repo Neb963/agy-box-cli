@@ -11,6 +11,7 @@ import ipaddress as ip
 import json
 import os
 import secrets
+import re
 import stat
 
 from .config import (RUNTIME_DIR, MAX_CONFIG_BYTES, ConfigError, encode_record,
@@ -60,6 +61,8 @@ class BoxNetwork:
     device: int = 0
     inode: int = 0
     ready: bool = False
+    gate_mode: str = "offline"
+    gate_digest: str = ""
 
     def __post_init__(self):
         self.link
@@ -69,6 +72,9 @@ class BoxNetwork:
                 or min(self.device, self.inode) < 0 or type(self.ready) is not bool
                 or self.ready and not self.inode):
             raise ConfigError("Invalid box-network ownership record")
+        if self.gate_mode not in ("offline", "probe", "online") or (self.gate_digest and
+                (not isinstance(self.gate_digest, str) or re.fullmatch(r"[0-9a-f]{64}", self.gate_digest) is None)):
+            raise ConfigError("Invalid box network gate record")
 
     @property
     def link(self):
@@ -96,7 +102,7 @@ def _ip(*args):
 
 
 def _ns(name, tool, *args, input_data=None):
-    if tool not in (Tool.WG, Tool.NFT, Tool.SYSCTL):
+    if tool not in (Tool.WG, Tool.NFT, Tool.SYSCTL, Tool.SS):
         raise StateError("Unsupported gateway native command")
     return run_tool(Tool.IP, ("netns", "exec", name, tool.value, *args), input_data=input_data)
 
@@ -306,6 +312,8 @@ def _stop_box(gateway, tunnel, record):
         if _owned_unit(record) and _unit_info(link).get("ActiveState") == "failed":
             run_tool(Tool.SYSTEMCTL, ("reset-failed", link.unit))
     exists = _owned_namespace(link.namespace, record, missing=True)
+    from .resolver import stop as stop_resolver
+    stop_resolver(record)
     if exists and _pids(link.namespace):
         raise StateError("Box network is blocked but still has processes; stop them before teardown")
     if _owned_link(GATEWAY, link.interface, record.alias):
@@ -356,6 +364,8 @@ def _start_box(gateway, tunnel, box_id, endpoint):
     _ip("-n", GATEWAY, "link", "set", "dev", link.peer, "netns", link.namespace)
     _ip("-n", GATEWAY, "address", "add", link.gateway + "/30", "dev", link.interface)
     _ip("-n", link.namespace, "address", "add", link.client + "/30", "dev", link.peer)
+    from .gate import set_mode
+    record = set_mode(record, "offline", initialize=True)
     _ip("-n", GATEWAY, "route", "add", link.endpoint + "/32", "dev", WG,
         "src", str(tunnel.ipv4.ip))
     # Do not add a default route or ordinary forwarding to the gateway.
@@ -419,6 +429,39 @@ class Network:
             if record is not None and not record.ready and record.token == gateway.token:
                 _block_box(gateway, self.tunnel, record)
             raise
+
+    def prepare(self, box_id, endpoint):
+        """Refresh owned infrastructure without a provider lookup. Never enable the gate."""
+        from .gate import set_mode, verify
+        validate_box_id(box_id)
+        gateway = _create_gateway(self.tunnel)
+        record = _read("net-box-" + box_id + ".toml", BoxNetwork)
+        if record is None:
+            return self.start_box(box_id, endpoint)
+        if record.endpoint != endpoint or record.token != gateway.token:
+            raise StateError("Runtime relay differs from canonical assignment; stop before reconfiguration")
+        if not record.ready:
+            self.stop_box(box_id)
+            return self.start_box(box_id, endpoint)
+        _owned_namespace(record.link.namespace, record)
+        try:
+            verify(record)
+        except (StateError, NativeError, OSError, ValueError):
+            set_mode(record, "offline", recover=True)
+            raise StateError("Invalid box network enforcement; external traffic blocked") from None
+        record = set_mode(record, "offline")
+        if not _owned_unit(record) or _unit_info(record.link).get("ActiveState") != "active":
+            self.stop_box(box_id)
+            return self.start_box(box_id, endpoint)
+        if not _owned_link(GATEWAY, record.link.interface, record.alias):
+            raise StateError("Missing owned gateway link")
+        if not self.tunnel.supports_proxy(proxy_address(endpoint)):
+            raise StateError("Imported WireGuard peer no longer covers the selected endpoint")
+        _ip("-n", GATEWAY, "link", "set", "dev", WG, "up")
+        _ip("-n", GATEWAY, "route", "replace", endpoint + "/32", "dev", WG,
+            "src", str(self.tunnel.ipv4.ip))
+        _apply_policy(gateway, self.tunnel, [r for r in _boxes(gateway) if r.ready])
+        return record
 
     def stop_box(self, box_id):
         gateway = _read(GATEWAY_RECORD, GatewayRecord)

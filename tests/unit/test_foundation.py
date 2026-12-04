@@ -194,7 +194,7 @@ class NativeTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def test_all_operations_refuse_without_mutation(self):
-        commands = [[], ["relays"], ["open", "box"],
+        commands = [[], ["open", "box"],
                     ["conversations", "box"], ["copy", "a", "b", "id"],
                     ["auth", "refresh", "box"], ["stop", "box"], ["delete", "box"], ["doctor"]]
         for argv in commands:

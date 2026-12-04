@@ -7,4 +7,4 @@
 - [ ] Restrict preactivation traffic to trusted probe/resolver; validate actual DNS/HTTPS exit, observation/collision handling, offline enforcement, reassignment, status.
 - [ ] F/L/U and booted Fedora V: actual two-exit TCP and authenticated TLS DNS, local resolver TCP/UDP/NSS, blocked fallback and collision/failure paths, SELinux enforcing.
 
-Relay public catalog and assignment persistence implemented; next implement resolver/activation lifecycle and test legacy record compatibility. Preserve P03 kernel isolation and P02 identity-only development checkpoints; no ordinary shell until P05/P06. No authenticated provider data in CI.
+Relay assignment and per-box default-deny gate, private Unbound service and resolver mount contract implemented. Run 23 exposed obsolete F expectation that relays always refuses; removed that obsolete assertion, deterministic catalog tests pending. Next: activation/observations, CLI integration, actual L/V DNS/TLS and full regression. No ordinary shell. Preserve P03 kernel isolation and P02 identity-only development checkpoints; no ordinary shell until P05/P06. No authenticated provider data in CI.

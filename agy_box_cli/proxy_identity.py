@@ -28,6 +28,12 @@ class Worker:
         return "agy-rs-" + self.id
 
 
+class ResolverWorker(Worker):
+    @property
+    def name(self):
+        return "agy-dns-" + self.id
+
+
 def _verify_worker(worker, *, pending=False):
     if worker.uid == 0:
         raise StateError("Proxy service identity reservation is incomplete")
@@ -56,13 +62,14 @@ def verify_worker(worker):
     return _verify_worker(worker)
 
 
-def reserve_worker(box_id):
+def reserve_worker(box_id, *, resolver=False):
     """Caller holds global mutation lock; persist reservation before native changes."""
-    request = Worker(box_id)
-    filename = "proxy-" + box_id + ".toml"
+    kind = ResolverWorker if resolver else Worker
+    request = kind(box_id)
+    filename = ("resolver-" if resolver else "proxy-") + box_id + ".toml"
     with open_trusted_directory(STATE_DIR) as directory:
         try:
-            record = parse_record(read_private_file(directory, filename, MAX_CONFIG_BYTES), Worker)
+            record = parse_record(read_private_file(directory, filename, MAX_CONFIG_BYTES), kind)
         except FileNotFoundError:
             if (lookup(pwd.getpwnam, request.name) is not None
                     or lookup(grp.getgrnam, request.name) is not None):
@@ -93,7 +100,7 @@ def reserve_worker(box_id):
         # Shadow's system-account creation can omit account aging fields,
         # even with --expiredate. Verify the reserved identity before setting
         # its explicit expiry using usermod, then verify the real shadow row.
-        record = _verify_worker(Worker(box_id, user.pw_uid, group.gr_gid), pending=True)
+        record = _verify_worker(kind(box_id, user.pw_uid, group.gr_gid), pending=True)
         if not locked_shadow(record.name):
             run_tool(Tool.USERMOD, ("--lock", "--expiredate", "1970-01-02", "--", record.name),
                      timeout=30)

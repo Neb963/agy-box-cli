@@ -19,6 +19,8 @@ Requires:       iproute
 Requires:       wireguard-tools
 Requires:       nftables
 Requires:       redsocks
+Requires:       unbound
+Requires:       ca-certificates
 Requires:       procps-ng
 Requires(post): systemd
 

@@ -350,6 +350,7 @@ def main():
     runpy.run_path(str(Path(__file__).with_name("baseline_ci.py")))["identity_suite"](cfg, updated, second)
     runpy.run_path(str(Path(__file__).with_name("conversation_ci.py")))["exercise"](cfg, updated, second)
     runpy.run_path(str(Path(__file__).with_name("transfer_ci.py")))["exercise"](cfg, updated, second)
+    runpy.run_path(str(Path(__file__).with_name("lifecycle_ci.py")))["identity_suite"](cfg, updated, second)
 
 
 if __name__ == "__main__":

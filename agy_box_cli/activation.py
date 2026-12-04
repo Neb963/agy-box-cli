@@ -284,14 +284,16 @@ def diagnose(box):
 def stop_box(box_id):
     """Caller holds the lock; stop owned services, not arbitrary box processes."""
     record = _runtime(box_id)
-    if record is None:
-        return
-    _block(record)
-    network = gateway.Network(load_tunnel())
-    network.stop_box(box_id)
+    if record is not None:
+        _block(record)
+        gateway.Network(load_tunnel()).stop_box(box_id)
+    elif os.path.lexists("/run/netns/agy-box-cli-" + validate_box_id(box_id)):
+        raise StateError("Unrecorded box network namespace; refusing cleanup")
+    # Recover a crash after the final box record was removed but before
+    # gateway teardown. A gateway serving any other box must survive.
     owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
     if owner is not None and not gateway._boxes(owner):
-        network.stop()
+        gateway.Network(load_tunnel()).stop()
 
 
 def status(box, *, fresh=None):

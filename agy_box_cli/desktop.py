@@ -107,9 +107,12 @@ def _write(path, content, box_id):
 def _remove(path, box_id):
     # The operator owns the directory tree. Never perform this walk as root.
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        initial = path.lstat()
     except FileNotFoundError:
         return
+    if not stat.S_ISREG(initial.st_mode) or initial.st_uid != os.getuid() or initial.st_nlink != 1:
+        raise StateError("Refusing to remove unexpected desktop resource")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         expected = ((MARKER + box_id + "\n").encode(), (SVG_MARKER + box_id + " -->\n").encode())

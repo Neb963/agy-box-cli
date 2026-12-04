@@ -85,7 +85,8 @@ def require_available(box_id):
     saved = record(box_id)
     if saved is not None:
         if saved.phase != "done":
-            raise StateError("Box deletion incomplete; repeat delete " + saved.id + " --" + saved.decision)
+            raise StateError("Box deletion incomplete; repeat delete " + saved.id + " --" + saved.decision
+                             + (" --confirm " + saved.id if saved.decision == "purge" else ""))
         raise StateError("Box is retired; numeric identity remains reserved")
 
 
@@ -216,7 +217,8 @@ def purge_home(box, config):
 
 def _stopped(box):
     from . import activation, display, execution, host_guard, runtime
-    if ((host_guard.running_systemd() and execution.units(box))
+    if ((host_guard.running_systemd() and any(info.get("ActiveState") not in ("inactive", "failed")
+                                              for _, info in execution.units(box)))
             or activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box))
             or os.path.lexists(display.path(box.id))):
         raise StateError("Owned runtime remains; recover stop before deletion")
@@ -254,7 +256,10 @@ def _finish(entry, config):
             management._remove(STATE_DIR, "github-" + box.id + ".toml")
     else:
         _verify_active(box, config)
-    if activation.observation(box) is not None:
+    observed = management._read(STATE_DIR, activation._filename(box.id), activation.Observation, optional=True)
+    if observed is not None:
+        if observed.id != box.id:
+            raise StateError("Network observation ID mismatch")
         management._remove(STATE_DIR, activation._filename(box.id))
     if creating is not None:
         management._remove(STATE_DIR, management._pending_name(box.id))
@@ -316,7 +321,7 @@ def _remove_authorization(config):
 def uninstall():
     """RPM final erase only. Nonzero preun leaves the package installed."""
     management._root()
-    from . import activation, desktop, execution, gateway, host_guard
+    from . import desktop, display, execution, gateway, host_guard
     from .agy_binary import require_clear
     from .config import InitRequest
     from .transfer import pending as transfer_pending
@@ -354,8 +359,17 @@ def uninstall():
                 raise StateError("Unknown network ownership remains; recover before package removal")
             gateway.Network(load_tunnel()).stop()
         with open_trusted_directory(RUNTIME_DIR) as fd:
-            if any(name.startswith(("net-", "private-", "display-")) for name in os.listdir(fd)):
+            if any(name.startswith(("net-", "exec-", "private-", "display-", "resolver-")) for name in os.listdir(fd)):
                 raise StateError("Unknown runtime ownership remains; recover before package removal")
+        try:
+            with open_trusted_directory(display.ROOT, private=False) as fd:
+                info = os.fstat(fd)
+                if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o711) or os.listdir(fd):
+                    raise StateError("Unexpected display resources remain; refusing package removal")
+        except FileNotFoundError:
+            pass
+        else:
+            os.rmdir(display.ROOT)
         _remove_authorization(config)
         if host_guard.running_systemd():
             host_guard.remove()

@@ -412,7 +412,9 @@ def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=Fals
         if ids[0] == ids[1] or any(value in creating for value in ids):
             raise StateError("Transfer requires two distinct, fully created boxes")
         src, dst = (records[value] for value in ids)
+        from .lifecycle import require_available
         for box in (src, dst):
+            require_available(box.id)
             check_identity(box, config)
             stopped(box)
         host_guard.refresh()

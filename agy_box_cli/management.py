@@ -74,6 +74,10 @@ def _verify_operator_group(config):
     retired = lifecycle.records()
     for entry in retired.values():
         lifecycle.verify_reservation(entry, config)
+        if entry.phase == "done" and (entry.id in records or entry.id in pending):
+            raise StateError("Completed retirement still has active configuration")
+        if entry.id in records and records[entry.id] != entry.box:
+            raise StateError("Active box differs from retirement record")
     authorized = {config.operator, *(box.account for box in (*records.values(), *pending.values(),
                                                             *retired.values()))}
     if set(group.gr_mem) - authorized or any(

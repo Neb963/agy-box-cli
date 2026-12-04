@@ -90,3 +90,16 @@ explicitly approved shared :z labels only for intended project subtrees;
 avoid :U, private :Z relabeling of shared data, or disabling SELinux separation.
 Stop the box to stop owned container processes and helpers; private image data
 is retained. See README for the development and scoped permission-repair workflow.
+
+.SH RETIREMENT AND PACKAGE REMOVAL
+.B delete BOX --retain
+stops owned runtime and retires the identity without removing its private home.
+.B delete BOX --purge --confirm IMMUTABLE_ID
+permanently deletes only the verified private home. Both modes preserve shared
+projects, the shared GitHub credential, and primary/subordinate UID and GID
+reservations. Retired IDs cannot launch. Repeat the saved decision to recover
+an interrupted deletion. A retained box may later be purged by immutable ID.
+Final RPM erase preserves homes, configuration, numeric reservations and legacy
+resources, but removes owned runtime and launch authorization. After reinstall,
+run init with the original operator and workspace, without repair flags, before
+opening any box. No box starts automatically.

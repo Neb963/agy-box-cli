@@ -635,9 +635,15 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
                 cfg, a, b, Session, check_shell, sessions, fixture, directory)
         runpy.run_path(str(Path(__file__).with_name("github_ci.py")))["exercise"](
             directory, fixture, cfg, a, b, Session, sessions)
+        if os.environ.get("AGY_BOX_LIFECYCLE_CI") == "1":
+            runpy.run_path(str(Path(__file__).with_name("lifecycle_ci.py")))["service_suite"](
+                cfg, a, b, Session, sessions)
     finally:
         for box in (a, b):
-            management.stop(box.id)
+            if management.load_box(box.id, optional=True) is not None:
+                from agy_box_cli import lifecycle
+                if lifecycle.record(box.id) is None:
+                    management.stop(box.id)
         for session in sessions:
             session.close()
         for listener, path in zip(listeners, FIXTURE_PATHS):

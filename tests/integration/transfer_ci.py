@@ -367,6 +367,7 @@ def exclusion(cfg, a, b, marker):
         check(proc.returncode == 3 and b"copy --recover" in proc.stderr, "Authorized launcher bypassed transfer exclusion")
         cli("config", box.id, "--name", "Never changed", expected=3, contains="copy --recover")
         cli("stop", box.id, expected=3, contains="copy --recover")
+        cli("delete", box.id, "--retain", expected=3, contains="copy --recover")
     cli("agy-binary", "promote", "--sha256", "0"*64, expected=3, contains="copy --recover")
     cli("copy", a.id, b.id, A, "--overwrite", "--allow-incomplete", expected=3, contains="copy --recover")
     if marker["worker"]:

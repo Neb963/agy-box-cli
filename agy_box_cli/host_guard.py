@@ -142,7 +142,11 @@ def refresh():
 
 def remove():
     """Final package erase after every owned runtime has stopped."""
-    run_tool(Tool.SYSTEMCTL, ("stop", "agy-box-cli-guard.service"), timeout=30)
+    unit = "agy-box-cli-guard.service"
+    if _unit_info(unit).get("LoadState") != "not-found":
+        run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+        if _unit_info(unit).get("ActiveState") not in ("inactive", "failed"):
+            raise StateError("Host guard service remains active")
     if _entries() is not None:
         run_tool(Tool.NFT, ("delete", "table", "inet", TABLE))
     from .state import remove_private_file

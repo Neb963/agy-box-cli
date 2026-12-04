@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools ]]
+[[ $2 == package || $2 == network || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -95,7 +95,7 @@ cloud-localds seed.iso user-data meta-data
 # Desktop qualification deliberately permits a real guest kernel reboot
 # inside the same QEMU process/overlay. Do not reacquire /dev/kvm.
 reboot_options=()
-if [[ $suite != desktop ]]; then reboot_options+=(-no-reboot); fi
+if [[ $suite != desktop && $suite != lifecycle ]]; then reboot_options+=(-no-reboot); fi
 launch_guest() {
   qemu-system-x86_64 "$@" -machine q35 -m "$memory" -smp 2 \
     -drive file=overlay.qcow2,if=virtio,format=qcow2 \
@@ -168,7 +168,7 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools ]]; then
+if [[ $suite == network || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle ]]; then
   for path in "$repo"/tests/integration/*.py "$repo"/tests/integration/*.c; do
     file=$(basename "$path")
     [[ $file =~ ^[a-z0-9_]+\.(py|c)$ ]]
@@ -193,7 +193,7 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
-if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools ]]; then
+if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at gnome-keyring-pam nodejs npm python3-pip btrfs-progs
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
@@ -215,21 +215,27 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools ]]; 
     rpm -q kwin weston konsole chromium waypipe
     test -x /usr/bin/kwin_wayland
   fi
-  if [[ $3 == devtools ]]; then
+  if [[ $3 == devtools || $3 == lifecycle ]]; then
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install gcc glibc-static
     rpm -q podman passt crun fuse-overlayfs container-selinux
     export AGY_BOX_DEVTOOLS_CI=1
   fi
+  if [[ $3 == lifecycle ]]; then
+    export AGY_BOX_LIFECYCLE_CI=1
+  fi
   modprobe wireguard
   AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
   echo "PASS: real network and DNS suite on Fedora enforcing guest"
+  if [[ $3 == lifecycle ]]; then
+    AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --prepare-reboot
+  fi
 fi
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
 echo "guest_package_tests_seconds=$((SECONDS-start))"
 echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enforcing"
 GUEST
-if [[ $suite == desktop ]]; then
+if [[ $suite == desktop || $suite == lifecycle ]]; then
   before=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
   [[ $before =~ ^[0-9a-f-]{36}$ ]]
   # SSH may be disconnected by the native reboot request. Success is
@@ -248,14 +254,20 @@ if [[ $suite == desktop ]]; then
   done
   echo "PASS: real guest kernel reboot in the same QEMU process and persistent overlay"
   ssh_guest 300 'sudo -n cloud-init status --wait --long'
-  ssh_guest 300 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest'" <<'REBOOT'
+  ssh_guest 900 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'REBOOT'
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
 test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "1.$1.fc43"
-test "$(cat /etc/hostname)" = agy-ci-fedora
-test "$(hostname)" = agy-ci-fedora
-AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot
+if [[ $3 == desktop ]]; then
+  test "$(cat /etc/hostname)" = agy-ci-fedora
+  test "$(hostname)" = agy-ci-fedora
+  AGY_BOX_CI=1 AGY_BOX_DESKTOP_CI=1 python3 -I /home/fedora/agy-box-cli-ci/desktop_ci.py --reboot
+elif [[ $3 == lifecycle ]]; then
+  AGY_BOX_CI=1 AGY_BOX_LIFECYCLE_CI=1 python3 -I /home/fedora/agy-box-cli-ci/lifecycle_ci.py --reboot /home/fedora/agy-box-cli-ci/candidate.rpm
+else
+  exit 2
+fi
 test "$(getenforce)" = Enforcing
 REBOOT
 fi

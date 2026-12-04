@@ -1,16 +1,21 @@
 """P14 real native identities, durable deletion and package lifecycle fixtures."""
 import errno
 import grp
+import hashlib
+import json
 import os
 from pathlib import Path
 import pwd
+import runpy
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from agy_box_cli import activation, desktop, display, execution, identity, lifecycle, management, runtime
-from agy_box_cli.config import STATE_DIR, SUBID_COUNT
-from agy_box_cli.state import mutation_lock
+from agy_box_cli.config import BOX_DIR, CONFIG_DIR, RUNTIME_DIR, STATE_DIR, SUBID_COUNT
+from agy_box_cli.state import atomic_write, mutation_lock, open_trusted_directory
 
 A = "11111111-1111-4111-8111-111111111111"
 
@@ -22,7 +27,7 @@ def check(ok, message):
 
 def command(*args, expected=0, contains=None, timeout=120, **kwargs):
     proc = subprocess.run(args, cwd="/", capture_output=True, text=True, timeout=timeout, **kwargs)
-    check(proc.returncode == expected,
+    check(expected is None or proc.returncode == expected,
           f"{args[0]} returned {proc.returncode}, expected {expected}: {(proc.stdout + proc.stderr)[-1000:]}")
     if contains is not None:
         check(contains in proc.stdout + proc.stderr, "Missing expected diagnostic: " + contains)
@@ -238,5 +243,309 @@ lifecycle.delete(sys.argv[1], 'retain')
     no_runtime(a)
     assert_shared(cfg, a, b, shared)
     sb.run("assert True")
+    # Keep a genuinely retained home for reboot and erase/reinstall tests.
+    # Only external relay resolution is supplied from the already verified
+    # fixture; native account allocation and retirement are unchanged.
+    from agy_box_cli import relay
+    with patch.object(relay, "resolve_assignment", return_value=relay.Assignment(
+            a.relay, a.relay_hostname, a.relay_endpoint)):
+        with mutation_lock():
+            retained = management._create_identity_locked(cfg, a.name, a.color, a.relay)
+    private_fixture(cfg, retained)
+    cli("delete", retained.id, "--retain")
+    reserved(cfg, retained, retained=True)
     print("PASS: running retain/purge, actual crash and late start exclusion, unmanaged PID refusal, "
           "same-device bind-mount refusal, detached cleanup and unaffected surviving box", flush=True)
+
+
+REBOOT_DIR = Path("/var/lib/agy-box-cli-ci-lifecycle")
+REBOOT_STATE = "reboot.json"
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+SUDO_RULE = Path("/etc/sudoers.d/agy-box-cli")
+RPM = "/usr/bin/rpm"
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def fingerprints(cfg, active, retired):
+    """Snapshot only known synthetic protected data, never print its contents."""
+    from agy_box_cli import agy_binary, github
+    paths = [Path(CONFIG_DIR) / "config.toml", Path(CONFIG_DIR) / "wireguard.conf",
+             Path(agy_binary.BIN_DIR) / agy_binary.BINARY]
+    for box in active:
+        paths.append(Path(BOX_DIR) / (box.id + ".toml"))
+        paths.append(Path(STATE_DIR) / ("github-" + box.id + ".toml"))
+        paths.append(Path(box.home) / "p14-reboot-data")
+        paths.extend(sorted((Path(box.home) / ".local/share/keyrings").glob("*.keyring")))
+        paths.extend(sorted((Path(box.home) / ".config/gh").glob("hosts.yml")))
+    for entry in retired:
+        paths.append(Path(STATE_DIR) / lifecycle.filename(entry.id))
+        paths.append(Path(cfg.workspace_root) / ("p14-shared-" + entry.id) / "owned")
+        if entry.decision == "retain":
+            paths.append(Path(entry.home) / "p14-private/data")
+    check(all(path.is_file() for path in paths), "Expected persistent lifecycle fixture is missing")
+    return {str(path): [digest(path), path.stat().st_uid, path.stat().st_gid,
+                        stat.S_IMODE(path.stat().st_mode)] for path in paths}
+
+
+def verify_fingerprints(expected):
+    for name, old in expected.items():
+        path = Path(name)
+        check(path.is_file() and [digest(path), path.stat().st_uid, path.stat().st_gid,
+                                 stat.S_IMODE(path.stat().st_mode)] == old,
+              "Protected synthetic data or numeric ownership changed: " + name)
+
+
+def fixture_modules():
+    root = Path(__file__).parent
+    network = SimpleNamespace(**runpy.run_path(str(root / "network_ci.py")))
+    Session = runpy.run_path(str(root / "execution_ci.py"))["Session"]
+    credential = runpy.run_path(str(root / "credential_ci.py"))
+    github = runpy.run_path(str(root / "github_ci.py"))
+    return network, Session, credential, github
+
+
+def start_peer(fixture, directory, *, fresh):
+    if fresh:
+        directory.mkdir(mode=0o700)
+        anchor, command_name = fixture.fixture_tls(directory)
+        check(anchor == Path("/etc/pki/ca-trust/source/anchors/agy-ci.crt"),
+              "Lifecycle reboot checkpoint requires Fedora CA layout")
+    else:
+        anchor = Path("/etc/pki/ca-trust/source/anchors/agy-ci.crt")
+        check(anchor.read_bytes() == (directory / "ca.crt").read_bytes(),
+              "Synthetic TLS trust changed across reboot")
+        (directory / "ready").unlink()
+    fixture.configure_peer(directory)
+    process = subprocess.Popen([fixture.IP, "netns", "exec", fixture.PEER, sys.executable,
+                                "-I", str(Path(__file__).with_name("network_fixture.py")), str(directory)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, start_new_session=True)
+    fixture.wait_for(lambda: (directory / "ready").exists(), "Synthetic lifecycle peer did not start")
+    return process
+
+
+def open_persisted(Session, cfg, box, credential, github, *, original=False):
+    session = Session(box, cfg)
+    if original:
+        session.run(credential["code"](credential["REOPEN"]), timeout=35)
+    else:
+        session.run(credential["CLIENT"] + "\nassert c.collection_status() == 'LOCKED'\nunlock(password)",
+                    timeout=35)
+    session.run(github["CLIENT"] + "\nverify(1)", timeout=35)
+    return session
+
+
+def prepare_reboot():
+    from agy_box_cli import gateway, host_guard
+    cfg = management.ensure_initialized()
+    active, pending = management._all_records()
+    check(not pending and len(active) == 2, "Unexpected lifecycle reboot box population")
+    beta = next(box for box in active.values() if box.relay == "se-got-wg-002")
+    other = next(box for box in active.values() if box.id != beta.id)
+    retired = list(lifecycle.records().values())
+    check({entry.decision for entry in retired} == {"retain", "purge"}, "Both retirement outcomes required")
+    fixture, Session, credential, github = fixture_modules()
+    REBOOT_DIR.mkdir(mode=0o700)
+    peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=True)
+    credential["pam_fixture"]()
+    try:
+        sessions = [open_persisted(Session, cfg, beta, credential, github, original=True),
+                    open_persisted(Session, cfg, other, credential, github)]
+        for box, session in zip((beta, other), sessions):
+            session.run("from pathlib import Path; (Path.home()/'p14-reboot-data').write_text('persistent synthetic data')")
+            detached(session, box)
+            session.close(exit_shell=True)
+            check(execution.lifecycle(box) == "RUNNING", "Detached workload did not survive terminal exit")
+        intent = execution.Intent(other.id, "9876543210abcdef")
+        with mutation_lock():
+            execution._save(intent, "start")
+        Session(other, cfg, reject="Interrupted execution operation").close()
+        marker = {"boot": BOOT_ID.read_text().strip(), "beta": beta.id, "other": other.id,
+                  "files": fingerprints(cfg, [beta, other], retired), "intent": intent.nonce}
+        with open_trusted_directory(str(REBOOT_DIR)) as fd:
+            atomic_write(fd, REBOOT_STATE, json.dumps(marker, sort_keys=True).encode())
+        check(peer.poll() is None and gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord) is not None,
+              "Reboot did not start with live network/workload resources")
+        host_guard.verify()
+        print("PASS: prepared actual live detached workloads and durable interrupted start for kernel reboot",
+              flush=True)
+    finally:
+        credential["remove_pam_fixture"]()
+    # Do NOT stop manager-owned workloads or the peer here. The kernel reboot
+    # is the event under test, not a clean manager stop followed by a reboot.
+
+
+def legacy_fixture(cfg):
+    """Synthetic resources in the old package's namespace; never migrate them."""
+    operator = pwd.getpwnam(cfg.operator)
+    paths = [Path("/etc/agy-box/p14-fixture"), Path("/var/lib/agy-box/p14-fixture"),
+             Path("/usr/local/bin/agy-box"),
+             Path(operator.pw_dir) / ".local/share/applications/agy-box.desktop"]
+    for path in paths:
+        check(not os.path.lexists(path), "Unexpected preexisting legacy fixture")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("synthetic untouched legacy resource")
+        path.chmod(0o644)
+        if path.is_relative_to(Path(operator.pw_dir)):
+            os.chown(path, operator.pw_uid, operator.pw_gid)
+    return {str(path): [digest(path), path.stat().st_uid, path.stat().st_gid,
+                        stat.S_IMODE(path.stat().st_mode)] for path in paths}
+
+
+def reboot(rpm_path):
+    from agy_box_cli import gateway, host_guard, transfer
+    marker = json.loads((REBOOT_DIR / REBOOT_STATE).read_text())
+    check(marker["boot"] != BOOT_ID.read_text().strip(), "Kernel boot ID did not change")
+    cfg = management.ensure_initialized()
+    beta, other = (management.load_box(marker[key]) for key in ("beta", "other"))
+    active = [beta, other]
+    retired = list(lifecycle.records().values())
+    verify_fingerprints(marker["files"])
+    for box in active:
+        no_runtime(box)
+        check(identity.check_box_identity(box, cfg.project_gid) == box,
+              "Reboot changed active numeric identity")
+    for entry in retired:
+        reserved(cfg, entry.box, retained=entry.decision == "retain")
+    check(gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord) is None
+          and not os.path.lexists("/run/netns/" + gateway.GATEWAY), "Gateway autostarted")
+    host_guard.verify()
+    check(host_guard._unit_info("agy-box-cli-guard.service").get("ActiveState") == "active",
+          "Initial-host guard not active after kernel reboot")
+    check(execution._intent(other.id, "start") == execution.Intent(other.id, marker["intent"]),
+          "Durable interrupted start did not survive reboot")
+    fixture, Session, credential, github = fixture_modules()
+    Session(other, cfg, reject="Interrupted execution operation").close()
+    cli("stop", other.id)
+    no_runtime(other)
+    check(not execution.excluded(other.id), "Stop did not recover rebooted interrupted start")
+    print("PASS: actual kernel reboot; no autostart, preserved numeric identities and protected data, "
+          "guard restored, interrupted-start recovery", flush=True)
+
+    peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=False)
+    credential["pam_fixture"]()
+    sessions = []
+    try:
+        # A conflicting durable transfer must fail actual RPM preun, keeping
+        # the installed package and active authorization intact. Recover with
+        # the normal transfer worker, not by deleting the marker.
+        with mutation_lock():
+            transfer.save({"version": 1, "src": beta.id, "dst": other.id, "id": A,
+                           "nonce": "1234567890abcdef", "phase": "started",
+                           "manifest": None, "worker": None})
+        refused = command(RPM, "-e", "agy-box-cli", expected=None)
+        check(refused.returncode != 0 and "conversation transfer" in refused.stdout + refused.stderr,
+              "Actual RPM erase did not refuse conflicting transfer")
+        command(RPM, "-q", "agy-box-cli")
+        check(SUDO_RULE.is_file() and lifecycle.uninstall_state() is None,
+              "Refused RPM erase changed authorization or uninstall state")
+        cli("copy", "--recover")
+        check(transfer.pending() is None, "Transfer recovery did not finish")
+        sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
+                         open_persisted(Session, cfg, other, credential, github)))
+        print("PASS: native keyring and GitHub credentials reopen after kernel reboot", flush=True)
+        for box, session in zip(active, sessions):
+            detached(session, box)
+        legacy = legacy_fixture(cfg)
+        # Capture after real stop/unlock writes, but only stable configuration,
+        # encrypted keyrings and shared fixture data. The actual provider may
+        # flush on graceful stop, so compare credential persistence using
+        # actual unlock after reinstall instead of comparing ciphertext bytes.
+        before = fingerprints(cfg, active, retired)
+        stable = {path: value for path, value in before.items() if "/keyrings/" not in path}
+        lock = Path(RUNTIME_DIR) / "mutation.lock"
+        lock_identity = (lock.stat().st_dev, lock.stat().st_ino)
+        release = command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout
+        script = """
+import os
+from agy_box_cli import lifecycle, desktop
+desktop.remove = lambda *args: os._exit(79)
+lifecycle.uninstall()
+"""
+        command(sys.executable, "-I", "-c", script, expected=79)
+        check(lifecycle.uninstall_state() == lifecycle.Uninstall("pending"),
+              "Interrupted package teardown lost durable exclusion")
+        cli("list", expected=3, contains="Package removal incomplete")
+        Session(beta, cfg, reject="Package removal incomplete").close()
+        command(RPM, "-q", "agy-box-cli")
+        # Actual final erase resumes the interrupted uninstall under the same
+        # installed implementation. No manual cleanup or replacement of state.
+        command(RPM, "-e", "agy-box-cli", timeout=180)
+        command(RPM, "-q", "agy-box-cli", expected=1)
+        check(not Path("/usr/bin/agy-box-cli").exists() and not SUDO_RULE.exists(),
+              "Package erase left launcher authorization or command")
+        check(lifecycle.uninstall_state() == lifecycle.Uninstall("complete"), "Erase not durable")
+        check(host_guard._entries() is None and gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord) is None
+              and not os.path.lexists("/run/netns/" + gateway.GATEWAY),
+              "Package erase leaked owned firewall or gateway")
+        check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity, "Erase replaced mutation lock inode")
+        verify_fingerprints(stable)
+        verify_fingerprints(legacy)
+        operator = pwd.getpwnam(cfg.operator)
+        for box in active + [entry.box for entry in retired]:
+            no_runtime(box)
+            check(identity.check_box_identity(box, cfg.project_gid, require_home=False) == box,
+                  "Erase lost native identity reservation")
+            for relative in desktop.render(box.id, box.name, box.color):
+                check(not os.path.lexists(Path(operator.pw_dir) / ".local/share" / relative),
+                      "Erase left generated desktop resource")
+        for session in sessions:
+            session.close()
+        sessions.clear()
+        print("PASS: actual RPM refusal, interrupted uninstall recovery and final erase; "
+              "runtime and authorization removed, legacy/shared/private data and IDs retained", flush=True)
+
+        command(RPM, "-i", str(rpm_path), timeout=180)
+        check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == release,
+              "Reinstalled RPM is not the same candidate")
+        command(RPM, "-V", "agy-box-cli")
+        cli("list", expected=3, contains="Installation inactive")
+        for box in active:
+            no_runtime(box)
+        cli("init", "--operator", cfg.operator, "--workspace", cfg.workspace_root)
+        check(lifecycle.uninstall_state() is None and SUDO_RULE.is_file(), "Explicit init did not restore authorization")
+        host_guard.verify()
+        check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity, "Reinstall replaced mutation lock inode")
+        verify_fingerprints(stable)
+        verify_fingerprints(legacy)
+        for entry in retired:
+            reserved(cfg, entry.box, retained=entry.decision == "retain")
+        for box in active:
+            no_runtime(box)
+            for relative, content in desktop.render(box.id, box.name, box.color).items():
+                check((Path(operator.pw_dir) / ".local/share" / relative).read_text() == content,
+                      "Explicit init did not restore active launcher")
+        sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
+                         open_persisted(Session, cfg, other, credential, github)))
+        for box in active:
+            cli("stop", box.id)
+            no_runtime(box)
+        print("PASS: same exact RPM reinstalled, no automatic launch, original init restores only active "
+              "authorization, real encrypted credentials reopened, legacy and ownership unchanged", flush=True)
+    finally:
+        for session in sessions:
+            session.close()
+        credential["remove_pam_fixture"]()
+        fixture.terminate(peer)
+        if fixture.OUTER in gateway._links():
+            fixture.ipcmd("link", "delete", fixture.OUTER)
+        if os.path.lexists("/run/netns/" + fixture.PEER):
+            fixture.ipcmd("netns", "delete", fixture.PEER)
+        anchor = Path("/etc/pki/ca-trust/source/anchors/agy-ci.crt")
+        check(anchor.read_bytes() == (REBOOT_DIR / "peer/ca.crt").read_bytes(), "Unexpected test CA replacement")
+        anchor.unlink()
+        fixture.cmd("/usr/bin/update-ca-trust")
+
+
+if __name__ == "__main__":
+    check(os.environ.get("AGY_BOX_CI") == "1" and os.environ.get("AGY_BOX_LIFECYCLE_CI") == "1"
+          and os.geteuid() == 0, "Disposable Fedora lifecycle checkpoint only")
+    if sys.argv[1:] == ["--prepare-reboot"]:
+        prepare_reboot()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--reboot":
+        reboot(Path(sys.argv[2]))
+    else:
+        raise SystemExit("Select prepare-reboot or reboot with exact installed candidate")

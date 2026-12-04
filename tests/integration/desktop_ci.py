@@ -18,6 +18,7 @@ import sys
 import time
 
 from agy_box_cli import activation, credentials, desktop, display, execution, management, runtime
+from agy_box_cli.config import SUBID_COUNT
 
 PORT = 16661
 COOKIE = "agy_ci"
@@ -51,24 +52,35 @@ def terminate(proc):
             proc.wait(timeout=5)
 
 
+def process_arguments(raw):
+    # Chromium's SetProcessTitleFromCommandLine replaces argv with one
+    # space-delimited title (including renderer role and native switches).
+    # Our fixture flags/URLs contain no spaces; support both procfs forms.
+    return raw.replace(b"\0", b" ").split()
+
+
 def actual_processes(box, name):
     """Observe actual processes from the initial namespace, not shell reports."""
     found = []
+    prefix = execution.cgroup(box.id) + "/"
     for proc in Path("/proc").iterdir():
         if not proc.name.isdecimal():
             continue
         try:
-            status = (proc / "status").read_text()
-            uids = next(line.split()[1:] for line in status.splitlines() if line.startswith("Uid:"))
-            if uids[0] != str(box.uid) or uids[1] != str(box.uid):
+            group = execution._proc_group(proc.name)
+            if not group.startswith(prefix):
                 continue
-            args = (proc / "cmdline").read_bytes().split(b"\0")
+            status = (proc / "status").read_text()
+            uids = [int(value) for value in next(line.split()[1:] for line in
+                    status.splitlines() if line.startswith("Uid:"))]
+            if not all(uid == box.uid or box.subuid <= uid < box.subuid + SUBID_COUNT
+                       for uid in uids[:2]):
+                continue
+            args = process_arguments((proc / "cmdline").read_bytes())
             if not args or name.encode() not in args[0]:
                 continue
-            if execution.cgroup(box.id) not in (proc / "cgroup").read_text():
-                continue
             found.append((proc, args))
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
+        except (FileNotFoundError, ProcessLookupError, PermissionError, StopIteration):
             pass
     return found
 
@@ -87,13 +99,24 @@ def native_sandbox(box):
         return False
     for p, args in rows:
         check(b"--no-sandbox" not in args, "Native Chromium sandbox disabled")
-    for p in main:
-        check((p / "ns/net").stat().st_ino == namespace,
-              "Browser process outside box namespace")
-    for p, _ in renderers:
-        fields = dict(line.split(":", 1) for line in (p / "status").read_text().splitlines() if ":" in line)
-        check(fields["Seccomp"].strip() == "2" and fields["NoNewPrivs"].strip() == "1",
-              "Chromium renderer lacks native seccomp sandbox")
+    try:
+        # Match the actual installed executable across browser and zygote
+        # children, not just a string in a process title.
+        binaries = {(p / "exe").stat().st_ino for p in main}
+        for p in main:
+            fields = dict(line.split(":", 1) for line in (p / "status").read_text().splitlines() if ":" in line)
+            check(fields["Uid"].split()[:2] == [str(box.uid), str(box.uid)],
+                  "Native browser main process has wrong UID")
+            check((p / "ns/net").stat().st_ino == namespace,
+                  "Browser process outside box namespace")
+        for p, _ in renderers:
+            check((p / "exe").stat().st_ino in binaries,
+                  "Renderer executable differs from native browser")
+            fields = dict(line.split(":", 1) for line in (p / "status").read_text().splitlines() if ":" in line)
+            check(fields["Seccomp"].strip() == "2" and fields["NoNewPrivs"].strip() == "1",
+                  "Chromium renderer lacks native seccomp sandbox")
+    except (FileNotFoundError, ProcessLookupError):
+        return False  # Transient native renderer exit; repeat observation.
     return True
 
 
@@ -412,11 +435,20 @@ def check_cookie_storage(box):
     profile = Path(box.home) / ".config/chromium"
     candidates = [profile / "Default/Network/Cookies", profile / "Default/Cookies"]
     database = next((p for p in candidates if p.exists()), None)
-    check(database is not None, "Native default Chromium cookie database missing")
-    with sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True) as db:
-        row = db.execute("SELECT value,encrypted_value FROM cookies WHERE name=?", (COOKIE,)).fetchone()
-    check(row is not None and not row[0] and row[1] and box.account.encode() not in row[1],
+    if database is None:
+        return False
+    try:
+        with sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True, timeout=1) as db:
+            row = db.execute("SELECT value,encrypted_value FROM cookies WHERE name=?", (COOKIE,)).fetchone()
+    except sqlite3.OperationalError as error:
+        if str(error) not in ("database is locked", "no such table: cookies"):
+            raise
+        return False
+    if row is None:
+        return False
+    check(not row[0] and row[1] and box.account.encode() not in row[1],
           "Synthetic cookie not encrypted at rest")
+    return True
 
 
 def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
@@ -465,10 +497,14 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
                   "Browser launcher outside owned workload")
             check(display.path(box.id) != display.path(other.id), "Shared display directory")
         print("PASS: concurrent native browsers on identical private loopback port; no host forwarding", flush=True)
+        # Allow Chromium's own asynchronous cookie store to commit naturally;
+        # do not change its database or force persistence with a debug API.
+        for box in (a, b):
+            wait_for(lambda: check_cookie_storage(box), "Native encrypted cookie never committed", 45)
         management.stop(a.id)
         management.stop(b.id)
-        check_cookie_storage(a)
-        check_cookie_storage(b)
+        check(check_cookie_storage(a) and check_cookie_storage(b),
+              "Native encrypted cookies missing after stop")
         check(not Path(display.path(a.id)).exists() and not Path(display.path(b.id)).exists(),
               "Owned display resource leaked after stop")
         # Real compositor restart (no stale raw socket bind). A second
@@ -510,7 +546,7 @@ def reboot():
     cfg = management.load_config()
     box = management.load_box(box_id)
     check(not Path(display.path(box.id)).exists(), "Display unexpectedly persisted across reboot")
-    check_cookie_storage(box)
+    check(check_cookie_storage(box), "Native encrypted cookie missing after reboot")
     import runpy
     import tempfile
     from types import SimpleNamespace

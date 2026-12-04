@@ -65,3 +65,14 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(display.sensitive_globals(names | {"zwlr_output_manager_v1",
                          "kde_output_management_v2"}), ["kde_output_management_v2",
                                                        "zwlr_output_manager_v1"])
+
+
+    def test_native_chromium_proc_title(self):
+        import runpy
+        from pathlib import Path
+        parse = runpy.run_path(str(Path(__file__).parents[1] /
+                                   "integration/desktop_ci.py"))["process_arguments"]
+        argv = [b"/usr/lib64/chromium-browser/chromium-browser", b"--type=renderer",
+                b"--password-store=gnome-libsecret"]
+        self.assertEqual(parse(b"\0".join(argv) + b"\0"), argv)
+        self.assertEqual(parse(b" ".join(argv) + b"\0"), argv)

@@ -256,6 +256,9 @@ def ensure_locked(box, config, *, required=False):
         info = _info(box, operator)
         saved = management._read(RUNTIME_DIR, _record_name(box.id), Parent, optional=True)
         if parent is not None and saved == parent and _socket(box, operator, fd, info):
+            mode = stat.S_IMODE(os.stat(SOCKET, dir_fd=fd, follow_symlinks=False).st_mode)
+            if mode != 0o660:
+                raise StateError("Unexpected nested Wayland socket permissions")
             _verify_nested(operator, path(box.id) + "/" + SOCKET)
             return True
         _stop(box, operator, fd)
@@ -302,7 +305,8 @@ def ensure_locked(box, config, *, required=False):
         except (StateError, NativeError, OSError, subprocess.TimeoutExpired) as error:
             _stop(box, operator, fd)
             if required:
-                raise StateError("Restricted nested display unavailable; check the operator Wayland session") from error
+                detail = str(error) if isinstance(error, StateError) else type(error).__name__
+                raise StateError("Restricted nested display unavailable: " + detail) from error
             return False
 
 

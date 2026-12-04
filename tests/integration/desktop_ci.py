@@ -57,7 +57,9 @@ def actual_processes(box, name):
         if not proc.name.isdecimal():
             continue
         try:
-            if proc.stat().st_uid != box.uid:
+            status = (proc / "status").read_text()
+            uids = next(line.split()[1:] for line in status.splitlines() if line.startswith("Uid:"))
+            if uids[0] != str(box.uid) or uids[1] != str(box.uid):
                 continue
             args = (proc / "cmdline").read_bytes().split(b"\0")
             if not args or name.encode() not in args[0]:
@@ -189,13 +191,6 @@ def shell_count(box):
 
 
 def native_konsole(cfg, box, user, who):
-    # Fixture-only user shortcut for the actual native Clone Tab QAction.
-    # No production profile or default-profile mutation is permitted.
-    rc = Path(user.pw_dir) / ".config/konsolerc"
-    rc.parent.mkdir(exist_ok=True)
-    rc.write_text("[Shortcuts]\nclone-tab=Ctrl+Shift+F8\n")
-    os.chown(rc.parent, user.pw_uid, user.pw_gid)
-    os.chown(rc, user.pw_uid, user.pw_gid)
     entry = Path(user.pw_dir) / ".local/share/applications" / (desktop.PREFIX + box.id + ".desktop")
     subprocess.run(["desktop-file-validate", str(entry)], check=True, timeout=10, **who)
     # Execute exact generated Desktop Entry through GLib's native launcher.
@@ -205,13 +200,39 @@ def native_konsole(cfg, box, user, who):
                                 stdin=subprocess.DEVNULL, **who)
     finally:
         log.close()
+
+    def bus(*args):
+        return subprocess.run(["busctl", "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"],
+                               "--no-pager", *args], capture_output=True, text=True,
+                              timeout=8, **who)
+
+    def actions():
+        result = bus("list")
+        for line in result.stdout.splitlines():
+            cols = line.split()
+            if not cols or not cols[0].startswith("org.kde.konsole"):
+                continue
+            service = cols[0]
+            paths = bus("--list", "tree", service)
+            for path in paths.stdout.splitlines():
+                path = path.strip()
+                if not path.startswith("/"):
+                    continue
+                methods = bus("introspect", service, path, "org.kde.KMainWindow")
+                if "activateAction" in methods.stdout:
+                    return service, path
+        return None
+
     try:
         wait_for(lambda: shell_count(box) == 1, "Native XDG Konsole launch did not create authorized shell", 50)
-        # Ctrl+Shift+F8 is test-only binding for clone-tab.
-        send_input(who, "key 29 1\nkey 42 1\ntap 66\nkey 42 0\nkey 29 0\n")
+        service, path = wait_for(actions, "Native Konsole QAction interface missing", 20)
+        def action(name):
+            result = bus("call", service, path, "org.kde.KMainWindow", "activateAction", "s", name)
+            check(result.returncode == 0 and result.stdout.strip() == "b true",
+                  "Native Konsole action refused: " + name)
+        action("clone-tab")
         wait_for(lambda: shell_count(box) == 2, "Native Clone Tab did not start second box shell", 40)
-        # New Tab must not clone the box profile.
-        send_input(who, "key 29 1\nkey 42 1\ntap 20\nkey 42 0\nkey 29 0\n")
+        action("new-tab")
         time.sleep(3)
         check(shell_count(box) == 2, "Ordinary New Tab inherited the box profile")
         # Independent actual process check for a Konsole-created operator shell.
@@ -240,6 +261,26 @@ def native_konsole(cfg, box, user, who):
         terminate(proc)
 
 
+def native_clipboard(session, box, who):
+    # Use ordinary Wayland data-device clients, not a privileged global or
+    # parent clipboard bridge. Both clients connect to this exact Weston.
+    local = dict(who)
+    local["env"] = dict(who["env"], WAYLAND_DISPLAY=display.path(box.id)+"/"+display.SOCKET)
+    sample = "AGY-P09-clipboard-" + box.id
+    source = subprocess.Popen(["wl-copy", "--foreground", sample],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **local)
+    try:
+        time.sleep(0.7)
+        session.run(f"""
+import subprocess
+value=subprocess.check_output(['wl-paste','--no-newline'],timeout=8).decode()
+assert value == {sample!r}, 'Native clipboard transfer failed'
+""")
+    finally:
+        terminate(source)
+    print("PASS: native clipboard from operator-side nested display to box client", flush=True)
+
+
 SERVER = r"""
 import http.server, os
 from pathlib import Path
@@ -264,14 +305,15 @@ http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
 """
 
 
-def launch_browser(session, box, page):
+def launch_browser(session, box, page, operator_uid):
     session.run(f"""
 import os, subprocess, sys
 from pathlib import Path
 from agy_box_cli import display
 assert display.verify_local()
 root = Path(os.environ['XDG_RUNTIME_DIR'])
-assert not Path('/run/user/{os.stat('/run/user').st_uid}/bus').exists()
+assert not Path('/run/user/{operator_uid}/bus').exists()
+assert not Path('/run/user/{operator_uid}/wayland-0').exists()
 assert not Path('/tmp/.X11-unix').exists()
 assert not Path('/run/agy-box-cli-displays').exists()
 assert not Path.home().joinpath('.gemini').exists()
@@ -337,14 +379,16 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
         sa = Session(a,cfg)
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
-        password = launch_browser(sa,a,"set")
+        native_clipboard(sa,a,who)
+        password = launch_browser(sa,a,"set",user.pw_uid)
         finish_browser(a,password,who,"set")
         # The second box gets its own compositor, normal profile and exact
         # same loopback port. A's browser/server remain running.
         sb = Session(b,cfg)
         sessions.append(sb)
         check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
-        password = launch_browser(sb,b,"set")
+        native_clipboard(sb,b,who)
+        password = launch_browser(sb,b,"set",user.pw_uid)
         finish_browser(b,password,who,"set")
         check(native_sandbox(a) and native_sandbox(b), "Concurrent native browsers not isolated")
         with socket.socket() as host:
@@ -372,7 +416,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture):
         check(replacement != parent, "Parent identity unchanged after real compositor restart")
         sa2 = Session(a,cfg)
         sessions.append(sa2)
-        password = launch_browser(sa2,a,"read")
+        password = launch_browser(sa2,a,"read",user.pw_uid)
         finish_browser(a,password,who,"read")
         management.stop(a.id)
         print("PASS: fresh native compositor and persistent Chromium cookie decryption after stop/reopen", flush=True)

@@ -6,6 +6,7 @@ item; the native provider owns its collection creation/unlock prompt.
 """
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import pwd
@@ -25,14 +26,15 @@ from .state import StateError
 BIN = "/usr/bin/chromium-browser"
 WRAPPER_DIR = "/usr/libexec/agy-box-cli/bin"
 FLAGS = ("--ozone-platform=wayland", "--password-store=gnome-libsecret",
-         "--disable-gpu", "--enable-logging=stderr",
-         "--vmodule=key_storage_linux=1,key_storage_libsecret=1,os_crypt_linux=1")
-READY = b"OSCrypt using Libsecret as backend."
-FAILURES = (b"OSCrypt did not initialize a backend",
-            b"OSCrypt could not initialize a backend",
-            b"OSCrypt tried Libsecret but couldn't initialise",
-            b"Selected backend for OSCrypt: BASIC_TEXT",
-            b"Selected backend for OSCrypt: KWALLET")
+         "--disable-gpu", "--remote-debugging-pipe")
+# Chromium 158 FreedesktopSecretKeyProvider::FinalizeSuccess records enum 0.
+# The private anonymous pipe is owned only by the box launcher and Chromium.
+# Never use a debug TCP listener, inspect pages, or request credential data.
+HISTOGRAM = "OSCrypt.FreedesktopSecretKeyProvider.InitStatus"
+EXEC_NATIVE = ("import os,sys; "
+               "a,b=int(sys.argv[1]),int(sys.argv[2]); "
+               "os.dup2(a,3,inheritable=True); os.dup2(b,4,inheritable=True); "
+               "os.execv(sys.argv[3],sys.argv[3:])")
 
 
 def arguments(urls):
@@ -117,40 +119,114 @@ def _stop(process):
             process.wait(timeout=5)
 
 
-def _observe(process, provider):
-    # Only known backend messages are classified; no raw Chromium stderr,
-    # URLs, credentials or interactive content are echoed or retained.
+def histogram_success(value):
+    """Only Chromium's explicit provider-success enum certifies readiness."""
+    if not isinstance(value, dict) or value.get("name") != HISTOGRAM:
+        raise StateError("Chromium secure-key metric unavailable")
+    count = value.get("count")
+    buckets = value.get("buckets")
+    if type(count) is not int or count < 0 or not isinstance(buckets, list):
+        raise StateError("Invalid Chromium secure-key metric")
+    if count == 0:
+        return False
+    if (len(buckets) != 1 or buckets[0].get("low") != 0
+            or buckets[0].get("high") != 1 or buckets[0].get("count") != count
+            or value.get("sum") != 0):
+        raise StateError("Chromium native secret-key provider reported failure; refusing fallback")
+    return True
+
+
+def _observe(process, provider, request, response):
+    """Query only one native UMA histogram over Chromium's private pipe."""
     deadline = time.monotonic() + 40
     check_at = time.monotonic() + 5
+    pending = b""
+    ident = 0
     verified = False
-    tail = b""
+    os.set_blocking(response, False)
     with selectors.DefaultSelector() as selector:
-        selector.register(process.stderr, selectors.EVENT_READ)
-        while True:
-            if not verified and time.monotonic() > deadline:
-                raise StateError("Chromium did not confirm the native libsecret backend")
+        selector.register(response, selectors.EVENT_READ)
+        while process.poll() is None:
             if time.monotonic() >= check_at:
                 credentials.verify_local(*provider)
                 credentials.require_unlocked()
                 check_at = time.monotonic() + 5
-            events = selector.select(0.5)
-            if events:
-                chunk = os.read(process.stderr.fileno(), 8192)
-                if not chunk:
+            if verified:
+                # The native pipe's EOF closes Chromium. Retain the private
+                # endpoints until exit but issue no other debugging requests.
+                time.sleep(0.25)
+                continue
+            if time.monotonic() >= deadline:
+                raise StateError("Chromium did not confirm the native libsecret backend")
+            ident += 1
+            query = {"id": ident, "method": "Browser.getHistogram",
+                     "params": {"name": HISTOGRAM, "delta": False}}
+            os.write(request, json.dumps(query, separators=(",", ":")).encode() + b"\0")
+            next_query = min(deadline, time.monotonic() + 2)
+            answered = False
+            while time.monotonic() < next_query and process.poll() is None:
+                events = selector.select(max(0, next_query - time.monotonic()))
+                if not events:
                     break
-                data = tail + chunk
-                if any(marker in data for marker in FAILURES):
-                    raise StateError("Chromium refused the native libsecret backend; stopped without accepting fallback")
-                if not verified and READY in data:
-                    verified = True
-                    print("Chromium: native libsecret backend confirmed.", flush=True)
-                tail = data[-128:]
-            if not events and process.poll() is not None:
-                break
-    code = process.wait(timeout=10)
+                data = os.read(response, 4096)
+                if not data:
+                    raise StateError("Chromium secure-key metric pipe closed")
+                pending += data
+                if len(pending) > 65536:
+                    raise StateError("Chromium secure-key metric exceeded bounds")
+                while b"\0" in pending:
+                    raw, pending = pending.split(b"\0", 1)
+                    try:
+                        reply = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        raise StateError("Invalid Chromium secure-key metric response") from None
+                    if not isinstance(reply, dict) or reply.get("id") != ident:
+                        continue
+                    answered = True
+                    # An unknown histogram is normal until key initialization.
+                    if "error" in reply:
+                        break
+                    if histogram_success(reply.get("result", {}).get("histogram")):
+                        credentials.verify_local(*provider)
+                        credentials.require_unlocked()
+                        verified = True
+                        print("Chromium: native libsecret backend confirmed.", flush=True)
+                    break
+                if answered:
+                    break
+            if not verified:
+                time.sleep(0.3)
     if not verified:
         raise StateError("Chromium exited before confirming its secure backend")
-    return code
+    return process.wait()
+
+
+def _start_native(args, env, provider):
+    # Chromium's native DevTools pipe uses fds 3 and 4. A same-UID fixed
+    # exec shim receives exactly the two child endpoints; no port, socket
+    # path, external service, or root-controlled browser session is created.
+    child_read, parent_write = os.pipe()
+    parent_read, child_write = os.pipe()
+    process = None
+    try:
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-c", EXEC_NATIVE,
+                 str(child_read), str(child_write), *args],
+                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                pass_fds=(child_read, child_write), close_fds=True, umask=0o077)
+        finally:
+            os.close(child_read)
+            os.close(child_write)
+        return _observe(process, provider, parent_write, parent_read)
+    finally:
+        try:
+            if process is not None:
+                _stop(process)
+        finally:
+            os.close(parent_write)
+            os.close(parent_read)
 
 
 def launch(urls):
@@ -171,13 +247,7 @@ def launch(urls):
             raise StateError("Chromium is already running in this box; use its existing window") from None
         display.verify_local()
         provider = verify_provider(env)
-        with subprocess.Popen(args, env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True,
-                              umask=0o077) as process:
-            try:
-                return _observe(process, provider)
-            finally:
-                _stop(process)
+        return _start_native(args, env, provider)
     finally:
         os.close(fd)
 

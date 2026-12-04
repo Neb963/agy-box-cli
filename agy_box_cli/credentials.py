@@ -289,6 +289,12 @@ def main():
             _ready(sys.argv[2])
         elif len(sys.argv) == 4 and sys.argv[1] == "shell":
             verify_local(int(sys.argv[2]), int(sys.argv[3]))
+            from .display import BOX_DISPLAY
+            try:
+                if stat.S_ISSOCK(Path(BOX_DISPLAY).lstat().st_mode):
+                    configure_prompt(BOX_DISPLAY)
+            except FileNotFoundError:
+                pass  # An intentionally headless isolated shell is valid.
             state = collection_status()
             if state == "UNAVAILABLE":
                 raise StateError("Private credential backend unavailable")

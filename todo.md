@@ -6,6 +6,6 @@
 - [x] Implement native per-box nested Weston, fixed desktop launcher action, stable display directory, private mount, parent identity checks and owned cleanup. KWin source review: security-context does not cover all desktop-control/data-control globals; nested fallback avoids exposing parent protocols.
 - [x] Box-only Chromium launcher, native libsecret readiness/prompt, secure backend confirmation/refusal and no profile or sandbox overrides; manual and Clone Tab instructions.
 - [x] Add real Fedora desktop integration fixture and guest dispatch (virtual KWin, native Waypipe probe, authorized test-only input, nested Weston, native XDG/Konsole, GCR, Chromium sandbox/cookies/loopback, restart).
-- [ ] Execute exact-SHA F/L/U/V; inspect actual results, fix failures and record evidence. Clipboard transfer and reboot qualification still require explicit assertions.
+- [ ] Execute exact-SHA F/L/U/V; inspect actual results, fix failures and record evidence. Native clipboard assertion added. Reboot qualification still requires an explicit continuation assertion.
 
-Next: inspect push CI and one-shot Fedora desktop dispatch for this candidate. Do not close P09 until every required assertion passes. Remove temporary dispatch workflow after guest evidence is recorded.
+Next: inspect push CI and Fedora desktop run 47332264483 (initial candidate 850dfb1), then dispatch and verify this corrected candidate. Do not close P09 until every required assertion passes. Remove temporary dispatch workflow after guest evidence is recorded.

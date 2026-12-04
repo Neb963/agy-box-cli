@@ -16,3 +16,21 @@ class BrowserTests(unittest.TestCase):
                     "file:///etc/passwd", "https://user:pass@example.com/", "http://localhost/\n"):
             with self.subTest(bad=bad), self.assertRaises(StateError):
                 browser.arguments([bad])
+
+
+    def test_explicit_native_provider_success_required(self):
+        value = {"name": browser.HISTOGRAM, "count": 1, "sum": 0,
+                 "buckets": [{"low": 0, "high": 1, "count": 1}]}
+        self.assertTrue(browser.histogram_success(value))
+        self.assertFalse(browser.histogram_success(
+            {"name": browser.HISTOGRAM, "count": 0, "sum": 0, "buckets": []}))
+        for invalid in (
+            None, {"name": "other", "count": 1},
+            dict(value, buckets=[{"low": 1, "high": 2, "count": 1}], sum=1),
+            dict(value, buckets=[{"low": 0, "high": 1, "count": 1},
+                                 {"low": 2, "high": 3, "count": 1}], count=2, sum=2),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(StateError):
+                browser.histogram_success(invalid)
+        self.assertIn("--remote-debugging-pipe", browser.arguments([]))
+        self.assertFalse(any("remote-debugging-port" in arg for arg in browser.arguments([])))

@@ -16,7 +16,8 @@ from .wireguard import load_tunnel
 
 STATES = ("ONLINE", "OFFLINE", "UNVERIFIED")
 DETAILS = ("VERIFIED", "TRANSPORT", "RESOLVER", "CHECK_FAILED", "WRONG_EXIT", "DUPLICATE",
-           "STOPPED", "UNASSIGNED", "DESKTOP_TRANSPORT", "PROXY")
+           "STOPPED", "UNASSIGNED", "DESKTOP_TRANSPORT", "PROXY",
+           "RESOLVER_DOMAIN", "RESOLVER_START")
 
 
 @dataclass(frozen=True)
@@ -104,10 +105,10 @@ def _trusted_probe(record, worker):
         "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
         "--property=ProtectSystem=strict", "--property=ProtectHome=yes",
         "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
-        "--property=RuntimeMaxSec=18s", "--property=TimeoutStopSec=3s",
+        "--property=RuntimeMaxSec=40s", "--property=TimeoutStopSec=3s",
         *resolver.mount_properties(record),
         "/usr/bin/python3", "-I", "-m", "agy_box_cli.network_probe",
-    ), timeout=25)
+    ), timeout=50)
     return parse_probe(raw)
 
 
@@ -235,9 +236,12 @@ def activate(box, *, allow_rebuild=True):
     try:
         upstream = resolver.load_upstream()
         worker = resolver.start(record, upstream)
+    except resolver.ResolverError as error:
+        _block(record)
+        return _save(box, "OFFLINE", error.detail)
     except (NativeError, OSError, StateError):
         _block(record)
-        return _save(box, "OFFLINE", "RESOLVER")
+        return _save(box, "OFFLINE", "RESOLVER_START")
     try:
         record = gate.set_mode(record, "probe", worker.uid, upstream.addresses)
         try:
@@ -275,10 +279,11 @@ def _failed_layer(record, owner):
         return "PROXY"
     try:
         worker = load_worker(record.id, resolver=True)
-        if not resolver._owned(record, worker) or resolver._info(record).get("ActiveState") != "active":
-            return "RESOLVER"
+        resolver.verify_process(record, worker)
+    except resolver.ResolverError as error:
+        return error.detail
     except (StateError, NativeError, OSError, ValueError):
-        return "RESOLVER"
+        return "RESOLVER_START"
     return None
 
 

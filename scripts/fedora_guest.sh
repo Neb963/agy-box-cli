@@ -205,7 +205,7 @@ rpm=/home/fedora/agy-box-cli-ci/candidate.rpm
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 initial_rpm=$rpm
 initial_sha=$1
-initial_release=2
+initial_release=3
 if [[ $3 == upgrade ]]; then
   initial_rpm=/home/fedora/agy-box-cli-ci/baseline.rpm
   initial_sha=$4
@@ -260,7 +260,7 @@ if [[ $3 == network || $3 == coexistence || $3 == desktop || $3 == devtools || $
     fi
   fi
 fi
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "2.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "3.$1.fc43"
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
@@ -290,7 +290,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "2.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "3.$1.fc43"
 if [[ $3 == desktop ]]; then
   test "$(cat /etc/hostname)" = agy-ci-fedora
   test "$(hostname)" = agy-ci-fedora

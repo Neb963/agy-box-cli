@@ -54,6 +54,7 @@ class GateTests(unittest.TestCase):
             gate.policy(record, "probe", 0, ("1.1.1.1",))
 
     def test_resolver_strict_configuration(self):
+        self.assertIn(b"timeout:8 attempts:2", resolver.RESOLV)
         upstream = resolver.Upstream()
         text = resolver.configuration(upstream, "/etc/ssl/certs/ca-certificates.crt")
         for line in (b"forward-tls-upstream: yes", b"forward-first: no", b"1.1.1.1@853#one.one.one.one",

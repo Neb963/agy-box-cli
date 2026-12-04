@@ -1,0 +1,2 @@
+; Only the observed native transition. No permissions added inside named_t.
+(allow init_t named_t (process2 (nnp_transition)))

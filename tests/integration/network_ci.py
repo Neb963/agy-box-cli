@@ -376,6 +376,10 @@ def p04(directory, a_user, b_user):
     print("PASS: new and preactivation kernel gates deny ordinary UID traffic, offline loopback TCP/UDP works", flush=True)
     a = activate_box(a_box)
     b = activate_box(b_box)
+    from agy_box_cli.proxy_identity import load_worker
+    for record in (a, b):
+        resolver.verify_process(record, load_worker(record.id, resolver=True))
+    print("PASS: actual owned resolver UID, capabilities, NNP and native security domain", flush=True)
     with mutation_lock():
         for box, expected in ((a_box, "45.67.89.11"), (b_box, "45.67.89.12")):
             saved = activation.observation(box)
@@ -396,6 +400,15 @@ def p04(directory, a_user, b_user):
                             f"{EXIT_B} 45.67.89.12 se-got-wg-002"},
           "Unexpected HTTPS observations")
     print("PASS: authenticated TLS resolver + HTTPS exit check, actual NSS and local UDP/TCP DNS via both exits", flush=True)
+    # Reproduce the P17 slow authenticated DoT response on the actual path.
+    marker = directory / "p17-dns-delay"
+    marker.write_text("5.5")
+    try:
+        a = activate_box(a_box)
+        check(activation._runtime(BOX_B).gate_mode == "online", "Slow exit affected healthy box")
+    finally:
+        marker.unlink()
+    print("PASS: delayed authenticated DoT verified without relaxing gate or changing other exit", flush=True)
     # A fixture-only UID-specific rejection distinguishes an actual application
     # path probe from a resolver-identity-only false positive. No manager rule
     # is weakened or replaced.

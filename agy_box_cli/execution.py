@@ -453,7 +453,7 @@ def diagnostic_arguments(box, record, intent):
             "--property=ProtectHome=read-only",
             "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
             "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
-            "--property=LimitCORE=0", "--property=RuntimeMaxSec=20s",
+            "--property=LimitCORE=0", "--property=RuntimeMaxSec=40s",
             "--property=TimeoutStopSec=3s", "--property=KillMode=control-group",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-inspect "
             + intent.id + " " + intent.nonce,
@@ -475,7 +475,7 @@ def diagnostic_probe_locked(box, record):
     try:
         runtime.prepare(box)
         try:
-            raw = run_tool(Tool.SYSTEMD_RUN, diagnostic_arguments(box, record, intent), timeout=30)
+            raw = run_tool(Tool.SYSTEMD_RUN, diagnostic_arguments(box, record, intent), timeout=50)
         except NativeError:
             raw = b""
         unit = unit_name(intent, "diagnostic")

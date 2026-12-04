@@ -1,7 +1,7 @@
 %{!?commit:%global commit local}
 Name:           agy-box-cli
 Version:        0.1.0
-Release:        2.%{commit}%{?dist}
+Release:        3.%{commit}%{?dist}
 Summary:        Native Antigravity CLI identity manager
 # Owner has not granted a software license. This is a development RPM only.
 License:        LicenseRef-NOASSERTION
@@ -30,6 +30,14 @@ Requires:       gnome-keyring
 Requires:       gcr3
 Requires:       libsecret
 Requires:       libselinux-utils
+Requires:       selinux-policy-targeted
+Requires:       policycoreutils
+Requires:       nodejs
+Requires:       npm
+Requires:       python3-pip
+Requires:       gcc
+Requires:       make
+Requires:       gnome-keyring-pam
 Requires:       weston
 Requires:       wayland-utils
 Requires:       konsole
@@ -64,6 +72,7 @@ install -D -m 0644 packaging/agy-box-cli.1 %{buildroot}%{_mandir}/man1/agy-box-c
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
 install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
+install -D -m 0644 packaging/agy_box_cli.cil %{buildroot}%{_datadir}/selinux/packages/targeted/agy_box_cli.cil
 install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/agy-box-cli.conf
 install -D -m 0644 packaging/agy-box-cli-guard.service %{buildroot}%{_unitdir}/agy-box-cli-guard.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
@@ -71,6 +80,13 @@ ln -s ../agy-box-cli-guard.service %{buildroot}%{_unitdir}/multi-user.target.wan
 
 %post
 %tmpfiles_create agy-box-cli.conf
+# Permit only the existing confined native DNS transition with NNP enabled.
+# In userspace-only environments update the on-disk policy, not the kernel.
+if /usr/sbin/selinuxenabled; then
+    /usr/sbin/semodule -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/agy_box_cli.cil || exit $?
+else
+    /usr/sbin/semodule -n -s targeted -X 200 -i %{_datadir}/selinux/packages/targeted/agy_box_cli.cil || exit $?
+fi
 
 %preun
 # Upgrades do not retire an installation. Final erase must complete safe
@@ -79,8 +95,18 @@ if [ "$1" -eq 0 ]; then
     /usr/bin/python3 -I -m agy_box_cli.lifecycle uninstall || exit $?
 fi
 
+%postun
+if [ "$1" -eq 0 ]; then
+    if /usr/sbin/selinuxenabled; then
+        /usr/sbin/semodule -s targeted -X 200 -r agy_box_cli || exit $?
+    else
+        /usr/sbin/semodule -n -s targeted -X 200 -r agy_box_cli || exit $?
+    fi
+fi
+
 %files
 %doc README.md
+%{_datadir}/selinux/packages/targeted/agy_box_cli.cil
 %{_bindir}/agy-box-cli
 %{_libexecdir}/agy-box-cli-launch
 %{_libexecdir}/agy-box-cli/

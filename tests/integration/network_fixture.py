@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -90,6 +91,9 @@ class Dot(socketserver.BaseRequestHandler):
                 qtype, qclass = struct.unpack("!HH", query[end:end+4])
                 question = query[12:end+4]
                 name = ".".join(labels).lower()
+                delay = self.server.directory / "p17-dns-delay"
+                if self.client_address[0] == EXITS["10.64.0.2"] and delay.is_file():
+                    time.sleep(float(delay.read_text()))
                 with open(self.server.directory / "dns-observed", "a", encoding="ascii") as log:
                     log.write(f"{self.client_address[0]} {name} {qtype}\n")
                 answer = (b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 1, 4)

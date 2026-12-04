@@ -15,7 +15,19 @@ from .proxy_identity import reserve_worker
 from .state import StateError, atomic_write, open_trusted_directory, read_private_file, remove_private_file
 
 DNS_NAME = "dns.toml"
-RESOLV = b"nameserver 127.0.0.1\noptions timeout:2 attempts:2\n"
+RESOLV = b"nameserver 127.0.0.1\noptions timeout:8 attempts:2\n"
+SELINUX_DOMAIN = "named_t"
+
+
+class ResolverError(StateError):
+    """Fixed resolver failure category safe for diagnostics."""
+
+    def __init__(self, detail):
+        if detail not in ("RESOLVER_DOMAIN", "RESOLVER_START"):
+            raise ValueError("Invalid resolver failure category")
+        self.detail = detail
+        super().__init__(detail)
+
 NSS = (b"passwd: files\ngroup: files\nshadow: files\ngshadow: files\nhosts: files dns\n"
        b"networks: files\nservices: files\nprotocols: files\nrpc: files\n"
        b"ethers: files\nnetgroup: files\n")
@@ -174,7 +186,7 @@ def _description(record):
 
 def _info(record):
     raw = run_tool(Tool.SYSTEMCTL, ("show", _unit(record),
-                   "--property=LoadState,ActiveState,Description,User,NetworkNamespacePath,Transient"),
+                   "--property=LoadState,ActiveState,Description,User,NetworkNamespacePath,Transient,MainPID"),
                    allow_missing_unit=True)
     return dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
 
@@ -192,6 +204,39 @@ def _owned(record, worker=None):
     return True
 
 
+def verify_process(record, worker):
+    """Verify the actual owned service, not just its systemd configuration."""
+    if not _owned(record, worker):
+        raise ResolverError("RESOLVER_START")
+    info = _info(record)
+    if info.get("ActiveState") != "active":
+        raise ResolverError("RESOLVER_START")
+    try:
+        pid = int(info["MainPID"])
+        if pid <= 0:
+            raise ValueError
+        proc = Path(f"/proc/{pid}")
+        if (not os.path.samefile(proc / "exe", Tool.UNBOUND.value)
+                or not os.path.samefile(proc / "ns/net", "/run/netns/" + record.link.namespace)):
+            raise ValueError
+        status = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines()
+                      if ":" in line)
+        if (status["Uid"].split() != [str(worker.uid)] * 4
+                or status["Gid"].split() != [str(worker.gid)] * 4
+                or status["NoNewPrivs"].strip() != "1"
+                or any(int(status[key].strip(), 16) & ~0x400
+                       for key in ("CapEff", "CapPrm", "CapBnd"))):
+            raise ValueError
+        if Path("/sys/fs/selinux/enforce").exists():
+            context = (proc / "attr/current").read_text().strip("\\0\\n").split(":")
+            if len(context) < 4 or context[2] != SELINUX_DOMAIN:
+                raise ResolverError("RESOLVER_DOMAIN")
+        if _info(record).get("MainPID") != str(pid):
+            raise ValueError
+    except (OSError, KeyError, ValueError):
+        raise ResolverError("RESOLVER_START") from None
+
+
 def start(record, upstream):
     """One private resolver service per namespace; root-owned nonsecret overlays."""
     from .gateway import NETNS_DIR, _ns, _owned_namespace
@@ -205,6 +250,15 @@ def start(record, upstream):
     with open_trusted_directory(RUNTIME_DIR) as fd:
         atomic_write(fd, _filename(record, "unbound.conf"), config, mode=0o644)
         atomic_write(fd, _filename(record, "nsswitch.conf"), NSS, mode=0o644)
+        # Bind mounts retain the source inode's MAC label. Use the existing
+        # distro config label on this verified, manager-owned file only.
+        from .runtime import _label_mount_source
+        source = os.open(_filename(record, "unbound.conf"),
+                         os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        try:
+            _label_mount_source(source, "/etc/unbound/unbound.conf")
+        finally:
+            os.close(source)
     _prepare_resolved(record)
     run_tool(Tool.UNBOUND_CHECKCONF, (path,))
     run_tool(Tool.SYSTEMD_RUN, (
@@ -216,18 +270,23 @@ def start(record, upstream):
         "--property=ProtectSystem=strict", "--property=ProtectHome=yes",
         "--property=PrivateTmp=yes", "--property=RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK",
         "--property=Restart=no", "--property=KillMode=control-group", "--property=TimeoutStopSec=5s",
+        *(("--property=SELinuxContext=system_u:system_r:named_t:s0",)
+          if Path("/sys/fs/selinux/enforce").exists() else ()),
         *mount_properties(record, unbound=True),
         Tool.UNBOUND.value, "-d", "-c", "/etc/unbound/unbound.conf",
     ), timeout=30)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         if not _owned(record, worker) or _info(record).get("ActiveState") != "active":
-            raise StateError("Private resolver failed to start")
+            raise ResolverError("RESOLVER_START")
         listeners = _ns(record.link.namespace, Tool.SS, "-H", "-lntu").decode()
-        if sum("127.0.0.1:53 " in line for line in listeners.splitlines()) >= 2:
+        protocols = {line.split()[0] for line in listeners.splitlines()
+                     if "127.0.0.1:53 " in line}
+        if {"udp", "tcp"} <= protocols:
+            verify_process(record, worker)
             return worker
         time.sleep(0.1)
-    raise StateError("Private resolver did not bind TCP and UDP loopback DNS")
+    raise ResolverError("RESOLVER_START")
 
 
 def stop(record):

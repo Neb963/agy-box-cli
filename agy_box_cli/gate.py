@@ -33,7 +33,10 @@ def policy(record, mode, uid=0, addresses=(), *, replace_table=False):
                   'ct direction reply ct state established accept']
     lines += [" }", " chain forward { type filter hook forward priority filter; policy drop; }",
               " chain output { type filter hook output priority filter; policy drop;",
-              '  oifname "lo" meta l4proto { tcp, udp } accept']
+              ]
+    if mode == "probe":
+        lines += [f'  oifname "lo" meta l4proto {{ tcp, udp }} th dport 53 meta skuid != {uid} drop']
+    lines += ['  oifname "lo" meta l4proto { tcp, udp } accept']
     prefix = f'  oifname "{link.peer}" ip saddr {link.client} '
     if mode == "probe":
         lines += [prefix + f'meta skuid {uid} ip daddr {{ ' + ", ".join(upstreams) +

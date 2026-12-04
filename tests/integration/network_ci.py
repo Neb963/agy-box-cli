@@ -12,7 +12,9 @@ import sys
 import tempfile
 import time
 
-from agy_box_cli import gateway, wireguard
+from agy_box_cli import activation, gate, gateway, management, resolver, wireguard
+from agy_box_cli.config import Box, BOX_DIR
+from agy_box_cli.relay import socks_hostname
 from agy_box_cli.config import CONFIG_DIR, RUNTIME_DIR
 from agy_box_cli.native import Tool
 from agy_box_cli.network_policy import WG
@@ -93,7 +95,7 @@ def configure_peer(directory):
               b"[Peer]\nPublicKey = " + public + b"\nAllowedIPs = 10.64.10.1/32\n")
     ns(PEER, WG_TOOL, "setconf", PEER_WG, "/dev/stdin", data=config)
     ipcmd("-n", PEER, "address", "add", "10.64.0.1/32", "dev", PEER_WG)
-    for address in (EP_A, EP_B, EP_C, TARGET, EXIT_A, EXIT_B, EXIT_C):
+    for address in (EP_A, EP_B, EP_C, TARGET, EXIT_A, EXIT_B, EXIT_C, '1.1.1.1', '1.0.0.1'):
         ipcmd("-n", PEER, "address", "add", address + "/32", "dev", "lo")
     ipcmd("-n", PEER, "link", "set", PEER_WG, "up")
     ipcmd("-n", PEER, "route", "add", "10.64.10.1/32", "dev", PEER_WG)
@@ -210,6 +212,186 @@ def capture_text(directory, name):
     return result.stdout.decode()
 
 
+def fixture_tls(directory):
+    """Ephemeral CA trusted only in disposable CI; actual OpenSSL/Unbound TLS."""
+    ca = directory / "ca.crt"
+    cmd("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=Disposable agy fixture CA", "-keyout", str(directory / "ca.key"),
+        "-out", str(ca), "-addext", "basicConstraints=critical,CA:TRUE")
+    cmd("/usr/bin/openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+        "-subj", "/CN=one.one.one.one", "-keyout", str(directory / "server.key"),
+        "-out", str(directory / "server.csr"))
+    extensions = directory / "extensions"
+    extensions.write_text("subjectAltName=DNS:one.one.one.one,DNS:ipv4.am.i.mullvad.net\n"
+                          "extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
+    cmd("/usr/bin/openssl", "x509", "-req", "-in", str(directory / "server.csr"),
+        "-CA", str(ca), "-CAkey", str(directory / "ca.key"), "-CAcreateserial",
+        "-days", "1", "-extfile", str(extensions), "-out", str(directory / "server.crt"))
+    fedora = Path("/etc/pki/ca-trust/source/anchors").is_dir()
+    anchor = Path("/etc/pki/ca-trust/source/anchors/agy-ci.crt" if fedora
+                  else "/usr/local/share/ca-certificates/agy-ci.crt")
+    check(not anchor.exists(), "Unexpected fixture CA")
+    anchor.write_bytes(ca.read_bytes())
+    command = "/usr/bin/update-ca-trust" if fedora else "/usr/sbin/update-ca-certificates"
+    cmd(command)
+    return anchor, command
+
+
+def fixture_online(network, box_id, endpoint):
+    # P03's lower-level kernel regression explicitly enables the gate under
+    # root; P04 below uses ONLY the actual trusted activation state machine.
+    record = network.start_box(box_id, endpoint)
+    check(record.gate_mode == "offline", "New network did not default deny")
+    return gate.set_mode(record, "online")
+
+
+def persisted_box(box_id, account, relay, endpoint):
+    box = Box(box_id, relay, "#123456", relay, "/srv/projects",
+              account.pw_uid, account.pw_gid, 200000, 200000,
+              relay_hostname=socks_hostname(relay), relay_endpoint=endpoint)
+    management._write(BOX_DIR, box.id + ".toml", box)
+    return box
+
+
+def activate_box(box, expected="ONLINE", detail=None):
+    with mutation_lock():
+        result = activation.activate(box)
+        if result.state != expected or detail is not None and result.detail != detail:
+            # Scoped synthetic fixture logs only. No configuration/key dumps.
+            print("Activation result:", result.state, result.detail, flush=True)
+            record = activation._runtime(box.id)
+            if record:
+                log = cmd("/usr/bin/journalctl", "--no-pager", "-n", "25", "-u",
+                          resolver._unit(record), success=False).stdout
+                print(log.decode(errors="replace")[-3500:], flush=True)
+        check(result.state == expected and (detail is None or result.detail == detail),
+              f"Unexpected activation state: {result.state}/{result.detail}")
+        return activation._runtime(box.id)
+
+
+DNS_CLIENT = r"""
+import os, socket, struct
+assert open('/etc/resolv.conf').read().splitlines()[0] == 'nameserver 127.0.0.1'
+assert 'hosts: files dns' in open('/etc/nsswitch.conf').read().splitlines()
+assert socket.getaddrinfo('localhost', 0, socket.AF_INET)[0][4][0] == '127.0.0.1'
+assert socket.getaddrinfo('native-check.example', 0, socket.AF_INET)[0][4][0] == '93.184.216.34'
+for mode in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+    name = b'\x06direct\x07example\x00'
+    query = struct.pack('!HHHHHH', 12345, 0x0100, 1, 0, 0, 0) + name + b'\x00\x01\x00\x01'
+    with socket.socket(socket.AF_INET, mode) as s:
+        s.settimeout(5)
+        s.connect(('127.0.0.1', 53))
+        if mode == socket.SOCK_STREAM:
+            s.sendall(struct.pack('!H', len(query)) + query)
+            size = s.recv(2, socket.MSG_WAITALL)
+            answer = s.recv(struct.unpack('!H', size)[0], socket.MSG_WAITALL)
+        else:
+            s.sendall(query)
+            answer = s.recv(4096)
+        assert answer[:2] == query[:2] and answer[2] & 128 and answer[3] & 15 == 0
+        assert socket.inet_aton('93.184.216.34') in answer
+for path in ('/run/dbus/system_bus_socket', '/run/systemd/resolve/io.systemd.Resolve', '/run/nscd/socket'):
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(path)
+        raise AssertionError('Host resolver IPC accessible')
+    except OSError:
+        pass
+"""
+
+
+def workload(record, account, code):
+    return cmd(Tool.SYSTEMD_RUN.value, "--quiet", "--wait", "--pipe", "--collect",
+               "--uid=" + str(account.pw_uid), "--gid=" + str(account.pw_gid),
+               "--property=NetworkNamespacePath=/run/netns/" + record.link.namespace,
+               "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
+               *resolver.mount_properties(record), sys.executable, "-I", "-c", code,
+               timeout=35)
+
+
+def p04(directory, a_user, b_user):
+    with gateway.network_transaction() as network:
+        network.stop()
+        a_box = persisted_box(BOX_A, a_user, "se-got-wg-001", EP_A)
+        b_box = persisted_box(BOX_B, b_user, "se-got-wg-002", EP_B)
+        a = network.start_box(BOX_A, EP_A)
+    denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
+    with mutation_lock():
+        worker = resolver.start(a, resolver.load_upstream())
+        a = gate.set_mode(a, "probe", worker.uid, resolver.load_upstream().addresses)
+    denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, TARGET, 443)
+    print("PASS: new and preactivation kernel gates deny ordinary UID traffic", flush=True)
+    a = activate_box(a_box)
+    b = activate_box(b_box)
+    with mutation_lock():
+        for box, expected in ((a_box, "45.67.89.11"), (b_box, "45.67.89.12")):
+            saved = activation.observation(box)
+            check(saved.address == expected and saved.state == "ONLINE" and saved.observed_at > 0,
+                  "Incorrect persisted exit observation")
+            check(activation.status(box)[1:3] == ("UNVERIFIED", expected),
+                  "Listing incorrectly reports fresh online status")
+    client(a, a_user, EXIT_A)
+    client(b, b_user, EXIT_B)
+    workload(a, a_user, DNS_CLIENT)
+    workload(b, b_user, DNS_CLIENT)
+    dns_log = (directory / "dns-observed").read_text()
+    for source in (EXIT_A, EXIT_B):
+        check(source + " native-check.example 1" in dns_log, "DoT NSS lookup did not use assigned exit")
+    check(all(any(f"{source} " in line for source in (EXIT_A, EXIT_B))
+              for line in (directory / "https-observed").read_text().splitlines()),
+          "Unexpected HTTPS source")
+    print("PASS: authenticated TLS resolver + HTTPS exit check, actual NSS and local UDP/TCP DNS via both exits", flush=True)
+    # New collision must not evict an existing healthy path.
+    with mutation_lock():
+        activation.stop_box(BOX_B)
+    override = directory / ("override-" + EXIT_B)
+    override.write_text('{"ip":"45.67.89.11"}')
+    b = activate_box(b_box, "UNVERIFIED", "DUPLICATE")
+    unavailable(b, b_user)
+    client(a, a_user, EXIT_A)
+    with mutation_lock():
+        check(activation.diagnose(b_box).state == "UNVERIFIED"
+              and activation._runtime(BOX_B).gate_mode == "offline", "Doctor re-enabled blocked path")
+    override.unlink()
+    b = activate_box(b_box)
+    # Later collision on an active path blocks both indistinguishable paths.
+    override.write_text('{"ip":"45.67.89.11","mullvad_exit_ip_hostname":"se-got-wg-001"}')
+    with mutation_lock():
+        check(activation.diagnose(b_box).detail == "WRONG_EXIT", "Wrong exit not detected")
+        check(activation._runtime(BOX_A).gate_mode == activation._runtime(BOX_B).gate_mode == "offline",
+              "Active collision not blocked")
+    unavailable(a, a_user)
+    unavailable(b, b_user)
+    override.unlink()
+    a = activate_box(a_box)
+    b = activate_box(b_box)
+    print("PASS: duplicate new exit rejected; later mismatched/colliding paths blocked; explicit retry recovers", flush=True)
+    # Prove DoT name verification; use valid TLS chain but wrong auth name.
+    with gateway.network_transaction() as network:
+        network.stop()
+        resolver.configure(resolver.Upstream("1.1.1.1", "wrong.example"))
+    before = len((directory / "dns-observed").read_text().splitlines())
+    a = activate_box(a_box, "OFFLINE")
+    unavailable(a, a_user)
+    check(len((directory / "dns-observed").read_text().splitlines()) == before,
+          "Unauthenticated TLS DNS request reached fixture")
+    with gateway.network_transaction() as network:
+        network.stop()
+        resolver.configure(resolver.Upstream())
+    a = activate_box(a_box)
+    b = activate_box(b_box)
+    before = len(observe(directory))
+    denied(a.link.namespace, a_user.pw_uid, a_user.pw_gid, EP_B, 1080)
+    # Independent SOCKS observations must contain no unencrypted DNS fallback.
+    as_identity(a.link.namespace, a_user.pw_uid, a_user.pw_gid,
+                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+                "s.sendto(b'fixture',('1.1.1.1',53)); s.close()")
+    check(len(observe(directory)) == before, "External UDP or private proxy reached SOCKS")
+    check(all(line.split()[-1] in ("853", "443", str(PORT)) for line in observe(directory)),
+          "Unexpected cleartext DNS or fallback connection")
+    print("PASS: TLS-name mismatch is offline, no cleartext fallback; retry restores verified DNS", flush=True)
+
+
 def main():
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
     for name in (PEER, gateway.GATEWAY):
@@ -220,7 +402,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="agy-net-ci-") as tmp:
         directory = Path(tmp)
         server = outer_capture = inner_capture = None
+        anchor = command = None
         try:
+            anchor, command = fixture_tls(directory)
             configure_peer(directory)
             # No fixture default route: the synthetic public address is local
             # to the isolated peer, never sent to the real internet.
@@ -233,8 +417,8 @@ def main():
             inner_capture = capture(directory, PEER, PEER_WG, "inner.pcap")
             time.sleep(0.4)
             with gateway.network_transaction() as network:
-                a = network.start_box(BOX_A, EP_A)
-                b = network.start_box(BOX_B, EP_B)
+                a = fixture_online(network, BOX_A, EP_A)
+                b = fixture_online(network, BOX_B, EP_B)
             check(a.uid != b.uid and a.uid not in (a_user.pw_uid, b_user.pw_uid, 0)
                   and b.uid not in (a_user.pw_uid, b_user.pw_uid, 0), "Proxy worker UIDs not unique")
             check(WG not in gateway._links(), "WireGuard still in initial namespace")
@@ -288,7 +472,7 @@ def main():
             client(b, b_user, EXIT_B)
             with gateway.network_transaction() as network:
                 network.stop_box(BOX_A)
-                a = network.start_box(BOX_A, EP_A)
+                a = fixture_online(network, BOX_A, EP_A)
             client(a, a_user, EXIT_A)
             # Remove exact proxy route; no fallback. Restore and verify again.
             ipcmd("-n", gateway.GATEWAY, "route", "delete", EP_A + "/32", "dev", WG)
@@ -312,7 +496,7 @@ def main():
                 network.stop_box(BOX_A)
                 check(not os.path.lexists("/run/netns/" + a.link.namespace),
                       "Reassignment did not remove the old namespace")
-                a = network.start_box(BOX_A, EP_C)
+                a = fixture_online(network, BOX_A, EP_C)
             check(a.endpoint == EP_C, "Reassignment retained old endpoint")
             before = len(observe(directory))
             client(a, a_user, EXIT_C)
@@ -335,8 +519,8 @@ def main():
                 network.stop()
                 check(not os.path.lexists("/run/netns/" + gateway.GATEWAY),
                       "Failed gateway survived managed recovery teardown")
-                a = network.start_box(BOX_A, EP_C)
-                b = network.start_box(BOX_B, EP_B)
+                a = fixture_online(network, BOX_A, EP_C)
+                b = fixture_online(network, BOX_B, EP_B)
             check((a.uid, b.uid) == (a_worker, b_worker),
                   "Managed recovery changed reserved proxy service identities")
             client(a, a_user, EXIT_C)
@@ -359,6 +543,7 @@ def main():
                   all(endpoint not in outer for endpoint in (EP_A, EP_B, EP_C)),
                   "Unencrypted application/relay traffic reached host outer link")
             print("PASS: independent inner and outer packet captures show SOCKS-only tunnel traffic and encrypted-only host transport", flush=True)
+            p04(directory, a_user, b_user)
         finally:
             terminate(inner_capture)
             terminate(outer_capture)
@@ -368,6 +553,9 @@ def main():
                         network.stop()
             finally:
                 terminate(server)
+                if anchor is not None:
+                    anchor.unlink()
+                    cmd(command)
                 # Delete the veth before its peer namespace to avoid the
                 # kernel's asynchronous peer-deletion race in cleanup.
                 if OUTER in gateway._links():

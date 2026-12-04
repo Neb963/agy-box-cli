@@ -23,7 +23,7 @@ class Tool(Enum):
     REDSOCKS = "/usr/sbin/redsocks"
     UNBOUND = "/usr/sbin/unbound"
     UNBOUND_CHECKCONF = "/usr/sbin/unbound-checkconf"
-    SS = "/usr/sbin/ss"
+    SS = "/usr/bin/ss"
     SYSCTL = "/usr/sbin/sysctl"
     SYSTEMCTL = "/usr/bin/systemctl"
     SYSTEMD_RUN = "/usr/bin/systemd-run"

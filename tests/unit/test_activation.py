@@ -1,0 +1,74 @@
+"""Provider boundary and deterministic activation policy tests."""
+import json
+import unittest
+from unittest.mock import patch
+from dataclasses import replace
+from agy_box_cli import config, gate, gateway, relay, resolver, network_probe, activation
+
+
+class RelayTests(unittest.TestCase):
+    def test_public_schema_and_metadata(self):
+        name = "se-got-wg-001"
+        row = dict(hostname=name, type="wireguard", active=True,
+                   socks_name="se-got-wg-socks5-001.relays.mullvad.net", socks_port=1080)
+        self.assertEqual(relay.parse_catalog(json.dumps([row]).encode())[name].hostname, row["socks_name"])
+        for bad in ([row, row], [dict(row, socks_port=80)], [dict(row, socks_name="host.example")],
+                    [dict(row, active=1)], [], {"relays": [row]}):
+            with self.assertRaises(config.ConfigError):
+                relay.parse_catalog(json.dumps(bad).encode())
+        assignment = relay.Assignment(name, row["socks_name"], "10.64.0.2")
+        box = config.BoxRequest("0123456789abcdef", "test", "#123456", name, "/srv/projects",
+                                relay_hostname=assignment.hostname, relay_endpoint=assignment.endpoint)
+        self.assertEqual(config.parse_record(config.encode_record(box), config.BoxRequest), box)
+        with self.assertRaises(config.ConfigError):
+            replace(box, relay_endpoint="10.64.0.1")
+        with self.assertRaises(config.ConfigError):
+            replace(box, relay_hostname="wrong.example")
+
+    def test_resolution_only_at_explicit_assignment(self):
+        name = "se-got-wg-001"
+        entry = relay.Relay(name, relay.socks_hostname(name))
+        class Tunnel:
+            def supports_proxy(self, address):
+                return str(address) == "10.64.0.2"
+        with patch.object(relay, "catalog", return_value={name: entry}), patch.object(
+            relay.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.64.0.2", 1080))]
+        ):
+            self.assertEqual(relay.resolve_assignment(name, Tunnel()).endpoint, "10.64.0.2")
+
+
+class GateTests(unittest.TestCase):
+    def test_policy_modes(self):
+        record = gateway.BoxNetwork("0123456789abcdef", "fedcba9876543210", 0, 1000, 1000, "10.64.0.2")
+        offline = gate.policy(record, "offline")
+        probe = gate.policy(record, "probe", 1001, ("1.1.1.1",))
+        online = gate.policy(record, "online")
+        for policy in (offline, probe, online):
+            self.assertEqual(policy.count(b"policy drop"), 3)
+        self.assertNotIn(b'agyb000000', offline)
+        self.assertIn(b"meta skuid 1001", probe)
+        self.assertIn(b"tcp dport 853", probe)
+        self.assertIn(b"tcp dport 443", probe)
+        self.assertNotIn(b"meta skuid", online)
+        with self.assertRaises(config.ConfigError):
+            gate.policy(record, "probe", 0, ("1.1.1.1",))
+
+    def test_resolver_strict_configuration(self):
+        upstream = resolver.Upstream()
+        text = resolver.configuration(upstream, "/etc/ssl/certs/ca-certificates.crt")
+        for line in (b"forward-tls-upstream: yes", b"forward-first: no", b"1.1.1.1@853#one.one.one.one",
+                     b"interface: 127.0.0.1", b"do-ip6: no"):
+            self.assertIn(line, text)
+        for args in (("127.0.0.1","example.com"),("1.1.1.1","a\nb"),
+                     ("1.1.1.1,1.1.1.1","example.com"),("localhost","example.com")):
+            with self.assertRaises(config.ConfigError):
+                resolver.Upstream(*args)
+
+    def test_connection_check_strict(self):
+        good = {"ip":"45.67.89.11", "mullvad_exit_ip":True,
+                "mullvad_exit_ip_hostname":"se-got-wg-001"}
+        self.assertEqual(network_probe.parse_response(json.dumps(good).encode())["result"], "OBSERVED")
+        for bad in (dict(good, ip="127.0.0.1"), dict(good, ip="::1"),
+                    dict(good, mullvad_exit_ip=1), dict(good, mullvad_exit_ip_hostname="")):
+            with self.assertRaises(ValueError):
+                network_probe.parse_response(json.dumps(bad).encode())

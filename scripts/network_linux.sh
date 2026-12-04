@@ -4,7 +4,7 @@ set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables redsocks tcpdump passwd
+sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends iproute2 wireguard-tools nftables redsocks tcpdump passwd unbound openssl ca-certificates
 sudo modprobe wireguard
 site=$(/usr/bin/python3 -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 [[ $site = /usr/local/lib/python*/dist-packages || $site = /usr/lib/python*/site-packages ]]

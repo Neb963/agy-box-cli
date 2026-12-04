@@ -322,7 +322,23 @@ def main():
             ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "down")
             unavailable(a, a_user)
             unavailable(b, b_user)
+            # Administrative link-down can remove device routes. Bringing the
+            # device up alone is not the manager's recovery/activation contract.
+            # Observe the routes, then recover by the actual owned lifecycle.
             ipcmd("-n", gateway.GATEWAY, "link", "set", WG, "up")
+            routes = json.loads(ipcmd("-n", gateway.GATEWAY, "-j", "-4", "route", "show"))
+            print("After link-up, configured proxy route count:",
+                  sum(route.get("dev") == WG and route.get("dst") in
+                      (EP_B, EP_B + "/32", EP_C, EP_C + "/32") for route in routes), flush=True)
+            a_worker, b_worker = a.uid, b.uid
+            with gateway.network_transaction() as network:
+                network.stop()
+                check(not os.path.lexists("/run/netns/" + gateway.GATEWAY),
+                      "Failed gateway survived managed recovery teardown")
+                a = network.start_box(BOX_A, EP_C)
+                b = network.start_box(BOX_B, EP_B)
+            check((a.uid, b.uid) == (a_worker, b_worker),
+                  "Managed recovery changed reserved proxy service identities")
             client(a, a_user, EXIT_C)
             client(b, b_user, EXIT_B)
             print("PASS: worker death, missing route, relay failure, reassignment, shared tunnel loss; healthy path survives", flush=True)

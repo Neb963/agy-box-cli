@@ -262,7 +262,7 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
                     expected = subprocess.check_output(["/usr/sbin/matchpathcon", "-n", destination],
                                                        timeout=10).strip()
                     actual = label(Path(runtime.path(box)) / name)
-                    check(actual is not None and actual.rstrip(b"\\0") == expected,
+                    check(actual is not None and actual.rstrip(b"\0") == expected,
                           "Private mount source lacks stock SELinux context: " + name)
             print("PASS: verified stock private temp mount labels under enforcing SELinux", flush=True)
         with socket.create_connection(("127.0.0.1", PORT), timeout=2) as connection:

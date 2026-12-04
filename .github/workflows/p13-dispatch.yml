@@ -12,9 +12,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Requalify Fedora devtools and credentials with canonical private mount labels and explicit pasta DNS
+      - name: Requalify Fedora devtools and credentials with corrected SELinux context assertion
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test "$(gh api repos/Neb963/agy-box-cli/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          # Supersede only the previous candidate's known faulty test assertion.
+          test "$(gh run view 47378186483 --repo Neb963/agy-box-cli --json headSha --jq .headSha)" = "b3174c3ef9b66c02bd32a7ed11583c0d413bc079"
+          if test "$(gh run view 47378186483 --repo Neb963/agy-box-cli --json status --jq .status)" != completed; then
+            gh run cancel 47378186483 --repo Neb963/agy-box-cli
+            for i in $(seq 1 30); do
+              test "$(gh run view 47378186483 --repo Neb963/agy-box-cli --json status --jq .status)" = completed && break
+              sleep 3
+            done
+          fi
+          test "$(gh run view 47378186483 --repo Neb963/agy-box-cli --json status --jq .status)" = completed
           test "$(gh api repos/Neb963/agy-box-cli/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
           gh workflow run fedora.yml --repo Neb963/agy-box-cli --ref main -f suite=devtools

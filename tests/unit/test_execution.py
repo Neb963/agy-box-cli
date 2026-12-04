@@ -54,3 +54,14 @@ class ExecutionTests(unittest.TestCase):
         self.assertNotIn("--property=NoNewPrivileges=yes", args)
         self.assertFalse(any(arg.startswith(("CONTAINER_HOST=", "DOCKER_HOST=", "CONTAINER_CONNECTION="))
                              for arg in args))
+
+    def test_mount_source_labels_use_canonical_destination(self):
+        context = b"system_u:object_r:tmp_t:s0"
+        with patch("agy_box_cli.runtime.os.path.exists", return_value=True), \
+             patch("agy_box_cli.runtime.run_tool", return_value=context + b"\n") as query, \
+             patch("agy_box_cli.runtime.os.getxattr",
+                   side_effect=[b"system_u:object_r:var_run_t:s0\0", context + b"\0"]), \
+             patch("agy_box_cli.runtime.os.setxattr") as label:
+            runtime._label_mount_source(11, "/tmp")
+        query.assert_called_once_with(runtime.Tool.MATCHPATHCON, ("-n", "/tmp"))
+        label.assert_called_once_with(11, "security.selinux", context + b"\0")

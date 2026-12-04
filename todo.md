@@ -7,4 +7,4 @@
 - [ ] Reconcile every SPEC §11 ID against actual automated results and explicit operator residual; inspect installed versions and exact run/job/byte evidence.
 - [ ] Publish the qualified artifact for local acceptance only; remove temporary dispatch scaffolding and close P16 without starting P17.
 
-**Next action:** Review and dispatch full qualification; inspect all exact-SHA F/L/U/V results, matching RPM digest and publication gate. Upgrade starts from the P15 source-built RPM and preserves live services, native credential/data state and numeric reservations before fresh candidate launches.
+**Next action:** Full qualification dispatched by the temporary exact-main dispatcher. Inspect all F/L/U/V jobs, matching RPM digest and acceptance publication gate; repair failures before closure. Upgrade starts from the P15 source-built RPM and preserves live services, native credential/data state and numeric reservations before fresh candidate launches.

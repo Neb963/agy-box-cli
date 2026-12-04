@@ -51,6 +51,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     cd /
     python3 -I -m unittest discover -s "$src/tests/unit" -p "test_*.py" -v
     AGY_BOX_CI=1 python3 -I "$src/tests/package_smoke.py" "$COMMIT_SHA"
+    AGY_BOX_CI=1 AGY_BOX_NEW_WORKSPACE=1 python3 -I "$src/tests/integration/identity_ci.py"
     echo "userspace_tests_seconds=$((SECONDS-start))"
     echo "PASS: actual Fedora userspace RPM; no booted host or SELinux claim"
   '

@@ -67,12 +67,12 @@ Work on one phase at a time in the order below. All preceding phases must be com
 
 ## P07 — Private credential environment
 
-**Status:** ACTIVE  
-**Evidence:** P06 F/L/U/V closed. Native private D-Bus and GNOME Keyring units, restricted prompt activation, explicit local collection readiness/status and owned lifecycle integrated. Real storage and failure tests pending.
+**Status:** ACTIVE — implementation qualified; documentation regression pending.  
+**Evidence:** Tested code `c1bc3f9e70297b5837965fe952815063480f1e98`: [CI run 56](https://github.com/Neb963/agy-box-cli/actions/runs/47323631121) all F/L/U passed (45 fast tests). L verified two native private D-Bus/GNOME Keyring pairs in real box UID, network/mount and cgroup boundaries, shared tabs, restricted native GCR activation names and Wayland environment hook, cross-box/host IPC denial, distinct encrypted synthetic libsecret values, stop/restart with a locked collection, wrong-password refusal, successful native unlock and exact persistence, actual provider death and storage/launcher refusal, doctor reporting and owned stop/recovery without disturbing the other box. U verified the actual installed Fedora RPM, private runtime constructor, packaged native provider and encrypted collection persistence through restart (userspace only). Headless unlock uses the packaged PAM keyring module in a disposable isolated test stack only; no PAM login/session or account password changes. No manager-held unlock password, empty-password default, Google state changes or custom store. 
 
-- [ ] Private D-Bus, Secret Service provider, persistent collection, unlock/prompt integration hooks, secure storage failure behavior and runtime lifecycle. No Google state management.
+- [x] Private D-Bus, Secret Service provider, persistent collection, unlock/prompt integration hooks, secure storage failure behavior and runtime lifecycle. No Google state management.
 
-**Required checks:** F/L/U; real private bus/keyring with synthetic secrets and restart. Fedora guest and GUI prompting confirmation are assigned to P09. AUTH-01 portion.
+**Required checks:** F/L/U passed; Fedora guest and actual graphical GCR prompt/Wayland/Chromium verification remain mandatory in P09. Reboot lifecycle qualification remains P14. AUTH-01 portion. **DEFERRED — operator-only:** actual Google OAuth and AGY session persistence require real account authorization; automated counterpart is native encrypted synthetic storage, isolation and restart, with actual browser/backend/prompt verification assigned to P09. Verify real login and persistent session during operator acceptance.
 
 ## P08 — Shared AGY and development baseline
 

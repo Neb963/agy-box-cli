@@ -147,8 +147,8 @@ Earlier failures resolved: [V23](https://github.com/Neb963/agy-box-cli/actions/r
 
 ## P14 — Removal and recovery
 
-**Status:** PENDING  
-**Evidence:** Not run.
+**Status:** ACTIVE  
+**Evidence:** P13 CI 103 and enforcing V30 passed on the recorded implementation. P14 starts durable retirement and final package erase, preserving locked primary/subordinate allocations and shared ownership. Fixed private-home purge requires exact immutable ID, rejects mount traversal, does not follow links or revoke shared credentials. Reinstall uses explicit init with original operator/workspace. No P14 verification claimed.
 
 - [ ] Complete retain/purge decisions, UID/subuid reservation, safe deletion, stop/teardown/reboot recovery, uninstall and legacy preservation.
 - [ ] test interrupted mutations and shared-file access.

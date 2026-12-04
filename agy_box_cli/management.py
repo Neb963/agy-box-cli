@@ -70,7 +70,12 @@ def _verify_operator_group(config):
     if config.operator not in group.gr_mem:
         raise StateError("Operator collaboration-group membership is missing")
     records, pending = _all_records()
-    authorized = {config.operator, *(box.account for box in (*records.values(), *pending.values()))}
+    from . import lifecycle
+    retired = lifecycle.records()
+    for entry in retired.values():
+        lifecycle.verify_reservation(entry, config)
+    authorized = {config.operator, *(box.account for box in (*records.values(), *pending.values(),
+                                                            *retired.values()))}
     if set(group.gr_mem) - authorized or any(
         user.pw_gid == group.gr_gid for user in pwd.getpwall()
     ):
@@ -87,6 +92,8 @@ def _verify_authorization(config):
 def ensure_initialized():
     if _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True) is not None:
         raise StateError("Initialization incomplete; repeat the approved init command")
+    from .lifecycle import require_installed
+    require_installed()
     config = load_config()
     _verify_operator_group(config)
     _verify_authorization(config)
@@ -104,6 +111,12 @@ def initialize(operator_name, workspace, approved, repair_existing):
             existing.operator, existing.operator_uid, existing.workspace_root
         ) != (request.operator, request.operator_uid, request.workspace_root):
             raise StateError("Already initialized with a different operator or workspace")
+        from . import lifecycle
+        if lifecycle.uninstall_state() is not None:
+            if existing is None or pending is not None or approved or repair_existing:
+                raise StateError("Resume preserved installation with original operator/workspace and no repair flags")
+            lifecycle.reinstall_locked(existing)
+            return existing
         if pending is not None and pending != request:
             raise StateError("Initialization incomplete; repeat the exact approved init command")
         if existing is not None and pending is None and not approved:
@@ -198,6 +211,8 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
         box_id = validate_box_id(resume)
         if any(value is not None for value in (name, color, relay, workdir)):
             raise ConfigError("--resume cannot be combined with creation fields")
+        from .lifecycle import require_available
+        require_available(box_id)
         request = pending.get(box_id)
         if request is None:
             raise StateError("No recoverable creation intent for that ID")
@@ -206,7 +221,8 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
             raise ConfigError("Create requires --name, --color and --relay")
         box_id = secrets.token_hex(8)
         request = BoxRequest(box_id, name, color, relay, workdir or config.workspace_root)
-        if (box_id in records or box_id in pending
+        from .lifecycle import record as retirement_record
+        if (box_id in records or box_id in pending or retirement_record(box_id) is not None
                 or lookup(pwd.getpwnam, request.account) is not None
                 or lookup(grp.getgrnam, request.account) is not None
                 or os.path.lexists(request.home)):
@@ -292,6 +308,8 @@ def refresh_github(reference):
         require_clear()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
+        from .lifecycle import require_available
+        require_available(box_id)
         box = records.get(box_id)
         if box is None:
             raise StateError("Identity creation incomplete; run create --resume " + box_id)
@@ -316,6 +334,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         require_clear()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
+        from .lifecycle import require_available
+        require_available(box_id)
         if box_id in pending:
             raise StateError("Resume incomplete creation before editing box metadata")
         box = records[box_id]
@@ -358,8 +378,18 @@ def list_boxes(*, network=False):
     with mutation_lock():
         config = ensure_initialized()
         records, pending = _all_records()
+        from . import lifecycle as retirement
+        retiring = {key: entry for key, entry in retirement.records().items() if entry.phase != "done"}
         result = []
-        for box_id in sorted(records.keys() | pending.keys()):
+        for box_id in sorted(records.keys() | pending.keys() | retiring.keys()):
+            if box_id in retiring:
+                box = retiring[box_id].box
+                if network:
+                    from .activation import status
+                    result.append((box, "DELETE_PENDING", ("DELETE_PENDING", *status(box)[1:])))
+                else:
+                    result.append((box, "DELETE_PENDING"))
+                continue
             if box_id in pending:
                 from .github import status as github_status
                 creating = "GITHUB_INCOMPLETE" if box_id in records and github_status(box_id) == "INCOMPLETE" else "CREATING"
@@ -398,10 +428,21 @@ def diagnose(reference=None):
     with mutation_lock():
         config = ensure_initialized()
         records, pending = _all_records()
-        ids = sorted(records) if reference is None else [_resolve(reference, records, pending)]
+        from . import lifecycle as retirement
+        retired = retirement.records()
+        ids = (sorted(records.keys() | {key for key, entry in retired.items() if entry.phase != "done"})
+               if reference is None else [reference if reference in retired else _resolve(reference, records, pending)])
         from .activation import diagnose as check, status
         result = []
         for box_id in ids:
+            if box_id in retired:
+                entry = retired[box_id]
+                state = "DELETE_PENDING" if entry.phase != "done" else ("RETAINED" if entry.decision == "retain" else "PURGED")
+                observed = status(entry.box)
+                result.append((entry.box, (state, *observed[1:-1], "-", "UNAVAILABLE",
+                                            "REPEAT_DELETE_" + entry.decision.upper()
+                                            if entry.phase != "done" else "IDS_RESERVED")))
+                continue
             if box_id not in records:
                 raise StateError("Identity creation is incomplete; run create --resume " + box_id)
             box = records[box_id]
@@ -427,6 +468,8 @@ def stop(reference):
         config = ensure_initialized()
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
+        from .lifecycle import require_available
+        require_available(box_id)
         if box_id not in records:
             raise StateError("Identity creation is incomplete; run create --resume " + box_id)
         box = records[box_id]

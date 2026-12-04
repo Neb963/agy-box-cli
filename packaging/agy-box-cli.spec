@@ -41,6 +41,8 @@ Requires:       passt
 Requires:       fuse-overlayfs
 Requires:       crun
 Requires(post): systemd
+Requires(preun): python3
+Requires(preun): systemd
 
 %description
 Native Fedora management CLI for persistent Antigravity CLI identities.
@@ -69,6 +71,13 @@ ln -s ../agy-box-cli-guard.service %{buildroot}%{_unitdir}/multi-user.target.wan
 
 %post
 %tmpfiles_create agy-box-cli.conf
+
+%preun
+# Upgrades do not retire an installation. Final erase must complete safe
+# teardown while the installed implementation and dependencies still exist.
+if [ "$1" -eq 0 ]; then
+    /usr/bin/python3 -I -m agy_box_cli.lifecycle uninstall || exit $?
+fi
 
 %files
 %doc README.md

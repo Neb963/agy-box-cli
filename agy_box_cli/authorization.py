@@ -80,6 +80,8 @@ def main(argv=None):
             from .management import load_box, pending_create, ensure_initialized
             config = ensure_initialized()
             box_id = validate_launch(argv, os.environ, config, os.geteuid())
+            from .lifecycle import require_available
+            require_available(box_id)
             if pending_create(box_id) is not None:
                 raise StateError("Box creation is incomplete")
             box = load_box(box_id)

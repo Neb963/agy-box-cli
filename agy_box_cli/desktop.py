@@ -104,12 +104,43 @@ def _write(path, content, box_id):
             pass
 
 
+def _remove(path, box_id):
+    # The operator owns the directory tree. Never perform this walk as root.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        expected = ((MARKER + box_id + "\n").encode(), (SVG_MARKER + box_id + " -->\n").encode())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stream.readline(128) not in expected):
+            raise StateError("Refusing to remove unexpected desktop resource")
+        current = path.lstat()
+        if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+            raise StateError("Desktop resource changed during removal")
+        path.unlink()
+    parent = os.open(path.parent, os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
 def publish(config, box):
+    _operator_worker(config, [box.id, box.name, box.color])
+
+
+def remove(config, box):
+    _operator_worker(config, ["remove", box.id])
+
+
+def _operator_worker(config, args):
     operator = operator_account(config.operator, config.operator_uid)
     try:
         result = subprocess.run(
             ["/usr/bin/python3", "-I", "-m", "agy_box_cli.desktop",
-             box.id, box.name, box.color],
+             *args],
             user=operator.pw_uid, group=operator.pw_gid, extra_groups=[],
             env={"PATH": "/usr/bin:/usr/sbin", "HOME": operator.pw_dir,
                  "LANG": "C.UTF-8"}, cwd="/", stdin=subprocess.DEVNULL,
@@ -117,21 +148,27 @@ def publish(config, box):
             timeout=15, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise StateError("Cannot publish operator desktop resources") from None
+        raise StateError("Cannot update operator desktop resources") from None
     if result.returncode:
-        raise StateError("Cannot publish operator desktop resources; resolve collisions and repeat configuration")
+        raise StateError("Cannot update operator desktop resources; resolve collisions and repeat configuration")
 
 
 def main():
-    if os.getuid() == 0 or os.geteuid() != os.getuid() or len(sys.argv) != 4:
+    if os.getuid() == 0 or os.geteuid() != os.getuid():
         raise SystemExit(3)
     try:
-        box_id, name, color = sys.argv[1:]
-        resources = render(box_id, name, color)
         # Standard XDG data directory, never a caller-provided privileged path.
         base = Path.home() / ".local/share"
-        for relative, content in resources.items():
-            _write(base / relative, content, box_id)
+        if len(sys.argv) == 3 and sys.argv[1] == "remove":
+            box_id = validate_box_id(sys.argv[2])
+            for relative in render(box_id, "Removal", "#000000"):
+                _remove(base / relative, box_id)
+        elif len(sys.argv) == 4:
+            box_id, name, color = sys.argv[1:]
+            for relative, content in render(box_id, name, color).items():
+                _write(base / relative, content, box_id)
+        else:
+            raise StateError("Invalid desktop operation")
     except (StateError, ValueError, OSError):
         raise SystemExit(3) from None
 

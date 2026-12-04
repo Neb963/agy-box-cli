@@ -158,6 +158,8 @@ def check_worker(box_id, nonce, action):
         raise StateError("Transfer worker box creation incomplete")
     if any(execution._intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect")):
         raise StateError("Transfer worker execution excluded")
+    from .lifecycle import require_available
+    require_available(box_id)
     management.load_box(box_id)
 
 

@@ -49,6 +49,13 @@ def parser():
             for option in ("name", "color", "relay", "workdir"):
                 command.add_argument("--" + option)
             command.add_argument("--confirm", action="store_true", help="Confirm explicit relay reassignment")
+        if name == "delete":
+            choice = command.add_mutually_exclusive_group()
+            choice.add_argument("--retain", dest="decision", action="store_const", const="retain",
+                                help="Retire the identity and retain its private home")
+            choice.add_argument("--purge", dest="decision", action="store_const", const="purge",
+                                help="Permanently remove only the private home")
+            command.add_argument("--confirm", metavar="ID", help="Exact immutable ID for purge")
     copy = commands.add_parser("copy", help="Transfer an individual conversation")
     copy.add_argument("src", metavar="SRC", nargs="?")
     copy.add_argument("dst", metavar="DST", nargs="?")
@@ -106,6 +113,21 @@ def main(argv=None):
             except ConfigError:
                 raise StateError("Use immutable box ID for passwordless open, or sudo agy-box-cli open NAME") from None
             os.execv("/usr/bin/sudo", ("sudo", "-n", "--", LAUNCHER, "open", box_id))
+        if args.command == "delete":
+            from . import lifecycle
+            reference, decision, confirmation = args.box, args.decision, args.confirm
+            if decision is None:
+                if not sys.stdin.isatty() or not sys.stdout.isatty() or confirmation is not None:
+                    raise StateError("Choose --retain or --purge; no changes made")
+                box = lifecycle.describe(reference)
+                reference = box.id
+                print(f"Box {box.name} ({box.id}); private home {box.home}. Shared data is preserved.")
+                decision = input("Type retain or purge (anything else cancels): ").strip()
+                if decision == "purge":
+                    confirmation = input("Type the exact immutable box ID to confirm purge: ").strip()
+            result = lifecycle.delete(reference, decision, confirmation=confirmation)
+            print(f"{result.id}: {result.decision} complete; UID/GID and subordinate IDs remain reserved.")
+            return 0
         if args.command == "copy":
             import json
             from . import transfer

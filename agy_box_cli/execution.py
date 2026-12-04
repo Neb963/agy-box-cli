@@ -52,8 +52,9 @@ def _clear(box_id, kind):
 
 def excluded(box_id):
     from .transfer import excluded as transfer_excluded
+    from .lifecycle import excluded as retirement_excluded
     return (any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect"))
-            or transfer_excluded(box_id))
+            or transfer_excluded(box_id) or retirement_excluded(box_id))
 
 
 def _log(operation, box, result, nonce):
@@ -242,7 +243,9 @@ def check_start(intent, *, auth=False, inspect=False):
     if transfer_excluded(intent.id):
         raise StateError("Conversation transfer incomplete; run copy --recover")
     from .agy_binary import require_clear
+    from .lifecycle import require_available
     require_clear()
+    require_available(intent.id)
     if not auth and management.pending_create(intent.id) is not None:
         raise StateError("Box creation is incomplete")
     # This command can already have the service's private mount/network

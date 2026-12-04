@@ -257,6 +257,8 @@ def _quiescent(config):
     from .transfer import pending as transfer_pending
     if transfer_pending() is not None:
         raise StateError("Recover conversation transfer with copy --recover before changing shared AGY")
+    from .lifecycle import require_no_pending
+    require_no_pending()
     boxes, creating = management._all_records()
     if creating:
         raise StateError("Finish incomplete box creation before changing shared AGY")

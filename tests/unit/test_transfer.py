@@ -70,6 +70,7 @@ class TransferTests(unittest.TestCase):
              patch("agy_box_cli.transfer.pending", return_value=marker), \
              patch("agy_box_cli.management.pending_create", return_value=None), \
              patch("agy_box_cli.execution._intent", return_value=None), \
+             patch("agy_box_cli.lifecycle.require_available"), \
              patch("agy_box_cli.management.load_box") as load:
             transfer.check_worker(DST, NONCE, "publish")
             load.assert_called_once_with(DST)
@@ -82,6 +83,7 @@ class TransferTests(unittest.TestCase):
     def test_both_identities_excluded_from_all_execution(self):
         marker = self.marker()
         with patch("agy_box_cli.transfer.pending", return_value=marker), \
+             patch("agy_box_cli.lifecycle.excluded", return_value=False), \
              patch("agy_box_cli.execution._intent", return_value=None):
             self.assertTrue(execution.excluded(SRC))
             self.assertTrue(execution.excluded(DST))

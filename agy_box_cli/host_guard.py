@@ -140,6 +140,21 @@ def refresh():
     mask_accounts(accounts)
 
 
+def remove():
+    """Final package erase after every owned runtime has stopped."""
+    run_tool(Tool.SYSTEMCTL, ("stop", "agy-box-cli-guard.service"), timeout=30)
+    if _entries() is not None:
+        run_tool(Tool.NFT, ("delete", "table", "inet", TABLE))
+    from .state import remove_private_file
+    with open_trusted_directory(RUNTIME_DIR) as fd:
+        try:
+            remove_private_file(fd, DIGEST)
+        except FileNotFoundError:
+            pass
+    # Keep per-UID masks as denial policy while the locked native IDs are
+    # reserved. Never restore an unmanaged user manager during uninstall.
+
+
 def main():
     if os.geteuid() != 0:
         raise StateError("Host guard requires root")

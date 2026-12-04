@@ -210,6 +210,8 @@ def activate(box, *, allow_rebuild=True):
     from .transfer import excluded as transfer_excluded
     if transfer_excluded(box.id):
         raise StateError("Conversation transfer incomplete; run copy --recover")
+    from .lifecycle import require_available
+    require_available(box.id)
     if not box.relay_endpoint:
         raise StateError("Select a published relay explicitly before network activation")
     Assignment(box.relay, box.relay_hostname, box.relay_endpoint)

@@ -19,8 +19,7 @@ NSS = (b"passwd: files\ngroup: files\nshadow: files\ngshadow: files\nhosts: file
        b"networks: files\nservices: files\nprotocols: files\nrpc: files\n"
        b"ethers: files\nnetgroup: files\n")
 MASKED = ("-/run/dbus", "-/run/nscd", "-/run/sss", "-/var/lib/sss/pipes",
-          "-/run/systemd/resolve/io.systemd.Resolve",
-          "-/run/systemd/resolve/io.systemd.Resolve.Monitor", "-/run/systemd/userdb")
+          "-/run/systemd/userdb")
 
 
 @dataclass(frozen=True)
@@ -99,13 +98,24 @@ def _filename(record, suffix):
 
 def mount_properties(record, *, unbound=False):
     """Use identically for trusted probes and later ordinary execution."""
-    binds = [RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":/etc/resolv.conf",
+    # Hide the entire host resolver runtime, rather than bind-mounting over
+    # its individual sockets (denied by Fedora systemd/SELinux). Resolve the
+    # distro stub symlink before the private tmpfs hides its target.
+    resolv_target = os.path.realpath("/etc/resolv.conf")
+    if resolv_target.startswith("/run/systemd/resolve/"):
+        if resolv_target not in ("/run/systemd/resolve/stub-resolv.conf",
+                                 "/run/systemd/resolve/resolv.conf"):
+            raise StateError("Unsupported systemd resolver stub pathname")
+    else:
+        resolv_target = "/etc/resolv.conf"
+    binds = [RUNTIME_DIR + "/" + _filename(record, "resolv.conf") + ":" + resolv_target,
              RUNTIME_DIR + "/" + _filename(record, "nsswitch.conf") + ":/etc/nsswitch.conf"]
     if unbound:
         # Unbound's native MAC profile expects its standard config pathname.
         # Only the private service mount is changed, never the host file.
         binds.append(RUNTIME_DIR + "/" + _filename(record, "unbound.conf") + ":/etc/unbound/unbound.conf")
-    return ("--property=BindReadOnlyPaths=" + " ".join(binds),
+    return ("--property=TemporaryFileSystem=/run/systemd/resolve:ro,nodev,nosuid,noexec,mode=0755",
+            "--property=BindReadOnlyPaths=" + " ".join(binds),
             "--property=InaccessiblePaths=" + " ".join(MASKED),
             "--property=PrivateMounts=yes")
 

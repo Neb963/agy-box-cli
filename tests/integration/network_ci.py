@@ -275,7 +275,8 @@ def resolver_diagnostics(record):
         result = cmd("/usr/bin/" + args[0], *args[1:], success=False).stdout.decode(errors="replace")
         if "-k" in args:
             result = "\n".join(line for line in result.splitlines()
-                               if "unbound" in line and ("DENIED" in line or "avc:" in line))
+                               if ("unbound" in line or "systemd" in line or "mount-rootfs" in line)
+                               and ("DENIED" in line or "avc:" in line))
         print(result[-4500:], flush=True)
 
 
@@ -334,6 +335,8 @@ for mode in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
             answer = s.recv(4096)
         assert answer[:2] == query[:2] and answer[2] & 128 and answer[3] & 15 == 0
         assert socket.inet_aton('93.184.216.34') in answer
+assert not os.path.exists('/run/systemd/resolve/io.systemd.Resolve')
+assert not os.path.exists('/run/systemd/resolve/io.systemd.Resolve.Monitor')
 for path in ('/run/dbus/system_bus_socket', '/run/systemd/resolve/io.systemd.Resolve', '/run/nscd/socket'):
     try:
         with socket.socket(socket.AF_UNIX) as s:

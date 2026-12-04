@@ -26,3 +26,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 - Run 30: renaming a synthetic DNS query in a workload requires updating the exact independent upstream log assertion too; JS string replace changes only the first occurrence. Assert exact per-exit observations, not merely successful client lookups.
 
 - V run 4: cloud-init's unnecessary hostname update intermittently returns a recoverable warning (exit 2), preventing verification. Use `preserve_hostname: true` and no local-hostname metadata for disposable guests; keep cloud-init status a strict prerequisite and report detailed status.
+
+- V run 5: Fedora 43 systemd under SELinux enforcing rejected bind-mounting its inaccessible socket over the host resolved varlink socket (226/NAMESPACE). Mask the containing runtime directory in the private mount namespace, not individual sockets; preserve the distro resolv.conf symlink target with the managed local-resolver bind. Prove the real native NSS and both host socket denials rather than infer success from mount syntax.

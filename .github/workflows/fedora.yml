@@ -1,7 +1,7 @@
 name: Fedora guest
 on:
   # One-shot explicit P04 checkpoint: the repository connector supports push
-  # but not workflow_dispatch POST. Retry after correcting cloud-init seed.
+  # but not workflow_dispatch POST. Retry after correcting resolver namespace setup.
   # Remove this trigger after qualification.
   push:
     branches: [main]

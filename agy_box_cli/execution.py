@@ -209,16 +209,13 @@ def check_start(intent):
         raise StateError("Execution start is excluded or no longer authorized")
     if management.pending_create(intent.id) is not None:
         raise StateError("Box creation is incomplete")
-    box = management.load_box(intent.id)
-    host_guard.verify()
-    record = activation._runtime(box.id)
-    if record is None or not record.ready or record.endpoint != box.relay_endpoint or record.gate_mode not in ("offline", "online"):
-        raise StateError("Box network is not prepared for ordinary execution")
-    owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
-    if owner is None:
-        raise StateError("Missing owned gateway")
-    gateway._verify_gateway(owner)
-    gate.verify(record)
+    # This command can already have the service's private mount/network
+    # view; never require visibility of host /run or host nftables here.
+    # launch_locked verifies both policies while holding the mutation lock.
+    # The durable intent is accessible through the protected state directory
+    # and prevents a delayed start after that authorization was revoked.
+    management.load_box(intent.id)
+
 
 
 def activate_locked(box, owned):

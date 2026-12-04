@@ -6,6 +6,7 @@ userspace container, not a substitute for the systemd boundary or Fedora V.
 """
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -193,6 +194,7 @@ def code(body):
 def actual_pids(box):
     rows = dict(execution.units(box))
     pids = []
+    observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
     for kind, tool in (("bus", Tool.DBUS_DAEMON), ("keyring", Tool.KEYRING)):
         unit = credentials.unit_name(box.id, kind)
         pid = int(rows[unit]["MainPID"])
@@ -207,6 +209,7 @@ def actual_pids(box):
         check(os.stat(proc / "root/run/user" / str(box.uid)).st_ino ==
               os.stat(Path(runtime.path(box)) / "run/user" / str(box.uid)).st_ino,
               "Credential process outside private runtime mount")
+        observe(kind, pid)
         pids.append(pid)
     return tuple(pids)
 

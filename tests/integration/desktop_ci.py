@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import runpy
 import signal
 import socket
 import sqlite3
@@ -115,6 +116,9 @@ def native_sandbox(box):
             fields = dict(line.split(":", 1) for line in (p / "status").read_text().splitlines() if ":" in line)
             check(fields["Seccomp"].strip() == "2" and fields["NoNewPrivs"].strip() == "1",
                   "Chromium renderer lacks native seccomp sandbox")
+        observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
+        observe("chromium-browser", main[0].name)
+        observe("chromium-renderer", renderers[0][0].name)
     except (FileNotFoundError, ProcessLookupError):
         return False  # Transient native renderer exit; repeat observation.
     return True
@@ -149,6 +153,7 @@ def start_kwin(user, root, who):
     try:
         parent = wait_for(lambda: display.parent_session(user), "KWin did not create its actual Wayland socket", 45)
         check(parent.pid == proc.pid, "Unexpected compositor peer")
+        runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]("kwin", proc.pid)
         return proc, parent
     except BaseException:
         print((root / "kwin-ci.log").read_text(errors="replace")[-4000:], flush=True)
@@ -393,6 +398,13 @@ with (root/'browser-ci.log').open('wb') as log:
     prompt = wait_for(lambda: actual_processes(box, "gcr-prompter"),
                       "Native GCR unlock prompt did not start", 35)
     check(prompt, "Native GCR prompt missing")
+    observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
+    observe("gcr-prompter", prompt[0][0].name)
+    info = display._info(box, pwd.getpwuid(operator_uid))
+    check(info is not None and info["ActiveState"] == "active"
+          and os.path.samefile(f"/proc/{info['MainPID']}/exe", display.WESTON),
+          "Actual nested display process not observable")
+    observe("weston", info["MainPID"])
     return hashlib.sha256(b"P07-disposable-unlock:" + box.account.encode()).hexdigest()
 
 

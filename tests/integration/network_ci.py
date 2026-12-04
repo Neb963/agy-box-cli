@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import runpy
 import signal
 import subprocess
 import sys
@@ -377,8 +378,10 @@ def p04(directory, a_user, b_user):
     a = activate_box(a_box)
     b = activate_box(b_box)
     from agy_box_cli.proxy_identity import load_worker
+    observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
     for record in (a, b):
         resolver.verify_process(record, load_worker(record.id, resolver=True))
+        observe("resolver", resolver._info(record)["MainPID"], expected="named_t")
     print("PASS: actual owned resolver UID, capabilities, NNP and native security domain", flush=True)
     with mutation_lock():
         for box, expected in ((a_box, "45.67.89.11"), (b_box, "45.67.89.12")):
@@ -536,6 +539,7 @@ def main():
                   "Gateway has a default route")
             check(ns(gateway.GATEWAY, Tool.SYSCTL.value, "-n", "net.ipv4.ip_forward").stdout.strip() == b"0",
                   "Gateway forwarding enabled")
+            observe_domain = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
             for record in (a, b):
                 link = record.link
                 check(set(gateway._links(link.namespace)) == {"lo", link.peer},
@@ -548,6 +552,7 @@ def main():
                 status = Path(f"/proc/{pid}/status").read_text()
                 check(f"Uid:\t{record.uid}\t{record.uid}\t{record.uid}\t{record.uid}" in status
                       and "CapEff:\t0000000000000000" in status, "Worker privilege boundary incorrect")
+                observe_domain("redsocks", pid)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures = (pool.submit(client, a, a_user, EXIT_A), pool.submit(client, b, b_user, EXIT_B))
                 for future in futures:
@@ -653,7 +658,6 @@ def main():
             print("PASS: independent inner and outer packet captures show SOCKS-only tunnel traffic and encrypted-only host transport", flush=True)
             p04(directory, a_user, b_user)
             # Actual public execution path consumes the same verified fixture.
-            import runpy
             runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["exercise"](directory, sys.modules[__name__])
         finally:
             terminate(inner_capture)

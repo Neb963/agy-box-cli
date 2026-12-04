@@ -7,4 +7,4 @@
 - [x] Add real UID/SQLite, pinned vendor executable, installed service, isolation, unknown metadata and recovery regression.
 - [ ] Run F/L/U, resolve failures, remove temporary observation workflow and close phase.
 
-Next: inspect exact-SHA CI and current native-writer observation. CI 89 F/U passed; Ubuntu direct AGY succeeded but worker refused internal directory mode. Kept private home and owner/type/link checks; added actual inherited-mode and active-runtime regression. No phase completion claim.
+Next: inspect network/execution L in CI 90 (F/identity L/U passed). Native writer observation 3 failed obsolete explicit model selection; retry current default model against isolated local provider. Remove temporary workflow after verified evidence. No phase completion claim.

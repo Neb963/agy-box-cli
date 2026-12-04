@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network ]]
+[[ $2 == package || $2 == network || $2 == coexistence ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -147,7 +147,7 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
-if [[ $suite == network ]]; then
+if [[ $suite == coexistence ]]; then
   # Pin the official immutable desktop RPM and verify its detached signature.
   # It is a test-only dependency, never installed on an operator host.
   mvpn=MullvadVPN-2026.6_x86_64.rpm
@@ -161,6 +161,8 @@ if [[ $suite == network ]]; then
   test -s mullvad.gpg
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
+fi
+if [[ $suite == network || $suite == coexistence ]]; then
   for file in network_ci.py network_fixture.py execution_ci.py coexistence_ci.py; do
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/$file" < "$repo/tests/integration/$file"
   done
@@ -183,13 +185,17 @@ echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$1"
-if [[ $3 == network ]]; then
+if [[ $3 == network || $3 == coexistence ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at
-  printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
-  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /home/fedora/agy-box-cli-ci/mullvad.rpm
-  rpm -q mullvad-vpn
+  if [[ $3 == coexistence ]]; then
+    printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /home/fedora/agy-box-cli-ci/mullvad.rpm
+    rpm -q mullvad-vpn
+    systemctl stop mullvad-daemon.service
+    export AGY_BOX_MULLVAD_CI=1
+  fi
   modprobe wireguard
-  AGY_BOX_CI=1 AGY_BOX_MULLVAD_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
+  AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/network_ci.py
   echo "PASS: real network and DNS suite on Fedora enforcing guest"
 fi
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli

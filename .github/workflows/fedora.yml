@@ -1,5 +1,8 @@
 name: Fedora guest
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fedora.yml']
   workflow_dispatch:
     inputs:
       suite:
@@ -10,6 +13,7 @@ on:
         options:
           - package
           - network
+          - coexistence
 permissions:
   contents: read
 concurrency:
@@ -21,14 +25,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
-      SUITE: ${{ inputs.suite }}
+      SUITE: ${{ inputs.suite || 'coexistence' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == coexistence ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE"
           python3 -m scripts.fast_checks

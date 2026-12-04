@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 from pathlib import Path
 import socket
 import subprocess
@@ -76,7 +77,7 @@ with socket.socket() as s:
 """)
 
 
-def ordinary_attempt(cfg, *, mark=0, port=REMOTE_PORT):
+def ordinary_attempt(cfg, *, mark=0, port=REMOTE_PORT, positive=False):
     # Independent host user, not a workload in the box. Even an ordinary
     # UDP socket sending to the configured encrypted peer must not be exempt.
     code = """
@@ -85,14 +86,41 @@ s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 s.bind((sys.argv[1],0))
 if int(sys.argv[2]): s.setsockopt(socket.SOL_SOCKET,socket.SO_MARK,int(sys.argv[2]))
 print(s.getsockname()[1],flush=True)
-try: s.sendto(b'P06-synthetic-ordinary-udp',(sys.argv[3],int(sys.argv[4])))
-except OSError: pass
+try:
+    s.sendto(b'P06-synthetic-ordinary-udp',(sys.argv[3],int(sys.argv[4])))
+except OSError as error:
+    print('errno='+str(error.errno),file=sys.stderr)
+    if sys.argv[5]=='yes': raise
 """
     who = {} if mark else {"user": cfg.operator_uid, "group": cfg.project_gid, "extra_groups": []}
-    result = subprocess.run([sys.executable, "-I", "-c", code, SOURCE, str(mark), PEER, str(port)],
+    result = subprocess.run([sys.executable, "-I", "-c", code, SOURCE, str(mark), PEER, str(port),
+                             "yes" if positive else "no"],
                             capture_output=True, timeout=5, **who)
-    check(result.returncode == 0, "Independent ordinary socket probe failed")
+    check(result.returncode == 0, "Independent ordinary socket probe failed: " +
+          result.stderr.decode(errors="replace")[-500:])
     return int(result.stdout)
+
+
+def ready_capture(directory, fixture, namespace, interface, name):
+    args = [fixture.IP, "netns", "exec", namespace] if namespace else []
+    process = subprocess.Popen([*args, fixture.TCPDUMP, "-U", "-n", "-i", interface,
+                                "-w", str(directory / name)], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 8
+        output = b""
+        while b"listening on " not in output:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([process.stderr], [], [], max(0, remaining))[0]:
+                raise AssertionError("Synthetic packet observer did not become ready")
+            chunk = os.read(process.stderr.fileno(), 4096)
+            if not chunk:
+                raise AssertionError("Synthetic packet observer exited: " + output.decode(errors="replace")[-500:])
+            output += chunk
+        return process
+    except BaseException:
+        fixture.terminate(process)
+        raise
 
 
 def connection_rows(record):
@@ -108,20 +136,20 @@ def exercise(directory, fixture, cfg, a, b, Session, check_shell, sessions):
     base = current()
     check(base.mode == "DIRECT" and base.connection_mark == 0 and base.source == SOURCE
           and base.device == fixture.OUTER, "Unmodified host did not use direct native routing")
-    control = fixture.capture(directory, fixture.PEER, fixture.PEER_LINK, "p06-control.pcap")
+    control = ready_capture(directory, fixture, fixture.PEER, fixture.PEER_LINK, "p06-control.pcap")
     try:
-        time.sleep(.4)
-        control_port = ordinary_attempt(cfg)
-        time.sleep(.3)
+        control_port = ordinary_attempt(cfg, positive=True)
+        time.sleep(.8)
     finally:
         fixture.terminate(control)
-    check(f"{SOURCE}.{control_port} > {PEER}.{REMOTE_PORT}" in fixture.capture_text(directory, "p06-control.pcap"),
-          "Positive ordinary-host UDP packet capture failed")
+    control_packets = fixture.capture_text(directory, "p06-control.pcap")
+    check(f"{SOURCE}.{control_port} > {PEER}.{REMOTE_PORT}" in control_packets,
+          "Positive ordinary-host UDP packet capture failed: " + control_packets[-1000:])
     print("PASS: actual baseline WireGuard direct source and physical route, no vendor exception", flush=True)
 
     mark, connection = 0x1234abcd, 0x13579
     current_rule = None
-    physical = fixture.capture(directory, fixture.PEER, fixture.PEER_LINK, "p06-physical.pcap")
+    physical = ready_capture(directory, fixture, fixture.PEER, fixture.PEER_LINK, "p06-physical.pcap")
     nested = None
     try:
         firewall(fixture, mark, connection)
@@ -153,7 +181,7 @@ def exercise(directory, fixture, cfg, a, b, Session, check_shell, sessions):
                       "dev", DUMMY, "src", "203.0.113.1")
         rule(fixture, mark, "add")
         current_rule = mark
-        nested = fixture.capture(directory, None, DUMMY, "p06-nested.pcap")
+        nested = ready_capture(directory, fixture, None, DUMMY, "p06-nested.pcap")
         time.sleep(.4)
         check(transport.route(base.endpoint, base.port, base.private_mark) is None
               and transport.route(excluded.endpoint, excluded.port, mark).source == SOURCE,
@@ -255,7 +283,7 @@ def actual_daemon(directory, fixture, cfg, a, b, Session, check_shell, sessions)
     # fixture explicitly allows LAN here; production never changes this setting.
     mullvad("lan", "set", "allow")
     mullvad("lockdown-mode", "set", "off")
-    capture = fixture.capture(directory, fixture.PEER, fixture.PEER_LINK, "p06-daemon.pcap")
+    capture = ready_capture(directory, fixture, fixture.PEER, fixture.PEER_LINK, "p06-daemon.pcap")
     try:
         baseline = Session(a, cfg)
         sessions.append(baseline)

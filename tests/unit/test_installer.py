@@ -21,12 +21,24 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(b"install,update,uninstall,doctor", result.stdout)
 
     def test_credential_library_dependency_refusal(self):
+        for rc, version, expected in (
+            (1, b"", False), (0, b"0.21.7\\n", False),
+            (0, b"0.21.8\\n", False), (0, b"0.21.8.1\\n", False),
+            (0, b"0.21.8.2\\n", True), (0, b"0.21.9\\n", True),
+            (0, b"1.0\\n", True), (0, b"0.21.8.2\\n0.21.7\\n", False),
+            (0, b"malformed\\n", False),
+        ):
+            with self.subTest(version=version, rc=rc):
+                result = subprocess.CompletedProcess([], rc, version, b"")
+                with patch.dict(self.globals, command=unittest.mock.Mock(return_value=result)):
+                    self.assertEqual(self.module["credential_library"](), expected)
+                    self.globals["command"].assert_called_once_with(
+                        [self.globals["RPM"], "-q", "--qf", "%{VERSION}\\n", "libsecret.x86_64"],
+                        capture=True, allowed=(0, 1), operation="credential library verification")
         missing = subprocess.CompletedProcess([], 1, b"", b"")
         with patch.dict(self.globals, command=unittest.mock.Mock(return_value=missing)):
             self.assertFalse(self.module["verify_package"]())
-            self.globals["command"].assert_called_once_with(
-                [self.globals["RPM"], "-q", "--whatprovides", "libsecret >= 0.21.8.2"],
-                capture=True, allowed=(0, 1), operation="credential library verification")
+            self.assertEqual(self.globals["command"].call_count, 1)
 
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40

@@ -227,7 +227,7 @@ systemctl --version | sed -n '1p'
 python3 --version
 rpm -q kernel-core systemd python3 selinux-policy-targeted
 echo "Credential library in the pinned guest before installation:"
-rpm -q libsecret || :
+rpm -q libsecret.x86_64 || :
 rpm=/home/fedora/agy-box-cli-ci/candidate.rpm
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 if [[ $3 == setup || $3 == setup-upgrade ]]; then
@@ -241,8 +241,8 @@ if [[ $3 == setup || $3 == setup-upgrade ]]; then
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/setup_ci.py "$bundle"
   fi
   test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
-  rpm -q libsecret gnome-keyring
-  rpm -q --whatprovides 'libsecret >= 0.21.8.2'
+  rpm -q libsecret.x86_64 gnome-keyring
+  rpm -V agy-box-cli
   printf '%s  %s\n' "$2" "$bundle/agy-box-cli.rpm" | sha256sum --check
   printf '%s  %s\n' "$6" "$bundle/install.sh" | sha256sum --check
   test "$(getenforce)" = Enforcing
@@ -261,10 +261,7 @@ fi
 start=$SECONDS
 timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install "$initial_rpm"
 echo "guest_package_install_seconds=$((SECONDS-start))"
-rpm -q agy-box-cli python3 systemd libsecret gnome-keyring
-if [[ $3 != upgrade ]]; then
-  rpm -q --whatprovides 'libsecret >= 0.21.8.2'
-fi
+rpm -q agy-box-cli python3 systemd libsecret.x86_64 gnome-keyring
 start=$SECONDS
 AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$initial_sha" "$initial_release"
 if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle || $3 == upgrade ]]; then
@@ -337,7 +334,8 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   fi
 fi
 test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
-rpm -q --whatprovides 'libsecret >= 0.21.8.2'
+rpm -q libsecret.x86_64
+rpm -V agy-box-cli
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
@@ -368,7 +366,8 @@ set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
 test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
-rpm -q --whatprovides 'libsecret >= 0.21.8.2'
+rpm -q libsecret.x86_64
+rpm -V agy-box-cli
 if [[ $3 == desktop ]]; then
   test "$(cat /etc/hostname)" = agy-ci-fedora
   test "$(hostname)" = agy-ci-fedora

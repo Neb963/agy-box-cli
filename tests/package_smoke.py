@@ -47,8 +47,12 @@ def main():
     if release_number == "4":
         requires = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
-        require("libsecret >= 0.21.8.2" in requires, "Missing corrected native credential library dependency")
-        subprocess.run(["/usr/bin/rpm", "-q", "--whatprovides", "libsecret >= 0.21.8.2"], check=True)
+        require("libsecret(x86-64) >= 0.21.8.2" in requires, "Missing corrected native credential library dependency")
+        version = subprocess.check_output(
+            ["/usr/bin/rpm", "-q", "--qf", "%{VERSION}", "libsecret.x86_64"], text=True)
+        require(tuple(int(part) for part in version.split(".")) >= (0, 21, 8, 2),
+                "Installed native libsecret predates the GnuTLS fix")
+        print("Installed native libsecret:", version, flush=True)
         print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
     for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):

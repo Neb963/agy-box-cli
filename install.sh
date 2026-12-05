@@ -229,13 +229,20 @@ def stop_before_upgrade():
             root_cli("stop", fields[0])
 
 
+def credential_library():
+    # Check the native x86-64 package, not an installed i686 alternative.
+    # RPM enforces the versioned capability in the actual package
+    # transaction and -V; this query supplies an actionable diagnostic
+    # even with the previous unversioned manager RPM still installed.
+    result = command([RPM, "-q", "--qf", "%{VERSION}\\n", "libsecret.x86_64"],
+                     capture=True, allowed=(0, 1), operation="credential library verification")
+    if result.returncode or not re.fullmatch(rb"[0-9]{1,6}(?:\\.[0-9]{1,6}){1,5}\\n", result.stdout):
+        return False
+    return tuple(int(part) for part in result.stdout.strip().split(b".")) >= (0, 21, 8, 2)
+
+
 def verify_package():
-    # Use RPM's native dependency comparison, not string comparison or a
-    # cryptographic fallback. Older Fedora libsecret/GnuTLS can fail even
-    # with a correctly unlocked provider and valid encrypted data.
-    library = command([RPM, "-q", "--whatprovides", "libsecret >= 0.21.8.2"],
-                      capture=True, allowed=(0, 1), operation="credential library verification")
-    if library.returncode:
+    if not credential_library():
         print("Credential library: ERROR. Use Install/Update with the approved bundle to obtain Fedora libsecret >= 0.21.8.2.")
         return False
     result = command([SUDO, "--", RPM, "-V", "agy-box-cli"], capture=True, allowed=(0, 1))

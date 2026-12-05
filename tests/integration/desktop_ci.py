@@ -385,18 +385,18 @@ def display_children(box, user):
     return pid
 
 
-def focus_panel(box, user, who, *, fullscreen):
-    # Test-only KWin scripting, on the trusted operator's private session
-    # bus. Put the native outer Weston window at a deterministic position
-    # (full screen) so the fixture clicks the real panel widgets, not a
-    # direct call of the helper or a mock of the clipboard protocol.
+def focus_panel(box, user, who):
+    # Test-only KWin scripting on the trusted operator's private bus:
+    # focus the exact outer Weston window, never an arbitrary client.
+    # Actual fullscreen is requested through Weston's native binding;
+    # forcing fullscreen in KWin would retain Weston's client-side frame.
     pid = display_children(box, user)
     root = Path(who["env"]["XDG_RUNTIME_DIR"])
     script = root / "agy-ci-clipboard.js"
     script.write_text(
         "const w = workspace.windowList().find(w => w.pid == " + str(pid) + ");\n"
         "if (!w) throw Error('native Weston window not found');\n"
-        "workspace.activeWindow = w;\nw.fullScreen = " + ("true" if fullscreen else "false") + ";\n")
+        "workspace.activeWindow = w;\n")
     os.chown(script, user.pw_uid, user.pw_gid)
     script.chmod(0o600)
     def bus(*args):
@@ -415,6 +415,14 @@ def focus_panel(box, user, who, *, fullscreen):
     finally:
         bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
         script.unlink(missing_ok=True)
+
+
+def toggle_native_fullscreen(who):
+    # Weston 14's Wayland backend owns this binding. KWin's virtual test
+    # session disables global shortcuts; Ctrl+Alt+F reaches the nested
+    # compositor, removes/recreates its frame, and requests fullscreen.
+    send_input(who, "key 29 1\nkey 56 1\ntap 33\nkey 56 0\nkey 29 0\n")
+    time.sleep(1)
 
 
 def cross_clipboard(a, b, sa, sb, user, who):
@@ -437,37 +445,38 @@ import subprocess
 data = subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newline'],timeout=10)
 assert data == {sample.encode()!r}, 'Native clipboard text differs'
 """)
+    focus_panel(b, user, who)
     set_selection(sb, other_sample)
-    focus_panel(a, user, who, fullscreen=True)
     source = subprocess.Popen(["/usr/bin/wl-copy", "--foreground", "--type",
                                "text/plain;charset=utf-8"], stdin=subprocess.PIPE,
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **who)
+    fullscreen = False
     try:
         source.stdin.write(host_sample.encode())
         source.stdin.close()
         time.sleep(0.7)
-        focus_panel(a, user, who, fullscreen=True)
+        focus_panel(a, user, who)
+        toggle_native_fullscreen(who)
+        fullscreen = True
         # Native desktop-shell panel is 32px tall, first button width
         # 37px, second 32px. Coordinates refer to the real full-screen
         # outer surface, not the inner box application's geometry.
         send_input(who, "click 18 15\n")
         time.sleep(1)
         check_selection(sa, host_sample)
-        focus_panel(b, user, who, fullscreen=True)
+        focus_panel(b, user, who)
         check_selection(sb, other_sample)
-        focus_panel(b, user, who, fullscreen=False)
-        focus_panel(a, user, who, fullscreen=True)
+        focus_panel(a, user, who)
         set_selection(sa, box_sample)
-        focus_panel(a, user, who, fullscreen=True)
+        focus_panel(a, user, who)
         send_input(who, "click 53 15\n")
         time.sleep(1)
         result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
                                 capture_output=True, timeout=10, **who)
         check(result.returncode == 0 and result.stdout == box_sample.encode(),
               "Actual box-to-system panel transfer failed")
-        focus_panel(b, user, who, fullscreen=True)
+        focus_panel(b, user, who)
         check_selection(sb, other_sample)
-        focus_panel(b, user, who, fullscreen=False)
         # An application running under the box UID cannot invoke the bridge
         # or read the operator's private scratch directory, even with its ID.
         sa.run(f"""
@@ -481,7 +490,9 @@ assert result.returncode == 3 and not result.stdout
         print("PASS: actual panel clicks transfer multiline UTF-8 both ways; second box unchanged; box helper invocation refused", flush=True)
     finally:
         terminate(source)
-        focus_panel(a, user, who, fullscreen=False)
+        if fullscreen:
+            focus_panel(a, user, who)
+            toggle_native_fullscreen(who)
 
 
 SERVER = r"""

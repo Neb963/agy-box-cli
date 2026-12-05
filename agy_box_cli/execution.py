@@ -143,6 +143,32 @@ def _proc_group(pid):
     return unified[0]
 
 
+class UnmanagedProcessError(StateError):
+    """Fixed refusal plus native exit state for bounded stop-only observation."""
+
+    def __init__(self, pid, exit_state):
+        self.pid = pid
+        self.exit_state = exit_state
+        super().__init__("Unmanaged process with box or subordinate UID; stop it before activation"
+                         + " (" + exit_state + ")")
+
+
+def _process_exit_state(entry):
+    # Linux proc stat fields after the final comm parenthesis: state (3),
+    # flags (9). PF_EXITING means the kernel exit path has begun. Never
+    # exempt these processes from ownership or identity-reuse checks.
+    try:
+        prefix, separator, fields = (entry / "stat").read_bytes().rpartition(b") ")
+        fields = fields.split()
+        if not separator or not prefix.startswith(entry.name.encode() + b" (") or len(fields) < 7:
+            return "UNKNOWN"
+        return "EXITING" if fields[0] in (b"Z", b"X", b"x") or int(fields[6]) & 4 else "LIVE"
+    except (FileNotFoundError, ProcessLookupError):
+        return "GONE"
+    except (OSError, ValueError):
+        return "UNKNOWN"
+
+
 def verify_processes(box, owned):
     """Never adopt or kill an arbitrary same-UID host process."""
     prefixes = [cgroup(box.id) + "/" + unit for unit, _ in owned]
@@ -159,7 +185,7 @@ def verify_processes(box, owned):
         except (FileNotFoundError, ProcessLookupError, StopIteration):
             continue
         if not any(group == prefix or group.startswith(prefix + "/") for prefix in prefixes):
-            raise StateError("Unmanaged process with box or subordinate UID; stop it before activation")
+            raise UnmanagedProcessError(int(entry.name), _process_exit_state(entry))
     # A delegated service may have children in nested cgroups, but no sibling
     # may be silently adopted as a manager-owned workload.
     directory = Path("/sys/fs/cgroup" + cgroup(box.id))
@@ -590,6 +616,29 @@ def inspect_locked(box, config, *, diagnostic=False):
         raise
 
 
+def _wait_stopped(box, timeout=5):
+    """Observe actual quiescence after the owned systemd stop, not retry it.
+
+    A collected unit can disappear before an exiting process is reaped.
+    Only wait on an explicitly exiting or vanished process. A live or
+    unclassified foreign process still fails immediately. The mutation
+    lock, durable stop intent and closed network gate remain in force.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = units(box)
+        if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
+            raise StateError("Box execution services are still active")
+        try:
+            verify_processes(box, remaining)
+        except UnmanagedProcessError as error:
+            if error.exit_state not in ("EXITING", "GONE") or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+            continue
+        return remaining
+
+
 def stop_locked(box):
     """Persist exclusion first; block network, stop all cgroups, then teardown."""
     from .transfer import excluded as transfer_excluded
@@ -629,10 +678,7 @@ def stop_locked(box):
                                 current = _info(unit)
                                 if _owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
                                     raise
-            remaining = units(box)
-            verify_processes(box, remaining)
-            if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
-                raise StateError("Box execution services are still active")
+            _wait_stopped(box)
             directory = Path("/sys/fs/cgroup" + cgroup(box.id))
             if directory.exists():
                 events = (directory / "cgroup.events").read_text().splitlines()

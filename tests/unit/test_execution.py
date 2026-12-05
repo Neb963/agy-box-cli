@@ -76,3 +76,43 @@ class ExecutionTests(unittest.TestCase):
         self.assertIn("--property=ProtectKernelTunables=yes", fixed)
         self.assertEqual(set(fixed) - set(workload), {"--property=ProtectKernelTunables=yes"})
         self.assertFalse(set(workload) - set(fixed))
+
+    def test_stop_waits_only_for_kernel_exit_completion(self):
+        for state in ("EXITING", "GONE"):
+            with patch.object(execution, "units", return_value=[]), \
+                 patch.object(execution, "verify_processes",
+                              side_effect=[execution.UnmanagedProcessError(123, state), None]) as verify, \
+                 patch.object(execution.time, "sleep") as pause:
+                self.assertEqual(execution._wait_stopped(self.box), [])
+                self.assertEqual(verify.call_count, 2)
+                pause.assert_called_once_with(0.1)
+        for state in ("LIVE", "UNKNOWN"):
+            with patch.object(execution, "units", return_value=[]), \
+                 patch.object(execution, "verify_processes",
+                              side_effect=execution.UnmanagedProcessError(123, state)), \
+                 patch.object(execution.time, "sleep") as pause:
+                with self.assertRaises(execution.UnmanagedProcessError):
+                    execution._wait_stopped(self.box)
+                pause.assert_not_called()
+        with patch.object(execution, "units", return_value=[]), \
+             patch.object(execution, "verify_processes",
+                          side_effect=execution.UnmanagedProcessError(123, "EXITING")), \
+             patch.object(execution.time, "sleep") as pause:
+            with self.assertRaises(execution.UnmanagedProcessError):
+                execution._wait_stopped(self.box, timeout=0)
+            pause.assert_not_called()
+
+    def test_native_exit_state_parsing(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory) / "123"
+            proc.mkdir()
+            for state, flags, expected in (("S", 0, "LIVE"), ("D", 4, "EXITING"),
+                                           ("Z", 0, "EXITING"), ("X", 0, "EXITING")):
+                (proc / "stat").write_text(f"123 (native ) name) {state} 1 1 1 0 0 {flags} 0")
+                self.assertEqual(execution._process_exit_state(proc), expected)
+            (proc / "stat").write_text("123 (broken)")
+            self.assertEqual(execution._process_exit_state(proc), "UNKNOWN")
+            (proc / "stat").unlink()
+            self.assertEqual(execution._process_exit_state(proc), "GONE")

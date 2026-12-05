@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
+from unittest.mock import patch
 
 from agy_box_cli import activation, clipboard, credentials, desktop, display, execution, management, runtime
 from agy_box_cli.config import SUBID_COUNT
@@ -53,6 +55,92 @@ def terminate(proc):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def stop_observed(box):
+    # Disposable fixture only: classify the exact native process without
+    # dumping arguments, paths, credentials, environment or memory.
+    original = execution.verify_processes
+    seen = set()
+    def observe(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except execution.UnmanagedProcessError as error:
+            key = (error.pid, error.exit_state)
+            if key not in seen and len(seen) < 12:
+                seen.add(key)
+                proc = Path("/proc") / str(error.pid)
+                try:
+                    name = (proc / "comm").read_text().strip()
+                    known = {"chromium-browser", "chromium", "chrome_crashpad", "systemd-coredum",
+                             "gnome-keyring-d", "dbus-daemon", "gcr-prompter", "python3", "bash",
+                             "wl-copy", "wl-paste"}
+                    category = name if name in known else "OTHER"
+                    group = execution._proc_group(error.pid)
+                    place = ("BOX" if group.startswith(execution.cgroup(box.id) + "/")
+                             else "COREDUMP" if group.startswith("/system.slice/systemd-coredump@")
+                             else "USER" if group.startswith("/user.slice/") else "OTHER")
+                    if group.endswith(" (deleted)"):
+                        place += "_DELETED"
+                except (OSError, ValueError):
+                    category, place = "GONE_OR_UNAVAILABLE", "UNKNOWN"
+                try:
+                    local = os.path.samefile(proc / "ns/net", "/run/netns/agy-box-cli-" + box.id)
+                    network = "BOX" if local else "OTHER"
+                except OSError:
+                    network = "UNAVAILABLE"
+                print("Native stop residual:", error.exit_state, category, place, network, flush=True)
+            raise
+    with patch.object(execution, "verify_processes", side_effect=observe):
+        management.stop(box.id)
+
+
+def reaping_regression(box):
+    # Create an actual reserved-UID zombie under this disposable root
+    # test parent. Strict ownership refuses it. Stop may observe its native
+    # exit/reap, but must never signal it or accept a still-existing process.
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setgid(box.gid)
+            os.setuid(box.uid)
+            os._exit(0)
+        except BaseException:
+            os._exit(1)
+    proc = Path("/proc") / str(pid)
+    ready = threading.Event()
+    thread = None
+    original = execution._process_exit_state
+    try:
+        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        check(info.si_status == 0 and original(proc) == "EXITING", "Native zombie fixture failed")
+        try:
+            execution.verify_processes(box, [])
+        except execution.UnmanagedProcessError as error:
+            check(error.pid == pid and error.exit_state == "EXITING", "Wrong residual process")
+        else:
+            raise AssertionError("Strict verification accepted an unreaped reserved UID")
+        def observe(entry):
+            state = original(entry)
+            if entry == proc and state == "EXITING":
+                ready.set()
+            return state
+        def reap():
+            ready.wait(timeout=5)
+            os.waitpid(pid, 0)
+        thread = threading.Thread(target=reap)
+        thread.start()
+        with patch.object(execution, "_process_exit_state", side_effect=observe):
+            management.stop(box.id)
+        check(ready.is_set() and not proc.exists(), "Stop did not observe actual process reaping")
+        print("PASS: real reserved-UID zombie refused by strict check; stop waits for actual reap", flush=True)
+    finally:
+        if thread is not None:
+            ready.set()
+            thread.join(timeout=10)
+        else:
+            os.waitpid(pid, 0)
 
 
 def process_arguments(raw):
@@ -841,8 +929,9 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         # do not change its database or force persistence with a debug API.
         for box in (a, b):
             wait_for(lambda: check_cookie_storage(box), "Native encrypted cookie never committed", 45)
-        management.stop(a.id)
-        management.stop(b.id)
+        stop_observed(a)
+        stop_observed(b)
+        reaping_regression(a)
         check(check_cookie_storage(a) and check_cookie_storage(b),
               "Native encrypted cookies missing after stop")
         check(not Path(display.path(a.id)).exists() and not Path(display.path(b.id)).exists(),

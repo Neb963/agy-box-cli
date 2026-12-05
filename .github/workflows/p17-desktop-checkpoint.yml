@@ -8,6 +8,8 @@ on:
       - agy_box_cli/clipboard.py
       - native/host-clipboard.c
       - agy_box_cli/authorization.py
+      - agy_box_cli/execution.py
+      - tests/unit/test_execution.py
       - packaging/weston.ini
       - packaging/agy-box-cli.spec
       - tests/integration/desktop_ci.py
@@ -23,5 +25,5 @@ jobs:
   qualify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: full
+      suite: desktop
       replace_superseded: true

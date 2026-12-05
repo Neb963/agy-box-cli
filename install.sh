@@ -234,9 +234,9 @@ def credential_library():
     # RPM enforces the versioned capability in the actual package
     # transaction and -V; this query supplies an actionable diagnostic
     # even with the previous unversioned manager RPM still installed.
-    result = command([RPM, "-q", "--qf", "%{VERSION}\\n", "libsecret.x86_64"],
+    result = command([RPM, "-q", "--qf", "%{VERSION}\n", "libsecret.x86_64"],
                      capture=True, allowed=(0, 1), operation="credential library verification")
-    if result.returncode or not re.fullmatch(rb"[0-9]{1,6}(?:\\.[0-9]{1,6}){1,5}\\n", result.stdout):
+    if result.returncode or not re.fullmatch(rb"[0-9]{1,6}(?:\.[0-9]{1,6}){1,5}\n", result.stdout):
         return False
     return tuple(int(part) for part in result.stdout.strip().split(b".")) >= (0, 21, 8, 2)
 

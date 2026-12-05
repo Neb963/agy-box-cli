@@ -141,19 +141,32 @@ def operator_session(cfg):
     return user, root, who
 
 
-def start_kwin(user, root, who):
+def start_kwin(user, root, who, *, wrapped=True):
+    # Normal Plasma launches the socket-owning wrapper. Keep a direct
+    # native session check as well; neither test substitutes a fake server.
+    argv = [display.KWIN_WRAPPER if wrapped else display.KWIN, "--virtual",
+            "--width", "1440", "--height", "1000", "--no-lockscreen", "--no-global-shortcuts"]
+    if not wrapped:
+        argv += ["--socket", "wayland-0"]
     log = open(root / "kwin-ci.log", "wb")
     try:
-        proc = subprocess.Popen([display.KWIN, "--virtual", "--width", "1440",
-                                 "--height", "1000", "--socket", "wayland-0",
-                                 "--no-lockscreen", "--no-global-shortcuts"],
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, **who)
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **who)
     finally:
         log.close()
     try:
         parent = wait_for(lambda: display.parent_session(user), "KWin did not create its actual Wayland socket", 45)
-        check(parent.pid == proc.pid, "Unexpected compositor peer")
-        runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]("kwin", proc.pid)
+        check(parent.name == "wayland-0", "Unexpected fixture Wayland socket")
+        peer, uid, _ = display._peer(str(root / parent.name))
+        check(peer == proc.pid and uid == user.pw_uid, "Unexpected native listening peer")
+        if wrapped:
+            check(os.path.samefile(f"/proc/{peer}/exe", display.KWIN_WRAPPER)
+                  and parent.pid != peer and os.path.samefile(f"/proc/{parent.pid}/exe", display.KWIN),
+                  "Wrapper did not hand off the listener to the real KWin child")
+            print("PASS: native Plasma wrapper socket peer resolved to actual KWin compositor", flush=True)
+        else:
+            check(parent.pid == proc.pid, "Unexpected direct compositor peer")
+            print("PASS: direct native KWin listener remains supported", flush=True)
+        runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]("kwin", parent.pid)
         return proc, parent
     except BaseException:
         print((root / "kwin-ci.log").read_text(errors="replace")[-4000:], flush=True)
@@ -524,6 +537,10 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, **who)
         wait_for(lambda: (root / "bus").exists(), "Operator bus failed")
+        kwin, _ = start_kwin(user, root, who, wrapped=False)
+        terminate(kwin)
+        kwin = None
+        wait_for(lambda: display.parent_session(user) is None, "Direct KWin session survived")
         kwin, parent = start_kwin(user, root, who)
         subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True, timeout=30, **who)
         verify_direct(root, who)
@@ -569,13 +586,19 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
               "Native encrypted cookies missing after stop")
         check(not Path(display.path(a.id)).exists() and not Path(display.path(b.id)).exists(),
               "Owned display resource leaked after stop")
-        # Real compositor restart (no stale raw socket bind). A second
-        # native launch must bind to the new operator-session identity.
-        terminate(kwin)
-        kwin = None
-        wait_for(lambda: display.parent_session(user) is None, "Old KWin session survived")
-        kwin, replacement = start_kwin(user,root,who)
-        check(replacement != parent, "Parent identity unchanged after real compositor restart")
+        # Real compositor restart through the native Plasma wrapper. The
+        # wrapper keeps its listener and pathname inode; the actual KWin
+        # child must change so stale display identity is not reused.
+        os.kill(kwin.pid, signal.SIGHUP)
+        def replacement_parent():
+            current = display.parent_session(user)
+            return current if current is not None and current.pid != parent.pid else None
+        replacement = wait_for(replacement_parent, "Wrapped KWin did not restart", 60)
+        check((replacement.name, replacement.device, replacement.inode) ==
+              (parent.name, parent.device, parent.inode)
+              and display._peer(str(root / replacement.name))[0] == kwin.pid,
+              "Wrapper listener did not survive native compositor restart")
+        print("PASS: actual KWin child restart detected despite unchanged wrapper and socket inode", flush=True)
         sa2 = Session(a,cfg)
         sessions.append(sa2)
         password = launch_browser(sa2,a,"read",user.pw_uid)

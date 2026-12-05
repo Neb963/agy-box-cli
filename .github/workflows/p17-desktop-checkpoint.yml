@@ -1,0 +1,18 @@
+name: P17 desktop correction qualification
+on:
+  push:
+    branches: [main]
+    paths:
+      - agy_box_cli/display.py
+      - agy_box_cli/setup_state.py
+      - tests/integration/desktop_ci.py
+      - tests/integration/setup_ci.py
+      - .github/workflows/p17-desktop-checkpoint.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    uses: ./.github/workflows/fedora.yml
+    with:
+      suite: full

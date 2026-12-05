@@ -13,13 +13,18 @@ candidate=$(realpath "$1")
 rpm_digest=$(sha256sum "$candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
 [[ $rpm_digest =~ ^[0-9a-f]{64}$ ]]
 baseline_sha=d113ba01aded22fadbf253f8e8c74f193064546c
+expected_baseline=c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905
+if [[ $suite == setup-upgrade ]]; then
+  baseline_sha=9e3c55819c2836837bed783b2169b2631528458b
+  expected_baseline=177f93387a6c67747e8a0b658c35fc2dcd821ded88272878eabdfe010f9d47f6
+fi
 baseline_digest=-
 if [[ $suite == upgrade || $suite == setup-upgrade ]]; then
   test "$#" = 3
   baseline=$(realpath "$3")
   (cd "$baseline" && sha256sum -c agy-box-cli.rpm.sha256)
   baseline_digest=$(sha256sum "$baseline/agy-box-cli.rpm" | cut -d ' ' -f1)
-  [[ $baseline_digest == c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905 && $baseline_digest != "$rpm_digest" ]]
+  [[ $baseline_digest == "$expected_baseline" && $baseline_digest != "$rpm_digest" ]]
   echo "Upgrade baseline: commit=$baseline_sha rpm_sha256=$baseline_digest"
 else
   test "$#" = 2
@@ -233,7 +238,7 @@ if [[ $3 == setup || $3 == setup-upgrade ]]; then
   else
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/setup_ci.py "$bundle"
   fi
-  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "3.$1.fc43"
+  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
   printf '%s  %s\n' "$2" "$bundle/agy-box-cli.rpm" | sha256sum --check
   printf '%s  %s\n' "$6" "$bundle/install.sh" | sha256sum --check
   test "$(getenforce)" = Enforcing
@@ -242,7 +247,7 @@ if [[ $3 == setup || $3 == setup-upgrade ]]; then
 fi
 initial_rpm=$rpm
 initial_sha=$1
-initial_release=3
+initial_release=4
 if [[ $3 == upgrade ]]; then
   initial_rpm=/home/fedora/agy-box-cli-ci/baseline.rpm
   initial_sha=$4
@@ -324,7 +329,7 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
     fi
   fi
 fi
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "3.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
@@ -354,7 +359,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "3.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
 if [[ $3 == desktop ]]; then
   test "$(cat /etc/hostname)" = agy-ci-fedora
   test "$(hostname)" = agy-ci-fedora

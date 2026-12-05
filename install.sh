@@ -210,7 +210,7 @@ def setup_state(check=False):
 
 
 def stop_before_upgrade():
-    # Compatible with the previous qualified P16 CLI. Never infer ownership
+    # Compatible with previous qualified CLIs. Never infer ownership
     # from process names or stop foreign services.
     result = root_cli("list", capture=True, allowed=(0, 3))
     if result.returncode:

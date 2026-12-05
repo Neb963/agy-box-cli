@@ -53,7 +53,7 @@ def status(*, check=False):
             else:
                 rows.append((name, "OK", "-"))
         verify("KDE_WAYLAND", lambda: display.parent_session(operator_account(existing.operator, existing.operator_uid)) if existing else False,
-               "Use your ordinary KDE Plasma Wayland session")
+               "No unique verified live KWin compositor; use the ordinary KDE Plasma Wayland session")
         # Same native source check as provisioning; do not retain credentials
         # or any API result in this diagnostic.
         verify("GITHUB_SOURCE", lambda: bool(github.source(existing)) if existing else False,

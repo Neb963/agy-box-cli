@@ -17,7 +17,7 @@ def main():
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     text = source.read_text(encoding="utf-8")
     for key, value in {
-        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": "3." + commit + ".fc43",
+        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": "4." + commit + ".fc43",
         "QUALIFICATION_RUN": run, "QUALIFICATION_ATTEMPT": attempt,
     }.items():
         marker = "@" + key + "@"

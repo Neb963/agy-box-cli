@@ -22,7 +22,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40
-        release = "3." + source + ".fc43"
+        release = "4." + source + ".fc43"
         data = b"synthetic immutable artifact bytes"
         digest = hashlib.sha256(data).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
@@ -45,9 +45,10 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(provenance, "operator-acceptance-only")
                 self.assertEqual(plan(None, "install"), "install")
                 self.assertEqual(plan("0.1.0|2." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
+                self.assertEqual(plan("0.1.0|3." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|" + release + "|noarch", "install"), "same")
-                for installed in ("0.1.0|4." + "b"*40 + ".fc43|noarch",
-                                  "0.1.0|3." + "b"*40 + ".fc43|noarch"):
+                for installed in ("0.1.0|5." + "b"*40 + ".fc43|noarch",
+                                  "0.1.0|4." + "b"*40 + ".fc43|noarch"):
                     with self.assertRaises(refused):
                         plan(installed, "update")
                 (root / "agy-box-cli.rpm").write_bytes(data + b"changed")

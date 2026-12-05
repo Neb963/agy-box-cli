@@ -298,8 +298,8 @@ def main(bundle, previous=None):
               "oversize hidden paste, custom workspace, interrupted promotion/resume without reimport, "
               "AGY promotion, missing account diagnosis", flush=True)
     else:
-        # Exact historical P16 RPM, not a reconstruction; exercise its
-        # actual protected state and the new installer upgrade action.
+        # Exact previous P17 acceptance RPM, not a reconstruction; exercise
+        # the same native update path as the operator's installed candidate.
         command("/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", "install", str(previous), timeout=900)
         wireguard, private = setup_wg()
         path = Path(user.pw_dir) / ".setup-ci-wireguard.conf"
@@ -326,6 +326,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
         old_config = Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes()
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
+        check(old_release == b"3.9e3c55819c2836837bed783b2169b2631528458b.fc43",
+              "Wrong exact previous P17 acceptance RPM")
         drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
                                  (b"Open gh's native browser login now", b"n\n")],
               user, expected=3, hidden=(private,), required=(b"NOT READY",),
@@ -333,8 +335,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
               "Installer upgrade replaced existing box")
         check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") != old_release,
-              "Installer did not upgrade actual P16 package")
-        print("PASS: actual installer update from exact P16 RPM with preserved incomplete box and setup", flush=True)
+              "Installer did not upgrade actual previous P17 package")
+        print("PASS: actual installer update from exact previous P17 RPM with preserved incomplete box and setup", flush=True)
 
     from agy_box_cli import lifecycle, management, wireguard as wg
     from agy_box_cli.state import mutation_lock
@@ -364,7 +366,7 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             marker.write_text("preserved private state")
             os.chown(marker, box.uid, box.gid)
             drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token),
-                  required=(b"Incomplete box:", b"NOT READY"))
+                  required=(b"KDE_WAYLAND: OK", b"GITHUB_SOURCE: OK", b"Incomplete box:", b"NOT READY"))
             drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
                   hidden=(private, token), required=(b"Manager removed",))
             drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))

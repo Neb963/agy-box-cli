@@ -29,6 +29,7 @@ MOUNT = "/run/agy-box-display"
 BOX_DISPLAY = MOUNT + "/" + SOCKET
 WESTON = "/usr/bin/weston"
 KWIN = "/usr/bin/kwin_wayland"
+KWIN_WRAPPER = "/usr/bin/kwin_wayland_wrapper"
 INFO = "/usr/bin/wayland-info"
 FLAGS = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
 PARENT_NAME = re.compile(r"wayland-[0-9]{1,6}")
@@ -94,6 +95,50 @@ def _peer(pathname):
         return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
 
+def _kwin_pid(peer, uid):
+    """Resolve the actual compositor, not merely the listener's creator.
+
+    Plasma's native wrapper creates the socket and passes its listening FD
+    to its KWin child. SO_PEERCRED consequently identifies the wrapper,
+    which survives compositor restarts. Accept only the fixed packaged
+    executables and a unique direct KWin child of the same operator.
+    """
+    if os.path.samefile(f"/proc/{peer}/exe", KWIN):
+        return peer
+    if not os.path.samefile(f"/proc/{peer}/exe", KWIN_WRAPPER):
+        return None
+    children = Path(f"/proc/{peer}/task/{peer}/children").read_text().split()
+    matches = []
+    for child in children:
+        if not child.isdecimal() or int(child) <= 0:
+            continue
+        try:
+            if not os.path.samefile(f"/proc/{child}/exe", KWIN):
+                continue
+            fields = dict(line.split(":", 1) for line in
+                          Path(f"/proc/{child}/status").read_text().splitlines() if ":" in line)
+            if (fields.get("PPid", "").split() == [str(peer)]
+                    and fields.get("Uid", "").split()[:2] == [str(uid), str(uid)]):
+                matches.append(int(child))
+        except (OSError, ValueError):
+            continue  # Native child exited during discovery.
+    return matches[0] if len(matches) == 1 else None
+
+
+def _parent_ready(operator, socket_path):
+    # A wrapper may still listen while its compositor is absent or starting.
+    # A bounded native Wayland round trip as the operator distinguishes a
+    # responding compositor from a listening but unserviced socket. Do not
+    # inherit caller environment or expose the parent socket to a box.
+    result = subprocess.run([INFO], user=operator.pw_uid, group=operator.pw_gid,
+                            extra_groups=[], env={"PATH": "/usr/bin:/usr/sbin", "LANG": "C",
+                                                 "XDG_RUNTIME_DIR": "/run/user/" + str(operator.pw_uid),
+                                                 "WAYLAND_DISPLAY": socket_path},
+                            cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=5, check=False)
+    return result.returncode == 0
+
+
 def parent_session(operator):
     root = Path("/run/user") / str(positive_id(operator.pw_uid))
     try:
@@ -110,10 +155,21 @@ def parent_session(operator):
             info = entry.lstat()
             if not stat.S_ISSOCK(info.st_mode) or info.st_uid != operator.pw_uid:
                 continue
-            pid, uid, _ = _peer(str(entry))
-            if uid == operator.pw_uid and os.path.samefile(f"/proc/{pid}/exe", KWIN):
+            peer, uid, _ = _peer(str(entry))
+            if uid != operator.pw_uid or peer <= 0:
+                continue
+            pid = _kwin_pid(peer, uid)
+            if pid is None or not _parent_ready(operator, str(entry)):
+                continue
+            # Recheck the pathname and the actual compositor after the
+            # round trip. A restarted child changes Parent even when the
+            # wrapper and listening socket survive.
+            current = entry.lstat()
+            if (stat.S_ISSOCK(current.st_mode) and current.st_uid == uid
+                    and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
+                    and _kwin_pid(peer, uid) == pid):
                 candidates.append(Parent(entry.name, info.st_dev, info.st_ino, pid))
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             continue
     if len(candidates) > 1:
         raise StateError("Multiple live KWin sessions; select one operator desktop session")

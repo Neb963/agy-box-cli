@@ -76,3 +76,5 @@ Record concrete mistakes, blockers, and unexpected events with their cause and r
 
 - P17: a new public CLI command must be included in the fixed audit allowlist; assert exact agreement between public parser choices and audited actions, and invoke the installed command in pristine-state smoke. The native RPM transaction can succeed while the first post-install command fails.
 - Test helper names and imports must not shadow existing functions or module imports. Conditional local imports can pass one suite (devtools/lifecycle) yet fail other suite branches; use a single module-level import.
+
+- On normal Plasma Wayland, the native `kwin_wayland_wrapper` owns the listening socket and passes its FD to KWin; Linux `SO_PEERCRED` identifies the listener creator, not the compositor child. A direct virtual KWin test is not sufficient coverage for desktop discovery. Exercise the packaged wrapper, actual child identity and retained listener across child restart in enforcing guest tests; never relax the restricted nested-display boundary to work around discovery.

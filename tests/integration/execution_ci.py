@@ -47,6 +47,38 @@ def wait_for(predicate, message, timeout=15):
     raise AssertionError(message)
 
 
+def keyring_diagnostic_enabled():
+    return os.environ.get("AGY_BOX_KEYRING_DIAGNOSTIC") == "1"
+
+
+def keyring_diagnostic(unit):
+    # Only an explicitly instrumented disposable guest. Never print raw
+    # native diagnostics, environment, object paths, keys or memory dumps.
+    result = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-q", "-n", "200",
+                             "-u", unit, "-o", "cat"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=10, check=False)
+    raw = result.stdout.lower()
+    categories = {
+        "ABORT": b"status=6/abrt",
+        "MISSING_CLIENT": b"gkd_secret_service_get_pkcs11_session",
+        "MISSING_SESSION": b"secret_objects_lookup_gck_object_for_path",
+        "PROPERTY_GET": b"invoke_get_property_in_idle_cb",
+        "PROPERTY_ERROR_UNSET": b"error != null",
+        "UNLOCK_QUEUE": b"perform_next_unlock",
+        "AES_NEGOTIATE": b"aes_negotiate",
+        "VARIANT_ERROR": b"g_variant_new",
+        "SECURE_MEMORY": b"secure memory",
+        "LIBGCRYPT": b"libgcrypt",
+        "ASSERTION": b"assertion failed",
+        "GLIB_ERROR": b"glib-gio:error",
+        "PROCESS_SIGNAL": b"main process exited, code=dumped",
+    }
+    found = sorted(label for label, fragment in categories.items() if fragment in raw)
+    print("Synthetic native keyring diagnostics:",
+          ",".join(found) if found else "NO_RECOGNIZED_SIGNATURE", flush=True)
+
+
 class Session:
     def __init__(self, box, cfg, *, expect="ONLINE", reject=None):
         self.box = box
@@ -110,6 +142,9 @@ class Session:
                 owned.append((unit, {}))
         for unit, info in owned:
             print("Synthetic execution unit:", unit, info.get("ActiveState"), flush=True)
+            if keyring_diagnostic_enabled() and unit == credentials.unit_name(self.box.id, "keyring"):
+                keyring_diagnostic(unit)
+                continue
             out = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-n", "25", "-u", unit],
                                  capture_output=True, timeout=10).stdout
             print(out.decode(errors="replace")[-3500:], flush=True)
@@ -493,7 +528,19 @@ def exercise(directory, fixture):
     print("P05: two persistent identities and host guard provisioned", flush=True)
     sessions = []
     listeners = []
+    diagnostic_dropins = []
     try:
+        if keyring_diagnostic_enabled():
+            check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0
+                  and os.environ.get("AGY_BOX_DESKTOP_CI") == "1",
+                  "Native diagnostic requires the disposable desktop fixture")
+            for box in (a, b):
+                unit = credentials.unit_name(box.id, "keyring")
+                directory = Path("/run/systemd/system") / (unit + ".d")
+                directory.mkdir(mode=0o755)
+                diagnostic_dropins.append(directory)
+                (directory / "90-ci-diagnostic.conf").write_text("[Service]\\nStandardError=journal\\n")
+            fixture.cmd("/usr/bin/systemctl", "daemon-reload")
         host_denials(a)
         host_denials(b)
         print("PASS: real initial-host IPv4/IPv6 primary and subordinate UID denials, positive root control, masked user services", flush=True)
@@ -523,6 +570,13 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
         other = Session(b, cfg)
         sessions.append(other)
         check_shell(other, cfg, fixture.EXIT_B, fixture.TARGET, fixture.PORT)
+        if keyring_diagnostic_enabled():
+            for box in (a, b):
+                result = subprocess.run(["/usr/bin/systemctl", "show", "-p", "StandardError",
+                                         "--value", credentials.unit_name(box.id, "keyring")],
+                                        capture_output=True, timeout=5, check=True)
+                check(result.stdout.strip() == b"journal", "Native diagnostic output not attached")
+            print("PASS: synthetic native keyring stderr attached; only fixed diagnostic categories emitted", flush=True)
         for listener in listeners:
             try:
                 connection, _ = listener.accept()
@@ -678,4 +732,9 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         for listener, path in zip(listeners, FIXTURE_PATHS):
             listener.close()
             os.unlink(path)
+        for directory in diagnostic_dropins:
+            (directory / "90-ci-diagnostic.conf").unlink(missing_ok=True)
+            directory.rmdir()
+        if diagnostic_dropins:
+            fixture.cmd("/usr/bin/systemctl", "daemon-reload")
     host_guard.verify()

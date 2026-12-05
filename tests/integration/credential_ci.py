@@ -269,6 +269,16 @@ c.verify_local({b_pids[0]}, {b_pids[1]})
 lookup()
 c.verify_local({b_pids[0]}, {b_pids[1]})
 """))
+    if os.environ.get("AGY_BOX_KEYRING_DIAGNOSTIC") == "1":
+        # Stress the same read-only metadata operation implicated in the
+        # intermittent crash, without retrying failures or modifying data.
+        other.run(code(f"""
+for _ in range(256):
+    assert c.collection_status() == 'UNLOCKED', 'Native metadata read failed'
+    c.verify_local({b_pids[0]}, {b_pids[1]})
+"""), timeout=180)
+        check(actual_pids(b) == b_pids, "Metadata reads replaced native provider")
+        print("PASS: 256 independent native alias/Locked reads, unchanged provider", flush=True)
     if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
         # Exercise 512 independent native libsecret sessions against B's
         # unchanged persistent collection. The historical GnuTLS DH

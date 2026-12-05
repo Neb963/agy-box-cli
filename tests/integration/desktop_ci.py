@@ -394,46 +394,67 @@ def display_children(box, user):
 
 
 def focus_window(pid, user, who):
-    # Test-only KWin scripting on the trusted operator's private bus.
-    # Return actual native window geometry and focus, not a guessed
-    # position. Use a unique marker so a stale script cannot pass.
+    # Test-only KWin script sends a uniquely tagged, non-mutating
+    # NameHasOwner query on the disposable private session bus.
+    # Observe the actual native message instead of relying on Qt log
+    # routing, category filters or a console output format.
     root = Path(who["env"]["XDG_RUNTIME_DIR"])
     nonce = str(time.monotonic_ns())
-    marker = "AGY_CI_PANEL_" + nonce
+    marker = "org.agy.CI.m" + nonce + "."
     script = root / ("agy-ci-clipboard-" + nonce + ".js")
     script.write_text(
-        "const w = workspace.windowList().find(w => w.pid == " + str(pid) + ");\n"
-        "if (!w) throw Error('native Weston window not found');\n"
-        "workspace.activeWindow = w;\n"
-        "console.warn('" + marker + " ' + [w.x,w.y,w.width,w.height,"
-        "Number(w.active),Number(w.fullScreen)].join(' '));\n")
+        "const windows = workspace.windowList();\n"
+        "let matches = [];\n"
+        "for (let i=0; i<windows.length; ++i) if (Number(windows[i].pid) == " + str(pid) + ") matches.push(windows[i]);\n"
+        "function report(s) { callDBus('org.freedesktop.DBus', '/org/freedesktop/DBus', "
+        "'org.freedesktop.DBus', 'NameHasOwner', '" + marker + "' + s); }\n"
+        "if (matches.length != 1) report(matches.length ? 'ambiguous' : 'missing');\n"
+        "else {\n"
+        "  const w = matches[0]; workspace.activeWindow = w;\n"
+        "  const g = [w.x,w.y,w.width,w.height,w.active?1:0,w.fullScreen?1:0];\n"
+        "  report('g' + g.map(v => String(v).replace(/-/g,'m').replace(/\\./g,'d')).join('_'));\n"
+        "}\n")
     os.chown(script, user.pw_uid, user.pw_gid)
     script.chmod(0o600)
+    address = "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]
     def bus(*args):
-        return subprocess.run(["busctl", "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"],
-                               "--no-pager", "call", "org.kde.KWin", *args],
+        return subprocess.run(["busctl", address, "--no-pager", "call", "org.kde.KWin", *args],
                               capture_output=True, timeout=15, **who)
     name = "agy-ci-clipboard-" + str(pid) + "-" + nonce
-    log = root / "kwin-ci.log"
-    offset = log.stat().st_size
+    output = tempfile.TemporaryFile()
+    monitor = subprocess.Popen(
+        ["/usr/bin/stdbuf", "-oL", "-eL", "/usr/bin/busctl", address, "--no-pager",
+         "--match=type='method_call',interface='org.freedesktop.DBus',member='NameHasOwner'",
+         "monitor"], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, **who)
+    loaded = False
+    def observed():
+        check(monitor.poll() is None, "Disposable native session bus monitor stopped")
+        return os.pread(output.fileno(), 1024 * 1024, 0).decode(errors="replace")
     def geometry():
-        with log.open("rb") as stream:
-            stream.seek(offset)
-            text = stream.read(1024 * 1024).decode(errors="replace")
-        match = re.search(re.escape(marker) + r" (-?\d+(?:\.\d+)?(?: -?\d+(?:\.\d+)?){5})", text)
-        return tuple(float(value) for value in match[1].split()) if match else None
+        data = observed()
+        check(marker + "missing" not in data, "Requested native window PID not present")
+        check(marker + "ambiguous" not in data, "Requested native window PID is ambiguous")
+        match = re.search(re.escape(marker) + r"g(m?\d+(?:d\d+)?(?:_m?\d+(?:d\d+)?){5})", data)
+        return tuple(float(value.replace("m", "-").replace("d", "."))
+                     for value in match[1].split("_")) if match else None
     try:
+        wait_for(lambda: "Monitoring bus message stream" in observed(),
+                 "Native session bus monitor did not become ready", 8)
         load = bus("/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), name)
         check(load.returncode == 0 and re.fullmatch(rb"i [0-9]+\n", load.stdout),
               "Native KWin test window control unavailable")
+        loaded = True
         ident = load.stdout.split()[1].decode()
         result = bus("/Scripting/Script" + ident, "org.kde.kwin.Script", "run")
         check(result.returncode == 0, "Native KWin test script failed")
-        g = wait_for(geometry, "KWin did not report actual Weston window geometry", 8)
-        check(g[2] > 0 and g[3] > 0 and g[4] == 1, "Managed Weston window not focused")
+        g = wait_for(geometry, "KWin did not report actual native window geometry over D-Bus", 8)
+        check(g[2] > 0 and g[3] > 0 and g[4] == 1, "Requested native window not focused")
         return g
     finally:
-        bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
+        if loaded:
+            bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
+        terminate(monitor)
+        output.close()
         script.unlink(missing_ok=True)
 
 

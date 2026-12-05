@@ -805,6 +805,9 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         verify_nested_permissions(sb)
         native_clipboard(sb,b,who)
         cross_clipboard(a,b,sa,sb,user,who)
+        # Cross-display cleanup restores A's windowed mode and focuses A.
+        # The next real keyboard input must target B's native unlock prompt.
+        focus_panel(b, user, who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sb,b,"set",user.pw_uid)
         finish_browser(b,password,who,"set")

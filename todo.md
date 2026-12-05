@@ -35,4 +35,6 @@
 
 **Checkpoint scheduling:** The temporary push-triggered P17 workflow now explicitly requests cancellation of older superseded code checkpoints, to avoid serially completing an obsolete fixture before testing its correction. Manual and other caller guest runs retain the existing default non-cancelling policy; tracking-only commits do not trigger this workflow. Canceled jobs are never counted as passing. The new checkpoint still requires the complete exact-SHA F/L/U/V matrix and publication gate.
 
+**Final fixture focus review:** explicitly restore B's native outer-window focus before sending its real GCR unlock keyboard input; cross-display cleanup has restored A's native windowed mode. This preserves the existing second-box graphical credential test rather than sending its synthetic password to A. Previous exact run 47532646777 is superseded by this test-source correction; do not count cancelled results. Native client production code unchanged.
+
 **Next action:** Verify exact native-client release-5 commit and all F/L/U/V results; inspect superseded desktop/lifecycle outcomes as evidence, fix any demonstrated failures, and publish only the final qualified bundle. Preserve current operator box and unresolved real-workstation/account acceptance.

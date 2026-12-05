@@ -11,6 +11,9 @@ on:
       - packaging/weston.ini
       - packaging/agy-box-cli.spec
       - tests/integration/desktop_ci.py
+      - tests/integration/execution_ci.py
+      - tests/integration/credential_ci.py
+      - scripts/fedora_guest.sh
       - tests/unit/test_clipboard.py
       - .github/workflows/p17-desktop-checkpoint.yml
 permissions:

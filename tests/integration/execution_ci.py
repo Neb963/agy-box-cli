@@ -539,7 +539,7 @@ def exercise(directory, fixture):
                 directory = Path("/run/systemd/system") / (unit + ".d")
                 directory.mkdir(mode=0o755)
                 diagnostic_dropins.append(directory)
-                (directory / "90-ci-diagnostic.conf").write_text("[Service]\\nStandardError=journal\\n")
+                (directory / "90-ci-diagnostic.conf").write_text("[Service]\nStandardError=journal\n")
             fixture.cmd("/usr/bin/systemctl", "daemon-reload")
         host_denials(a)
         host_denials(b)

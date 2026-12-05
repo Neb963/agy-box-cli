@@ -269,7 +269,7 @@ c.verify_local({b_pids[0]}, {b_pids[1]})
 lookup()
 c.verify_local({b_pids[0]}, {b_pids[1]})
 """))
-    if os.environ.get("AGY_BOX_KEYRING_DIAGNOSTIC") == "1":
+    if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
         # Stress the same read-only metadata operation implicated in the
         # intermittent crash, without retrying failures or modifying data.
         other.run(code(f"""

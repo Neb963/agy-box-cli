@@ -23,5 +23,5 @@ jobs:
   qualify:
     uses: ./.github/workflows/fedora.yml
     with:
-      suite: desktop
+      suite: full
       replace_superseded: true

@@ -21,3 +21,4 @@ jobs:
     uses: ./.github/workflows/fedora.yml
     with:
       suite: full
+      replace_superseded: true

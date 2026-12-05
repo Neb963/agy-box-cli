@@ -24,12 +24,16 @@ on:
       suite:
         type: string
         required: true
+      replace_superseded:
+        description: Cancel superseded code checkpoints only when explicitly requested by the caller
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
 concurrency:
   group: fedora-guest-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ inputs.replace_superseded || false }}
 jobs:
   ci:
     name: Exact candidate F/L/U

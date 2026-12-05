@@ -1,7 +1,7 @@
 """Explicit operator-side clipboard transfer between two verified Wayland displays.
 
 Only the native Weston panel starts this helper. The box cannot connect to
-the parent socket or invoke the bridge in its own cgroup. Native wl-clipboard
+the parent socket or invoke the bridge in its own cgroup. Native nested wl-clipboard and host data-control
 clients move text through a bounded anonymous FD; Python never reads the
 clipboard bytes. No automatic synchronization, log, persistent file, or
 clipboard history is maintained by the manager.
@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import resource
 import signal
+import socket
+import struct
 import stat
 import subprocess
 import sys
@@ -25,6 +27,7 @@ LIMIT = 4 * 1024 * 1024
 PASTE = "/usr/bin/wl-paste"
 COPY = "/usr/bin/wl-copy"
 DIALOG = "/usr/bin/kdialog"
+HOST = "/usr/libexec/agy-box-cli/host-clipboard"
 DIRECTIONS = ("from-system", "to-system")
 RESULT = "transfer.result"
 RESULTS = frozenset(("START", "CONTEXT_REFUSED", "SOURCE_REFUSED",
@@ -137,10 +140,10 @@ def _environment(endpoint, temporary):
 
 
 def _run(args, endpoint, temporary, *, source=subprocess.DEVNULL,
-         target=subprocess.DEVNULL, timeout=8):
+         target=subprocess.DEVNULL, timeout=8, pass_fds=()):
     process = subprocess.Popen(args, env=_environment(endpoint, temporary), cwd="/",
                                stdin=source, stdout=target, stderr=subprocess.DEVNULL,
-                               close_fds=True, start_new_session=True, umask=0o077)
+                               close_fds=True, pass_fds=pass_fds, start_new_session=True, umask=0o077)
     try:
         status = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -156,6 +159,25 @@ def _run(args, endpoint, temporary, *, source=subprocess.DEVNULL,
     return True
 
 
+def _run_host(action, endpoint, temporary, **kwargs):
+    # Stock Fedora 43 wl-clipboard predates KWin's standardized ext
+    # data-control protocol. A popup/focus fallback is not reliable.
+    # Give the native host client only an already verified connection.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(1)
+        conn.connect(endpoint.path)
+        peer, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        info = Path(endpoint.path).lstat()
+        if (uid != os.getuid() or peer <= 0 or info.st_uid != uid
+                or not stat.S_ISSOCK(info.st_mode)
+                or (info.st_dev, info.st_ino) != (endpoint.device, endpoint.inode)
+                or display._kwin_pid(peer, uid) != endpoint.pid):
+            raise ClipboardError("DISPLAY_CHANGED", "System desktop changed; reopen the box")
+        conn.setblocking(True)
+        return _run([HOST, action, str(conn.fileno())], endpoint, temporary,
+                    pass_fds=(conn.fileno(),), **kwargs)
+
+
 def transfer(direction, env):
     if direction not in DIRECTIONS:
         raise StateError("Invalid clipboard direction")
@@ -165,17 +187,23 @@ def transfer(direction, env):
     # Native tools own the bytes. A successful read must complete before
     # replacing the destination selection; empty/non-text/oversized or
     # failed reads never clear the destination.
-    fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC)
+    fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
-        if not _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd):
+        read = (_run_host("read", source, temporary, target=fd) if source == parent
+                else _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd))
+        if not read:
             raise ClipboardError("SOURCE_REFUSED", "No readable text in the source clipboard")
         size = os.fstat(fd).st_size
         if not 0 < size <= LIMIT:
             raise ClipboardError("EMPTY_OR_LIMIT", "Copy nonempty text up to 4 MiB")
         if endpoints(env) != pair:
             raise ClipboardError("DISPLAY_CHANGED", "Desktop changed; reopen the box")
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                    fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         os.lseek(fd, 0, os.SEEK_SET)
-        if not _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd):
+        written = (_run_host("write", target, temporary, source=fd) if target == parent
+                   else _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd))
+        if not written:
             raise ClipboardError("TARGET_REFUSED", "Clipboard destination refused the text; retry")
     finally:
         os.close(fd)

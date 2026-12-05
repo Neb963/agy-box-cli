@@ -294,7 +294,7 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
     hostnamectl set-hostname agy-ci-fedora
     test "$(cat /etc/hostname)" = agy-ci-fedora
     test "$(hostname)" = agy-ci-fedora
-    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard /usr/bin/weston-screenshooter
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers waypipe desktop-file-utils gcc pkgconf-pkg-config wayland-devel wl-clipboard python3-pyqt6-base /usr/bin/weston-screenshooter
     export AGY_BOX_DESKTOP_CI=1
     rpm -q kwin weston konsole chromium waypipe
     test -x /usr/bin/kwin_wayland

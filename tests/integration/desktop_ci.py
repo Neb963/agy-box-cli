@@ -17,6 +17,7 @@ import stat
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 from agy_box_cli import activation, clipboard, credentials, desktop, display, execution, management, runtime
@@ -392,11 +393,10 @@ def display_children(box, user):
     return pid
 
 
-def focus_panel(box, user, who):
+def focus_window(pid, user, who):
     # Test-only KWin scripting on the trusted operator's private bus.
     # Return actual native window geometry and focus, not a guessed
     # position. Use a unique marker so a stale script cannot pass.
-    pid = display_children(box, user)
     root = Path(who["env"]["XDG_RUNTIME_DIR"])
     nonce = str(time.monotonic_ns())
     marker = "AGY_CI_PANEL_" + nonce
@@ -413,7 +413,7 @@ def focus_panel(box, user, who):
         return subprocess.run(["busctl", "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"],
                                "--no-pager", "call", "org.kde.KWin", *args],
                               capture_output=True, timeout=15, **who)
-    name = "agy-ci-clipboard-" + box.id + "-" + nonce
+    name = "agy-ci-clipboard-" + str(pid) + "-" + nonce
     log = root / "kwin-ci.log"
     offset = log.stat().st_size
     def geometry():
@@ -435,6 +435,10 @@ def focus_panel(box, user, who):
     finally:
         bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
         script.unlink(missing_ok=True)
+
+
+def focus_panel(box, user, who):
+    return focus_window(display_children(box, user), user, who)
 
 
 def native_fullscreen(box, user, who, *, enabled):
@@ -493,19 +497,45 @@ assert data == {sample.encode()!r}, 'Native clipboard text differs'
 """)
     focus_panel(b, user, who)
     set_selection(sb, other_sample)
-    source = subprocess.Popen(["/usr/bin/wl-copy", "--foreground", "--type",
-                               "text/plain;charset=utf-8"], stdin=subprocess.PIPE,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **who)
+    # Use an independent ordinary native Qt editor for both host directions.
+    # Fedora 43's wl-clipboard 2.2.1 cannot use KWin ext-data-control and
+    # a popup-focus fallback may fail on an otherwise working desktop.
+    editor = f"""
+from PyQt6.QtWidgets import QApplication, QPlainTextEdit
+from PyQt6.QtGui import QKeySequence
+from PyQt6.QtCore import QTimer
+app = QApplication([])
+class Editor(QPlainTextEdit):
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.matches(QKeySequence.StandardKey.Copy):
+            print("COPIED" if app.clipboard().text() == {host_sample!r} else "COPY_REFUSED", flush=True)
+        if event.matches(QKeySequence.StandardKey.Paste):
+            print("PASTED" if self.toPlainText() == {box_sample!r} else "PASTE_REFUSED", flush=True)
+window = Editor()
+window.setWindowTitle("AGY CI native clipboard")
+window.setPlainText({host_sample!r})
+window.resize(600, 400)
+window.show()
+QTimer.singleShot(800, lambda: print("READY", flush=True))
+app.exec()
+"""
+    output = tempfile.TemporaryFile()
+    source = subprocess.Popen([sys.executable, "-I", "-c", editor],
+                              stdin=subprocess.DEVNULL, stdout=output,
+                              stderr=subprocess.DEVNULL, **who)
+    def host_event(expected):
+        lines = os.pread(output.fileno(), 4096, 0).splitlines()
+        check(source.poll() is None and b"COPY_REFUSED" not in lines
+              and b"PASTE_REFUSED" not in lines, "Independent native Qt clipboard refused exact text")
+        return expected in lines
     fullscreen = False
     try:
-        source.stdin.write(host_sample.encode())
-        source.stdin.close()
-        time.sleep(0.7)
-        result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
-                                capture_output=True, timeout=10, **who)
-        check(source.poll() is None and result.returncode == 0
-              and result.stdout == host_sample.encode(), "Native KWin source selection fixture failed")
-        print("PASS: actual host KWin selection contains exact synthetic source text", flush=True)
+        wait_for(lambda: host_event(b"READY"), "Native Qt editor failed to start", 15)
+        focus_window(source.pid, user, who)
+        send_input(who, "key 29 1\ntap 30\ntap 46\nkey 29 0\n")
+        wait_for(lambda: host_event(b"COPIED"), "Native host editor did not copy exact text", 10)
+        print("PASS: native Qt editor copied exact synthetic host text", flush=True)
         native_fullscreen(a, user, who, enabled=True)
         fullscreen = True
         # Native desktop-shell panel is 32px tall, first button width
@@ -519,10 +549,9 @@ assert data == {sample.encode()!r}, 'Native clipboard text differs'
         set_selection(sa, box_sample)
         focus_panel(a, user, who)
         click_transfer(a, who, "to-system", 53)
-        result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
-                                capture_output=True, timeout=10, **who)
-        check(result.returncode == 0 and result.stdout == box_sample.encode(),
-              "Actual box-to-system panel transfer failed")
+        focus_window(source.pid, user, who)
+        send_input(who, "key 29 1\ntap 30\ntap 47\nkey 29 0\n")
+        wait_for(lambda: host_event(b"PASTED"), "Native host editor did not paste exact box text", 10)
         focus_panel(b, user, who)
         check_selection(sb, other_sample)
         # An application running under the box UID cannot invoke the bridge
@@ -534,10 +563,12 @@ assert not Path('/run/{display.clipboard_directory(a.id)}').exists()
 result = subprocess.run(['/usr/bin/python3','-I','-m','agy_box_cli.clipboard','to-system'],
                         env=dict(os.environ,AGY_BOX_ID={a.id!r}),capture_output=True,timeout=8)
 assert result.returncode == 3 and not result.stdout
+assert not os.access("/usr/libexec/agy-box-cli/host-clipboard", os.X_OK)
 """)
         print("PASS: actual panel clicks transfer multiline UTF-8 both ways; second box unchanged; box helper invocation refused", flush=True)
     finally:
         terminate(source)
+        output.close()
         if fullscreen:
             native_fullscreen(a, user, who, enabled=False)
 

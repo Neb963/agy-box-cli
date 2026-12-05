@@ -68,7 +68,7 @@ def package():
     if result.returncode == 1:
         return None
     value = result.stdout.decode("ascii").strip()
-    if not re.fullmatch(r"0\.1\.0\|[0-9]+\.[a-f0-9]{40}\.fc43\|noarch", value):
+    if not re.fullmatch(r"0\.1\.0\|[0-9]+\.[a-f0-9]{40}\.fc43\|(?:noarch|x86_64)", value):
         raise Refused("Unexpected installed package identity; do not overwrite or downgrade it")
     return value
 
@@ -127,7 +127,7 @@ def inspect_bundle():
 
 
 def candidate_action(installed, action):
-    target = "0.1.0|" + RELEASE + "|noarch"
+    target = "0.1.0|" + RELEASE + "|x86_64"
     if installed is None:
         if action == "update":
             raise Refused("Not installed; choose Install")
@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
         target.write(data)
         target.flush()
         os.fsync(target.fileno())
-    target = b"0.1.0|" + release.encode() + b"|noarch"
+    target = b"0.1.0|" + release.encode() + b"|x86_64"
     meta = subprocess.check_output(["/usr/bin/rpm", "-qp", "--qf", "%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}", path])
     if meta != b"agy-box-cli|" + target:
         print("Qualified RPM package identity mismatch", file=sys.stderr)
@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
             print("Package appeared before install; repeat Install", file=sys.stderr)
             raise SystemExit(3)
     else:
-        if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc43\\|noarch", current.stdout):
+        if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc43\\|(?:noarch|x86_64)", current.stdout):
             raise SystemExit(3)
         if mode == "upgrade" and int(current.stdout.split(b"|")[1].split(b".")[0]) >= int(release.split(".")[0]):
             raise SystemExit(3)

@@ -652,6 +652,9 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
           "Upgrade did not start with the actual P16 RPM")
     check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,
           "Upgrade input has wrong RPM release")
+    check(command(RPM, "-q", "--qf", "%{ARCH}", "agy-box-cli").stdout == "noarch"
+          and command(RPM, "-qp", "--qf", "%{ARCH}", str(rpm_path)).stdout == "x86_64",
+          "Live upgrade must use historical noarch and native candidate RPMs")
     fixture, Session, credential, github = fixture_modules(Path(__file__).parent / "baseline")
     REBOOT_DIR.mkdir(mode=0o700)
     peer = start_peer(fixture, REBOOT_DIR / "peer", fresh=True)
@@ -704,6 +707,8 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
               command(RPM, "-q", "libsecret.x86_64").stdout, flush=True)
         check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == new_release,
               "Native RPM upgrade did not install the candidate")
+        check(command(RPM, "-q", "--qf", "%{ARCH}", "agy-box-cli").stdout == "x86_64",
+              "Native RPM upgrade did not replace the historical architecture")
         command(RPM, "-V", "agy-box-cli")
         # From this point audit only the corrected package. The old domain
         # mismatch is already independently documented by the P17 audit.

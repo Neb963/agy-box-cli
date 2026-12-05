@@ -328,6 +328,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
         check(old_release == b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43",
               "Wrong exact previous P17 acceptance RPM")
+        check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == b"noarch",
+              "Installer upgrade baseline architecture differs")
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
         drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
@@ -341,6 +343,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         print("PASS: actual installer update from exact previous P17 RPM with preserved incomplete box and setup", flush=True)
 
     command("/usr/bin/rpm", "-V", "agy-box-cli")
+    check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == b"x86_64",
+          "Installer did not install a single native candidate RPM")
     library = command("/usr/bin/rpm", "-q", "--qf", "%{VERSION}", "libsecret.x86_64").decode().strip()
     check(tuple(int(part) for part in library.split(".")) >= (0, 21, 8, 2),
           "Installer retained the pre-fix native credential library")

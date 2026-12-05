@@ -1,6 +1,7 @@
 """Verify fixed native clipboard policy without reading real clipboard data."""
 
 from pathlib import Path
+import fcntl
 import tempfile
 import os
 import unittest
@@ -34,35 +35,43 @@ class ClipboardTests(unittest.TestCase):
                 ("to-system", self.nested, self.parent)):
             def native(args, endpoint, temporary, **kwargs):
                 self.assertEqual(temporary, self.pair[2])
-                if args[0] == clipboard.PASTE:
+                if args[0] in (clipboard.PASTE, "read"):
                     self.assertEqual(endpoint, source)
-                    self.assertEqual(args, [clipboard.PASTE, "--type", "text", "--no-newline"])
+                    self.assertEqual(args, ["read"] if source == self.parent else
+                                     [clipboard.PASTE, "--type", "text", "--no-newline"])
                     os.write(kwargs["target"], sample)
                 else:
                     self.assertEqual(endpoint, target)
-                    self.assertEqual(args, [clipboard.COPY, "--type", "text/plain;charset=utf-8"])
+                    self.assertEqual(args, ["write"] if target == self.parent else
+                                     [clipboard.COPY, "--type", "text/plain;charset=utf-8"])
+                    seals = fcntl.fcntl(kwargs["source"], fcntl.F_GET_SEALS)
+                    self.assertTrue(seals & fcntl.F_SEAL_WRITE)
                     self.assertEqual(os.read(kwargs["source"], 4096), sample)
                 return True
             with patch.object(clipboard, "endpoints", return_value=self.pair), \
-                 patch.object(clipboard, "_run", side_effect=native) as run:
+                 patch.object(clipboard, "_run", side_effect=native) as run, \
+                 patch.object(clipboard, "_run_host", side_effect=lambda action, ep, tmp, **kw: native([action], ep, tmp, **kw)) as host:
                 clipboard.transfer(direction, {})
-                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(host.call_count, 1)
 
     def test_empty_failed_oversized_and_changed_source_never_replace_target(self):
         for result, size, changed in ((False, 1, False), (True, 0, False),
                                       (True, clipboard.LIMIT + 1, False), (True, 1, True)):
-            def read(args, endpoint, temporary, **kwargs):
-                self.assertEqual(args[0], clipboard.PASTE)
+            def read(action, endpoint, temporary, **kwargs):
+                self.assertEqual(action, "read")
                 os.ftruncate(kwargs["target"], size)
                 return result
             second = (self.parent, clipboard.Endpoint(self.nested.path, 1, 9, 5),
                       self.pair[2]) if changed else self.pair
             with self.subTest(result=result, size=size, changed=changed), \
                  patch.object(clipboard, "endpoints", side_effect=[self.pair, second]), \
-                 patch.object(clipboard, "_run", side_effect=read) as run:
+                 patch.object(clipboard, "_run_host", side_effect=read) as host, \
+                 patch.object(clipboard, "_run") as run:
                 with self.assertRaises(StateError):
                     clipboard.transfer("from-system", {})
-                self.assertEqual(run.call_count, 1)
+                self.assertEqual(host.call_count, 1)
+                run.assert_not_called()
 
     def test_nonservice_refused_and_environment_scrubbed(self):
         with patch.object(clipboard.os, "getuid", return_value=1000), \

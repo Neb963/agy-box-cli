@@ -4,10 +4,15 @@ Version:        0.1.0
 Release:        5.%{commit}%{?dist}
 Summary:        Native Antigravity CLI identity manager
 # Owner has not granted a software license. This is a development RPM only.
-License:        LicenseRef-NOASSERTION
+License:        LicenseRef-NOASSERTION AND MIT
 URL:            https://github.com/Neb963/agy-box-cli
 Source0:        %{name}-%{version}.tar.gz
-BuildArch:      noarch
+ExclusiveArch:  x86_64
+BuildRequires:  gcc
+BuildRequires:  redhat-rpm-config
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-scanner)
+BuildRequires:  pkgconfig(wayland-protocols)
 BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.11
@@ -65,7 +70,14 @@ Release qualification is required before workstation installation.
 %autosetup
 
 %build
-# Standard-library Python; no external build or runtime Python packages.
+# Build against Fedora's native Wayland client library and official XML.
+protocol=/usr/share/wayland-protocols/staging/ext-data-control/ext-data-control-v1.xml
+wayland-scanner client-header "$protocol" ext-data-control-v1-client-protocol.h
+wayland-scanner private-code "$protocol" ext-data-control-v1-protocol.c
+%{__cc} %{optflags} -std=c17 -Wall -Wextra -Werror -I. $(pkg-config --cflags wayland-client) \
+    -o host-clipboard native/host-clipboard.c ext-data-control-v1-protocol.c \
+    %{build_ldflags} $(pkg-config --libs wayland-client)
+%{__python3} -c 'import sys, xml.etree.ElementTree as ET; print(ET.parse(sys.argv[1]).getroot().findtext("copyright").strip())' "$protocol" > WAYLAND-PROTOCOL-LICENSE
 
 %install
 install -d %{buildroot}%{_bindir} %{buildroot}%{python3_sitelib}/agy_box_cli
@@ -73,6 +85,7 @@ install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
 install -D -m 0755 bin/agy-box-cli-launch %{buildroot}%{_libexecdir}/agy-box-cli-launch
 install -D -m 0755 bin/chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium
 ln -s chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium-browser
+install -m 0755 host-clipboard %{buildroot}%{_libexecdir}/agy-box-cli/host-clipboard
 install -m 0644 packaging/weston.ini packaging/clipboard-from-system.png packaging/clipboard-to-system.png %{buildroot}%{_libexecdir}/agy-box-cli/
 install -D -m 0644 packaging/agy-box-cli.1 %{buildroot}%{_mandir}/man1/agy-box-cli.1
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
@@ -112,6 +125,7 @@ fi
 
 %files
 %doc README.md
+%license WAYLAND-PROTOCOL-LICENSE
 %{_datadir}/selinux/packages/targeted/agy_box_cli.cil
 %{_bindir}/agy-box-cli
 %{_libexecdir}/agy-box-cli-launch

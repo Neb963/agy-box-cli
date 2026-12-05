@@ -41,7 +41,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     test "$(uname -m)" = x86_64
     test ! -S /var/run/docker.sock
     start=$SECONDS
-    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install rpm-build python3-devel systemd-rpm-macros
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install rpm-build python3-devel systemd-rpm-macros gcc redhat-rpm-config wayland-devel wayland-protocols-devel pkgconf-pkg-config
     echo "userspace_build_dependencies_seconds=$((SECONDS-start))"
     python3 --version
     rpm -q rpm-build python3-devel systemd-rpm-macros
@@ -52,7 +52,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     start=$SECONDS
     rpmbuild -bb --define "_topdir /tmp/rpmbuild" --define "commit $COMMIT_SHA" "$src/packaging/agy-box-cli.spec"
     echo "rpm_build_seconds=$((SECONDS-start))"
-    set -- /tmp/rpmbuild/RPMS/noarch/agy-box-cli-*.rpm
+    set -- /tmp/rpmbuild/RPMS/x86_64/agy-box-cli-0.1.0-5."$COMMIT_SHA".fc43.x86_64.rpm
     test "$#" = 1 && test -f "$1"
     install -m 0644 "$1" /output/agy-box-cli.rpm
     (cd /output && sha256sum agy-box-cli.rpm > agy-box-cli.rpm.sha256)

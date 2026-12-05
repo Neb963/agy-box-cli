@@ -66,10 +66,12 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(plan(None, "install"), "install")
                 self.assertEqual(plan("0.1.0|2." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|3." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
-                self.assertEqual(plan("0.1.0|" + release + "|noarch", "install"), "same")
+                self.assertEqual(plan("0.1.0|" + release + "|x86_64", "install"), "same")
                 self.assertEqual(plan("0.1.0|4." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 for installed in ("0.1.0|6." + "b"*40 + ".fc43|noarch",
-                                  "0.1.0|5." + "b"*40 + ".fc43|noarch"):
+                                  "0.1.0|5." + "b"*40 + ".fc43|noarch",
+                                  "0.1.0|" + release + "|noarch",
+                                  "0.1.0|6." + "b"*40 + ".fc43|x86_64"):
                     with self.assertRaises(refused):
                         plan(installed, "update")
                 (root / "agy-box-cli.rpm").write_bytes(data + b"changed")

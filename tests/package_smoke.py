@@ -55,6 +55,21 @@ def main():
         print("Installed native libsecret:", version, flush=True)
         print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
     if release_number == "5":
+        arch = subprocess.check_output(
+            ["/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli"], text=True)
+        require(arch == "x86_64", "Candidate does not contain its native host client")
+        helper = Path("/usr/libexec/agy-box-cli/host-clipboard")
+        info = helper.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+                and stat.S_IMODE(info.st_mode) == 0o755, "Unsafe native host client")
+        with helper.open("rb") as stream:
+            header = stream.read(20)
+        require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00",
+                "Host client is not native x86_64 ELF")
+        denied = subprocess.run([str(helper), "read", "3"], user=65534, group=65534,
+                                extra_groups=[], capture_output=True, timeout=5)
+        require(denied.returncode == 3 and not denied.stdout,
+                "Host client accepted a process outside the display service")
         for path in ("/usr/libexec/agy-box-cli/weston.ini",
                      "/usr/libexec/agy-box-cli/clipboard-from-system.png",
                      "/usr/libexec/agy-box-cli/clipboard-to-system.png"):

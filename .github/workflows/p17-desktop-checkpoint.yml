@@ -6,6 +6,7 @@ on:
       - agy_box_cli/display.py
       - agy_box_cli/desktop.py
       - agy_box_cli/clipboard.py
+      - native/host-clipboard.c
       - agy_box_cli/authorization.py
       - packaging/weston.ini
       - packaging/agy-box-cli.spec

@@ -176,7 +176,8 @@ def mount_properties(box, *, rootless=False):
     return ("--property=BindPaths=" + " ".join(binds),
             "--property=BindReadOnlyPaths=" + " ".join(readonly),
             "--property=InaccessiblePaths=-/var/lib/sss/pipes -/var/spool -/var/lib/docker "
-            "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd",
+            "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd "
+            "-/usr/libexec/agy-box-cli/host-clipboard",
             "--property=PrivateMounts=yes", "--property=PrivateIPC=yes",
             "--property=ProtectProc=invisible", "--property=ProtectSystem=full",
             "--property=ProtectKernelModules=yes",

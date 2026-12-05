@@ -73,7 +73,11 @@ int main(void)
             unsigned a,b;
             if (sscanf(line,"key %u %u",&a,&b)==2 && b<=1) key(a,b);
             else if (sscanf(line,"tap %u",&a)==1) tap(a);
-            else if (sscanf(line,"click %u %u",&a,&b)==2) {
+            else if (sscanf(line,"move %u %u",&a,&b)==2) {
+                wl_proxy_marshal_flags(input,9,NULL,4,0,
+                    wl_fixed_from_int(a),wl_fixed_from_int(b));
+                sync_display();
+            } else if (sscanf(line,"click %u %u",&a,&b)==2) {
                 wl_proxy_marshal_flags(input,9,NULL,4,0,
                     wl_fixed_from_int(a),wl_fixed_from_int(b));
                 sync_display();

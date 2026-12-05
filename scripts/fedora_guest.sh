@@ -268,6 +268,16 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at btrfs-progs
   if [[ $3 == upgrade ]]; then
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install gnome-keyring-pam nodejs npm python3-pip gcc make policycoreutils
+    # The historical manager is the exact P16 RPM, but its stock libsecret
+    # has the upstream GnuTLS DH defect. Test live manager migration on a
+    # corrected native credential library, not a known defective client.
+    # Fresh setup/package suites still require the candidate to resolve the
+    # corrected version from the pinned stock Fedora image.
+    echo "Historical baseline credential library before fixture preparation:"
+    rpm -q libsecret.x86_64
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 upgrade libsecret.x86_64
+    rpm -q libsecret.x86_64
+    python3 -c 'import subprocess; v = subprocess.check_output(["rpm", "-q", "--qf", "%{VERSION}", "libsecret.x86_64"], text=True); assert tuple(map(int, v.split("."))) >= (0, 21, 8, 2)'
   fi
   if [[ $3 == coexistence ]]; then
     printf "%s  %s\n" 7cfdabafc557f155d4488703e242e53f74b91d9dbaacc9296c2cc2be5447bba0 /home/fedora/agy-box-cli-ci/mullvad.rpm | sha256sum --check

@@ -1,6 +1,7 @@
 """Verify fixed native clipboard policy without reading real clipboard data."""
 
 from pathlib import Path
+import tempfile
 import os
 import unittest
 from unittest.mock import patch
@@ -73,6 +74,28 @@ class ClipboardTests(unittest.TestCase):
             self.assertEqual(env["WAYLAND_DISPLAY"], self.nested.path)
             self.assertNotIn("WAYLAND_SOCKET", env)
             self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/nonexistent")
+
+    def test_fixed_volatile_result_never_contains_payload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            clipboard._result(temporary, "from-system", "START")
+            path = Path(temporary) / clipboard.RESULT
+            self.assertEqual(path.read_bytes(), b"from-system START\n")
+            clipboard._result(temporary, "to-system", "TARGET_REFUSED")
+            self.assertEqual(path.read_bytes(), b"to-system TARGET_REFUSED\n")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(ValueError):
+                clipboard._result(temporary, "from-system", "arbitrary private text")
+            self.assertEqual(path.read_bytes(), b"to-system TARGET_REFUSED\n")
+
+    def test_panel_derives_verified_endpoint_not_inherited_display(self):
+        with patch.object(clipboard, "panel_runtime", return_value=(
+                "0123456789abcdef", "/system.slice/managed.service", self.pair[2])), \
+             patch.object(clipboard, "_endpoint", return_value=self.nested) as endpoint:
+            self.assertEqual(clipboard.panel_context({"WAYLAND_DISPLAY": "untrusted",
+                                                     "WAYLAND_SOCKET": "9"}),
+                             (self.nested, self.pair[2]))
+            endpoint.assert_called_once_with(display.path("0123456789abcdef") + "/" + display.SOCKET,
+                                             os.getuid(), service="/system.slice/managed.service")
 
     def test_previous_default_compositor_not_reused(self):
         with patch.object(display.Path, "read_bytes", return_value=b"/usr/bin/weston\0--no-config\0"):

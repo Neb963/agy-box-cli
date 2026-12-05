@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from agy_box_cli import activation, credentials, desktop, display, execution, management, runtime
+from agy_box_cli import activation, clipboard, credentials, desktop, display, execution, management, runtime
 from agy_box_cli.config import SUBID_COUNT
 
 PORT = 16661
@@ -363,7 +363,14 @@ def display_children(box, user):
             continue
         try:
             if (proc / "cgroup").read_text().strip() == "0::" + group:
-                children.add(Path(os.readlink(proc / "exe")).name)
+                executable = Path(os.readlink(proc / "exe")).name
+                children.add(executable)
+                if executable == "weston-desktop-shell":
+                    env = dict(item.split(b"=", 1) for item in
+                               (proc / "environ").read_bytes().split(b"\0") if b"=" in item)
+                    check(env.get(b"AGY_BOX_ID") == box.id.encode()
+                          and env.get(b"WESTON_CONFIG_FILE") == display.WESTON_CONFIG.encode(),
+                          "Native panel did not inherit exact managed service/config identity")
         except OSError:
             continue
     check("weston-desktop-shell" in children, "Native managed Weston panel absent")
@@ -386,24 +393,35 @@ def display_children(box, user):
 
 
 def focus_panel(box, user, who):
-    # Test-only KWin scripting on the trusted operator's private bus:
-    # focus the exact outer Weston window, never an arbitrary client.
-    # Actual fullscreen is requested through Weston's native binding;
-    # forcing fullscreen in KWin would retain Weston's client-side frame.
+    # Test-only KWin scripting on the trusted operator's private bus.
+    # Return actual native window geometry and focus, not a guessed
+    # position. Use a unique marker so a stale script cannot pass.
     pid = display_children(box, user)
     root = Path(who["env"]["XDG_RUNTIME_DIR"])
-    script = root / "agy-ci-clipboard.js"
+    nonce = str(time.monotonic_ns())
+    marker = "AGY_CI_PANEL_" + nonce
+    script = root / ("agy-ci-clipboard-" + nonce + ".js")
     script.write_text(
         "const w = workspace.windowList().find(w => w.pid == " + str(pid) + ");\n"
         "if (!w) throw Error('native Weston window not found');\n"
-        "workspace.activeWindow = w;\n")
+        "workspace.activeWindow = w;\n"
+        "console.warn('" + marker + " ' + [w.x,w.y,w.width,w.height,"
+        "Number(w.active),Number(w.fullScreen)].join(' '));\n")
     os.chown(script, user.pw_uid, user.pw_gid)
     script.chmod(0o600)
     def bus(*args):
         return subprocess.run(["busctl", "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"],
                                "--no-pager", "call", "org.kde.KWin", *args],
                               capture_output=True, timeout=15, **who)
-    name = "agy-ci-clipboard-" + box.id
+    name = "agy-ci-clipboard-" + box.id + "-" + nonce
+    log = root / "kwin-ci.log"
+    offset = log.stat().st_size
+    def geometry():
+        with log.open("rb") as stream:
+            stream.seek(offset)
+            text = stream.read(1024 * 1024).decode(errors="replace")
+        match = re.search(re.escape(marker) + r" (-?\d+(?:\.\d+)?(?: -?\d+(?:\.\d+)?){5})", text)
+        return tuple(float(value) for value in match[1].split()) if match else None
     try:
         load = bus("/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), name)
         check(load.returncode == 0 and re.fullmatch(rb"i [0-9]+\n", load.stdout),
@@ -411,18 +429,46 @@ def focus_panel(box, user, who):
         ident = load.stdout.split()[1].decode()
         result = bus("/Scripting/Script" + ident, "org.kde.kwin.Script", "run")
         check(result.returncode == 0, "Native KWin test script failed")
-        time.sleep(1)
+        g = wait_for(geometry, "KWin did not report actual Weston window geometry", 8)
+        check(g[2] > 0 and g[3] > 0 and g[4] == 1, "Managed Weston window not focused")
+        return g
     finally:
         bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
         script.unlink(missing_ok=True)
 
 
-def toggle_native_fullscreen(who):
-    # Weston 14's Wayland backend owns this binding. KWin's virtual test
-    # session disables global shortcuts; Ctrl+Alt+F reaches the nested
-    # compositor, removes/recreates its frame, and requests fullscreen.
-    send_input(who, "key 29 1\nkey 56 1\ntap 33\nkey 56 0\nkey 29 0\n")
-    time.sleep(1)
+def native_fullscreen(box, user, who, *, enabled):
+    g = focus_panel(box, user, who)
+    if bool(g[5]) != enabled:
+        # Weston backend requires an entered pointer/output. Move the
+        # actual parent seat into the intended outer window before sending
+        # its native Ctrl+Alt+F binding; KWin activation alone is not enough.
+        x = max(1, min(1438, int(g[0] + g[2] / 2)))
+        y = max(1, min(998, int(g[1] + g[3] / 2)))
+        send_input(who, f"move {x} {y}\nkey 29 1\nkey 56 1\ntap 33\nkey 56 0\nkey 29 0\n")
+        time.sleep(1)
+        g = focus_panel(box, user, who)
+    check(bool(g[5]) == enabled, "Native Weston fullscreen binding did not change actual window state")
+    if enabled:
+        check(g[:4] == (0, 0, 1440, 1000), "Native Weston fullscreen geometry differs")
+        print("PASS: native fullscreen state and actual window geometry verified", flush=True)
+
+
+def click_transfer(box, who, direction, x):
+    status = Path("/run") / display.clipboard_directory(box.id) / clipboard.RESULT
+    status.unlink(missing_ok=True)
+    send_input(who, f"click {x} 15\n")
+    def finished():
+        try:
+            result = status.read_text().strip()
+        except FileNotFoundError:
+            return None
+        return result if result in {direction + " " + value for value in clipboard.RESULTS
+                                    if value != "START"} else None
+    result = wait_for(finished, "Actual panel click did not complete managed clipboard action " + direction, 25)
+    check(result == direction + " OK", "Native clipboard action result: " + result)
+    check(stat.S_IMODE(status.stat().st_mode) == 0o600, "Clipboard result not private")
+    print("PASS: real panel activation and native action", result, flush=True)
 
 
 def cross_clipboard(a, b, sa, sb, user, who):
@@ -455,22 +501,24 @@ assert data == {sample.encode()!r}, 'Native clipboard text differs'
         source.stdin.write(host_sample.encode())
         source.stdin.close()
         time.sleep(0.7)
-        focus_panel(a, user, who)
-        toggle_native_fullscreen(who)
+        result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
+                                capture_output=True, timeout=10, **who)
+        check(source.poll() is None and result.returncode == 0
+              and result.stdout == host_sample.encode(), "Native KWin source selection fixture failed")
+        print("PASS: actual host KWin selection contains exact synthetic source text", flush=True)
+        native_fullscreen(a, user, who, enabled=True)
         fullscreen = True
         # Native desktop-shell panel is 32px tall, first button width
         # 37px, second 32px. Coordinates refer to the real full-screen
         # outer surface, not the inner box application's geometry.
-        send_input(who, "click 18 15\n")
-        time.sleep(1)
+        click_transfer(a, who, "from-system", 18)
         check_selection(sa, host_sample)
         focus_panel(b, user, who)
         check_selection(sb, other_sample)
         focus_panel(a, user, who)
         set_selection(sa, box_sample)
         focus_panel(a, user, who)
-        send_input(who, "click 53 15\n")
-        time.sleep(1)
+        click_transfer(a, who, "to-system", 53)
         result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
                                 capture_output=True, timeout=10, **who)
         check(result.returncode == 0 and result.stdout == box_sample.encode(),
@@ -491,8 +539,7 @@ assert result.returncode == 3 and not result.stdout
     finally:
         terminate(source)
         if fullscreen:
-            focus_panel(a, user, who)
-            toggle_native_fullscreen(who)
+            native_fullscreen(a, user, who, enabled=False)
 
 
 SERVER = r"""

@@ -693,8 +693,9 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         check(lifecycle.uninstall_state() is None, "Baseline already retiring")
         host_guard.verify()
         # Real dependency-resolving native upgrade; no downgrade, --force,
-        # skipped dependency checks or fake uninstall hook. The old RPM may
-        # have retained Fedora's pre-fix libsecret.
+        # skipped dependency checks or fake uninstall hook. The fixture
+        # uses the corrected Fedora credential library while retaining the
+        # exact historical manager RPM and all native live workload checks.
         print("Live upgrade credential library before:", command(RPM, "-q", "libsecret.x86_64").stdout,
               flush=True)
         command("/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", "--setopt=timeout=30",

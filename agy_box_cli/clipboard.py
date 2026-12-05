@@ -26,6 +26,16 @@ PASTE = "/usr/bin/wl-paste"
 COPY = "/usr/bin/wl-copy"
 DIALOG = "/usr/bin/kdialog"
 DIRECTIONS = ("from-system", "to-system")
+RESULT = "transfer.result"
+RESULTS = frozenset(("START", "CONTEXT_REFUSED", "SOURCE_REFUSED",
+                     "EMPTY_OR_LIMIT", "DISPLAY_CHANGED", "TARGET_REFUSED",
+                     "NATIVE_ERROR", "OK"))
+
+
+class ClipboardError(StateError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -62,7 +72,7 @@ def _endpoint(path, uid, *, parent=False, service=None):
     return Endpoint(path, info.st_dev, info.st_ino, pid)
 
 
-def panel_context(env):
+def panel_runtime(env):
     uid = os.getuid()
     if uid <= 0 or os.geteuid() != uid:
         raise StateError("Clipboard transfer requires the ordinary display operator")
@@ -70,17 +80,36 @@ def panel_context(env):
     service = "/system.slice/" + display.unit(box_id)
     if _group(os.getpid()) != service:
         raise StateError("Use the clipboard buttons in the box display")
-    runtime = f"/run/user/{uid}"
-    nested_path = display.path(box_id) + "/" + display.SOCKET
-    if (env.get("XDG_RUNTIME_DIR") != runtime
-            or env.get("WAYLAND_DISPLAY") != nested_path):
-        raise StateError("Clipboard display environment changed; reopen the box")
-    nested = _endpoint(nested_path, uid, service=service)
     temporary = "/run/" + display.clipboard_directory(box_id)
     info = Path(temporary).lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
         raise StateError("Clipboard private runtime unavailable; reopen the box")
+    return box_id, service, temporary
+
+
+def panel_context(env):
+    box_id, service, temporary = panel_runtime(env)
+    # Derive the exact nested endpoint from the verified service, not the
+    # shell's inherited WAYLAND_DISPLAY or privileged WAYLAND_SOCKET.
+    # Both native clients always receive explicitly reconstructed environments.
+    nested = _endpoint(display.path(box_id) + "/" + display.SOCKET,
+                       os.getuid(), service=service)
     return nested, temporary
+
+
+def _result(temporary, direction, result):
+    # A single fixed outcome, in the private volatile runtime directory,
+    # written only while holding the transfer lock. No payload, native
+    # stderr, size, timing history or arbitrary exception text is recorded.
+    if direction not in DIRECTIONS or result not in RESULTS:
+        raise ValueError("Invalid clipboard result")
+    path = temporary + "/" + RESULT
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+                 | os.O_CLOEXEC, 0o600)
+    try:
+        os.write(fd, (direction + " " + result + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
 
 
 def endpoints(env):
@@ -139,15 +168,15 @@ def transfer(direction, env):
     fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC)
     try:
         if not _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd):
-            raise StateError("No readable text in the source clipboard")
+            raise ClipboardError("SOURCE_REFUSED", "No readable text in the source clipboard")
         size = os.fstat(fd).st_size
         if not 0 < size <= LIMIT:
-            raise StateError("Copy nonempty text up to 4 MiB")
+            raise ClipboardError("EMPTY_OR_LIMIT", "Copy nonempty text up to 4 MiB")
         if endpoints(env) != pair:
-            raise StateError("Desktop changed; reopen the box")
+            raise ClipboardError("DISPLAY_CHANGED", "Desktop changed; reopen the box")
         os.lseek(fd, 0, os.SEEK_SET)
         if not _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd):
-            raise StateError("Clipboard destination refused the text; retry")
+            raise ClipboardError("TARGET_REFUSED", "Clipboard destination refused the text; retry")
     finally:
         os.close(fd)
 
@@ -156,8 +185,9 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in DIRECTIONS:
         return 3
     env = os.environ
+    direction = sys.argv[1]
     try:
-        nested, temporary = panel_context(env)
+        _, _, temporary = panel_runtime(env)
     except (StateError, ConfigError, ValueError, OSError):
         return 3
     # Bounded native writers, including wl-paste's subprocess and wl-copy's
@@ -166,6 +196,8 @@ def main():
     # and native memory-backed files disappear with the service.
     os.umask(0o077)
     lock = None
+    locked = False
+    nested = None
     try:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT + 1, LIMIT + 1))
@@ -175,15 +207,28 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise StateError("Clipboard transfer already running; retry") from None
-        transfer(sys.argv[1], env)
+        locked = True
+        _result(temporary, direction, "START")
+        nested, _ = panel_context(env)
+        transfer(direction, env)
+        _result(temporary, direction, "OK")
         return 0
     except (StateError, ConfigError, ValueError, OSError, subprocess.SubprocessError) as error:
         # Fixed messages only; never disclose clipboard bytes/native stderr.
+        if locked:
+            result = (error.code if isinstance(error, ClipboardError) else
+                      "CONTEXT_REFUSED" if nested is None else "NATIVE_ERROR")
+            try:
+                _result(temporary, direction, result)
+            except OSError:
+                pass
         message = str(error) if isinstance(error, StateError) else "Clipboard unavailable; reopen the box and retry"
         try:
+            if nested is None:
+                nested, _ = panel_context(env)
             _run([DIALOG, "--title", "AGY box clipboard", "--error", message],
                  nested, temporary, timeout=45)
-        except (OSError, subprocess.SubprocessError):
+        except (StateError, ConfigError, ValueError, OSError, subprocess.SubprocessError):
             pass
         return 3
     finally:

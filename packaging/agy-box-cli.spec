@@ -1,7 +1,7 @@
 %{!?commit:%global commit local}
 Name:           agy-box-cli
 Version:        0.1.0
-Release:        4.%{commit}%{?dist}
+Release:        5.%{commit}%{?dist}
 Summary:        Native Antigravity CLI identity manager
 # Owner has not granted a software license. This is a development RPM only.
 License:        LicenseRef-NOASSERTION
@@ -43,6 +43,8 @@ Requires:       make
 Requires:       gnome-keyring-pam
 Requires:       weston
 Requires:       wayland-utils
+Requires:       wl-clipboard
+Requires:       kdialog
 Requires:       konsole
 Requires:       chromium
 Requires:       gh
@@ -71,6 +73,7 @@ install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
 install -D -m 0755 bin/agy-box-cli-launch %{buildroot}%{_libexecdir}/agy-box-cli-launch
 install -D -m 0755 bin/chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium
 ln -s chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium-browser
+install -m 0644 packaging/weston.ini packaging/clipboard-from-system.png packaging/clipboard-to-system.png %{buildroot}%{_libexecdir}/agy-box-cli/
 install -D -m 0644 packaging/agy-box-cli.1 %{buildroot}%{_mandir}/man1/agy-box-cli.1
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes

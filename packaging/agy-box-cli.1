@@ -124,6 +124,13 @@ The manager does not capture authorization URLs, automate login, or set a
 keyring password. Never use a host browser as a fallback.
 .PP
 The terminal and browser share the per-box nested Wayland clipboard.
+The managed display does not start a default Weston terminal or on-screen keyboard.
+Copy text normally, click the down-arrow clipboard icon in the selected box
+window to import KDE's clipboard, or the up-arrow icon to export that box's
+clipboard to KDE, then paste normally at the destination.
+The actions transfer only nonempty text up to 4 MiB in the selected direction;
+a failed source read does not replace the destination.
+No background synchronization or other-box transfer occurs.
 The desktop window is isolated from other boxes and the parent compositor.
 For a local preview open http://localhost:PORT in the box browser.
 An offline isolated terminal remains available if a display is unavailable.

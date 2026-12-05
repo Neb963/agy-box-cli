@@ -13,6 +13,7 @@ import re
 import runpy
 import signal
 import socket
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -351,6 +352,133 @@ assert value == {sample!r}, 'Native clipboard transfer failed'
     print("PASS: native clipboard from operator-side nested display to box client", flush=True)
 
 
+def display_children(box, user):
+    info = display._info(box, user)
+    pid = int(info["MainPID"])
+    check(pid > 0 and display._configured(pid), "Unmanaged default Weston configuration")
+    group = "/system.slice/" + display.unit(box.id)
+    children = set()
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if (proc / "cgroup").read_text().strip() == "0::" + group:
+                children.add(Path(os.readlink(proc / "exe")).name)
+        except OSError:
+            continue
+    check("weston-desktop-shell" in children, "Native managed Weston panel absent")
+    check(not {"weston-keyboard", "weston-terminal"} & children,
+          "Default on-screen keyboard or unmanaged terminal started")
+    terminal = Path(f"/proc/{pid}/root/usr/bin/weston-terminal")
+    if Path("/usr/bin/weston-terminal").is_file():
+        check(not os.path.samefile(terminal, "/usr/bin/weston-terminal"),
+              "Default host terminal executable was not masked")
+    scratch = Path("/run") / display.clipboard_directory(box.id)
+    info = scratch.lstat()
+    check(info.st_uid == user.pw_uid and stat.S_IMODE(info.st_mode) == 0o700,
+          "Clipboard scratch storage not private")
+    return pid
+
+
+def focus_panel(box, user, who, *, fullscreen):
+    # Test-only KWin scripting, on the trusted operator's private session
+    # bus. Put the native outer Weston window at a deterministic position
+    # (full screen) so the fixture clicks the real panel widgets, not a
+    # direct call of the helper or a mock of the clipboard protocol.
+    pid = display_children(box, user)
+    root = Path(who["env"]["XDG_RUNTIME_DIR"])
+    script = root / "agy-ci-clipboard.js"
+    script.write_text(
+        "const w = workspace.windowList().find(w => w.pid == " + str(pid) + ");\n"
+        "if (!w) throw Error('native Weston window not found');\n"
+        "workspace.activeWindow = w;\nw.fullScreen = " + ("true" if fullscreen else "false") + ";\n")
+    os.chown(script, user.pw_uid, user.pw_gid)
+    script.chmod(0o600)
+    def bus(*args):
+        return subprocess.run(["busctl", "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"],
+                               "--no-pager", "call", "org.kde.KWin", *args],
+                              capture_output=True, timeout=15, **who)
+    name = "agy-ci-clipboard-" + box.id
+    try:
+        load = bus("/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), name)
+        check(load.returncode == 0 and re.fullmatch(rb"i [0-9]+\n", load.stdout),
+              "Native KWin test window control unavailable")
+        ident = load.stdout.split()[1].decode()
+        result = bus("/Scripting/Script" + ident, "org.kde.kwin.Script", "run")
+        check(result.returncode == 0, "Native KWin test script failed")
+        time.sleep(1)
+    finally:
+        bus("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
+        script.unlink(missing_ok=True)
+
+
+def cross_clipboard(a, b, sa, sb, user, who):
+    # Both displays are live. The actual operator clicks the packaged
+    # Weston's two clipboard controls, via authorized disposable test input.
+    # No clipboard bytes traverse Python production code or a host socket
+    # made visible to the box.
+    host_sample = "system → box\nsynthetic clipboard text\n"
+    box_sample = "box → system\nsynthetic return text\n"
+    other_sample = "other box remains private"
+    def set_selection(session, sample):
+        session.run(f"""
+import subprocess
+subprocess.run(['/usr/bin/wl-copy','--type','text/plain;charset=utf-8'],
+               input={sample.encode()!r},check=True,timeout=10)
+""")
+    def check_selection(session, sample):
+        session.run(f"""
+import subprocess
+data = subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newline'],timeout=10)
+assert data == {sample.encode()!r}, 'Native clipboard text differs'
+""")
+    set_selection(sb, other_sample)
+    focus_panel(a, user, who, fullscreen=True)
+    source = subprocess.Popen(["/usr/bin/wl-copy", "--foreground", "--type",
+                               "text/plain;charset=utf-8"], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **who)
+    try:
+        source.stdin.write(host_sample.encode())
+        source.stdin.close()
+        time.sleep(0.7)
+        focus_panel(a, user, who, fullscreen=True)
+        # Native desktop-shell panel is 32px tall, first button width
+        # 37px, second 32px. Coordinates refer to the real full-screen
+        # outer surface, not the inner box application's geometry.
+        send_input(who, "click 18 15\n")
+        time.sleep(1)
+        check_selection(sa, host_sample)
+        focus_panel(b, user, who, fullscreen=True)
+        check_selection(sb, other_sample)
+        focus_panel(b, user, who, fullscreen=False)
+        focus_panel(a, user, who, fullscreen=True)
+        set_selection(sa, box_sample)
+        focus_panel(a, user, who, fullscreen=True)
+        send_input(who, "click 53 15\n")
+        time.sleep(1)
+        result = subprocess.run(["/usr/bin/wl-paste", "--type", "text", "--no-newline"],
+                                capture_output=True, timeout=10, **who)
+        check(result.returncode == 0 and result.stdout == box_sample.encode(),
+              "Actual box-to-system panel transfer failed")
+        focus_panel(b, user, who, fullscreen=True)
+        check_selection(sb, other_sample)
+        focus_panel(b, user, who, fullscreen=False)
+        # An application running under the box UID cannot invoke the bridge
+        # or read the operator's private scratch directory, even with its ID.
+        sa.run(f"""
+import os, subprocess
+from pathlib import Path
+assert not Path('/run/{display.clipboard_directory(a.id)}').exists()
+result = subprocess.run(['/usr/bin/python3','-I','-m','agy_box_cli.clipboard','to-system'],
+                        env=dict(os.environ,AGY_BOX_ID={a.id!r}),capture_output=True,timeout=8)
+assert result.returncode == 3 and not result.stdout
+""")
+        print("PASS: actual panel clicks transfer multiline UTF-8 both ways; second box unchanged; box helper invocation refused", flush=True)
+    finally:
+        terminate(source)
+        focus_panel(a, user, who, fullscreen=False)
+
+
 SERVER = r"""
 import http.server, os
 from pathlib import Path
@@ -561,11 +689,15 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
         verify_nested_permissions(sb)
         native_clipboard(sb,b,who)
+        cross_clipboard(a,b,sa,sb,user,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sb,b,"set",user.pw_uid)
         finish_browser(b,password,who,"set")
         verify_browser_exit(b, directory, fixture.EXIT_B, before)
         check(native_sandbox(a) and native_sandbox(b), "Concurrent native browsers not isolated")
+        display_children(a, user)
+        display_children(b, user)
+        print("PASS: real browser text input and native GCR prompts without default on-screen keyboard or unmanaged terminal", flush=True)
         with socket.socket() as host:
             host.settimeout(1)
             check(host.connect_ex(("127.0.0.1",PORT)) != 0, "Box preview exposed host port")
@@ -586,6 +718,8 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
               "Native encrypted cookies missing after stop")
         check(not Path(display.path(a.id)).exists() and not Path(display.path(b.id)).exists(),
               "Owned display resource leaked after stop")
+        check(all(not (Path("/run") / display.clipboard_directory(box.id)).exists() for box in (a, b)),
+              "Clipboard private runtime leaked after stop")
         # Real compositor restart through the native Plasma wrapper. The
         # wrapper keeps its listener and pathname inode; the actual KWin
         # child must change so stale display identity is not reused.

@@ -35,6 +35,14 @@ def render(box_id, name, color):
     # Dark tint with a light foreground, retaining a distinct per-box accent.
     background = ",".join(str(12 + component // 8) for component in rgb)
     accent = ",".join(str(component) for component in rgb)
+    # ANSI black and dark blue must remain legible on every tinted background.
+    # The operator's selected color identifies the tab/icon/background, not
+    # a low-contrast foreground chosen by an application.
+    colors = ("164,174,187", "244,121,131", "139,210,149", "236,202,119",
+              "132,183,255", "216,159,237", "122,211,219", "236,239,244")
+    palette = "".join(f"[Color{i}{suffix}]\nColor={value}\n"
+                      for i, value in enumerate(colors) for suffix in ("", "Intense", "Faint"))
+    title = name.replace("%", "%%")
     return {
         "applications/" + stem + ".desktop": (
             marker + "[Desktop Entry]\nType=Application\n"
@@ -47,10 +55,10 @@ def render(box_id, name, color):
             marker + "[General]\nName=AGY: " + name + "\n"
             "Command=/usr/bin/agy-box-cli open " + box_id + "\n"
             "Icon=" + stem + "\n"
+            "LocalTabTitleFormat=AGY: " + title + "\n"
+            "RemoteTabTitleFormat=AGY: " + title + "\n"
             "[Appearance]\nColorScheme=" + stem + "\n"
-            "[Terminal Features]\n"
-            "[TabBar]\nLocalTabTitleFormat=AGY " + box_id + "\n"
-            "RemoteTabTitleFormat=AGY " + box_id + "\n"
+            "TabColor=" + accent + "\n"
         ),
         "konsole/" + stem + ".colorscheme": (
             marker + "[General]\nDescription=AGY: " + name + "\nOpacity=1\n"
@@ -58,8 +66,8 @@ def render(box_id, name, color):
             "[BackgroundIntense]\nColor=" + background + "\n"
             "[Foreground]\nColor=242,244,248\n"
             "[ForegroundIntense]\nColor=255,255,255\n"
-            "[Color4]\nColor=" + accent + "\n"
-            "[Color4Intense]\nColor=" + accent + "\n"
+            "[ForegroundFaint]\nColor=190,200,215\n"
+            "[BackgroundFaint]\nColor=" + background + "\n" + palette
         ),
         "icons/hicolor/scalable/apps/" + stem + ".svg": (
             SVG_MARKER + box_id + " -->\n"

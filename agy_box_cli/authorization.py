@@ -106,6 +106,11 @@ def _main(argv=None):
                 if check_box_identity(box, config.project_gid) != box:
                     raise StateError("Box identity differs from canonical configuration")
                 verify_installed()
+                # Refresh only manager-generated resources as the operator.
+                # This also migrates old named profiles on their next launch,
+                # without changing the administrator's ordinary default.
+                from .desktop import publish
+                publish(config, box)
                 ensure_locked(box, config, required=True)
                 return 0
             from .execution import launch_locked

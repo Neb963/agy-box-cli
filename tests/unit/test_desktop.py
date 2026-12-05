@@ -15,7 +15,14 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('Name=AGY: Box "x" \\\\ %f ; $()\n', entry)
         profile = resources["konsole/agy-box-cli-" + box_id + ".profile"]
         self.assertIn("Command=/usr/bin/agy-box-cli open " + box_id + "\n", profile)
-        self.assertIn("LocalTabTitleFormat=AGY " + box_id, profile)
+        self.assertIn("LocalTabTitleFormat=AGY: Box", profile)
+        self.assertLess(profile.index("LocalTabTitleFormat="), profile.index("[Appearance]"))
+        self.assertIn("TabColor=18,171,52", profile)
+        scheme = resources["konsole/agy-box-cli-" + box_id + ".colorscheme"]
+        self.assertIn("[Color0]\nColor=164,174,187\n", scheme)
+        self.assertIn("[Color4]\nColor=132,183,255\n", scheme)
+        self.assertIn("[Color0Intense]", scheme)
+        self.assertIn("[Color0Faint]", scheme)
         self.assertIn('fill="#12ab34"', next(v for k,v in resources.items() if k.endswith(".svg")))
         for invalid in ("../etc", "a" * 17, ""):
             with self.assertRaises(config.ConfigError):

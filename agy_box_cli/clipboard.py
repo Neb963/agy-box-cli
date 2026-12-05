@@ -1,0 +1,194 @@
+"""Explicit operator-side clipboard transfer between two verified Wayland displays.
+
+Only the native Weston panel starts this helper. The box cannot connect to
+the parent socket or invoke the bridge in its own cgroup. Native wl-clipboard
+clients move text through a bounded anonymous FD; Python never reads the
+clipboard bytes. No automatic synchronization, log, persistent file, or
+clipboard history is maintained by the manager.
+"""
+
+from dataclasses import dataclass
+import fcntl
+import os
+from pathlib import Path
+import resource
+import signal
+import stat
+import subprocess
+import sys
+
+from . import display
+from .config import ConfigError, validate_box_id
+from .state import StateError
+
+LIMIT = 4 * 1024 * 1024
+PASTE = "/usr/bin/wl-paste"
+COPY = "/usr/bin/wl-copy"
+DIALOG = "/usr/bin/kdialog"
+DIRECTIONS = ("from-system", "to-system")
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    path: str
+    device: int
+    inode: int
+    pid: int
+
+
+def _group(pid):
+    groups = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+    if len(groups) != 1 or not groups[0].startswith("0::"):
+        raise StateError("Clipboard requires the managed display service")
+    return groups[0][3:]
+
+
+def _endpoint(path, uid, *, parent=False, service=None):
+    info = Path(path).lstat()
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid:
+        raise StateError("Clipboard display identity changed; reopen the box")
+    peer, owner, _ = display._peer(path)
+    if peer <= 0 or owner != uid:
+        raise StateError("Clipboard display identity changed; reopen the box")
+    if parent:
+        pid = display._kwin_pid(peer, uid)
+        if pid is None:
+            raise StateError("System desktop changed; reopen the box")
+    else:
+        pid = peer
+        if (_group(pid) != service or not os.path.samefile(f"/proc/{pid}/exe", display.WESTON)
+                or not display._configured(pid)):
+            raise StateError("Clipboard requires the managed nested display")
+    return Endpoint(path, info.st_dev, info.st_ino, pid)
+
+
+def panel_context(env):
+    uid = os.getuid()
+    if uid <= 0 or os.geteuid() != uid:
+        raise StateError("Clipboard transfer requires the ordinary display operator")
+    box_id = validate_box_id(env.get("AGY_BOX_ID", ""))
+    service = "/system.slice/" + display.unit(box_id)
+    if _group(os.getpid()) != service:
+        raise StateError("Use the clipboard buttons in the box display")
+    runtime = f"/run/user/{uid}"
+    nested_path = display.path(box_id) + "/" + display.SOCKET
+    if (env.get("XDG_RUNTIME_DIR") != runtime
+            or env.get("WAYLAND_DISPLAY") != nested_path):
+        raise StateError("Clipboard display environment changed; reopen the box")
+    nested = _endpoint(nested_path, uid, service=service)
+    temporary = "/run/" + display.clipboard_directory(box_id)
+    info = Path(temporary).lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        raise StateError("Clipboard private runtime unavailable; reopen the box")
+    return nested, temporary
+
+
+def endpoints(env):
+    nested, temporary = panel_context(env)
+    uid = os.getuid()
+    parent_name = env.get("AGY_BOX_PARENT_DISPLAY", "")
+    if display.PARENT_NAME.fullmatch(parent_name) is None:
+        raise StateError("System desktop changed; reopen the box")
+    parent = _endpoint(f"/run/user/{uid}/" + parent_name, uid, parent=True)
+    if (str(parent.device), str(parent.inode), str(parent.pid)) != (
+            env.get("AGY_BOX_PARENT_DEVICE"), env.get("AGY_BOX_PARENT_INODE"),
+            env.get("AGY_BOX_PARENT_PID")):
+        raise StateError("System desktop changed; reopen the box")
+    return parent, nested, temporary
+
+
+def _environment(endpoint, temporary):
+    # Never inherit the shell's privileged WAYLAND_SOCKET descriptor, host
+    # D-Bus address, X11, tokens or configuration overrides.
+    return {"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8",
+            "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}",
+            "WAYLAND_DISPLAY": endpoint.path, "TMPDIR": temporary,
+            "QT_QPA_PLATFORM": "wayland",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
+
+
+def _run(args, endpoint, temporary, *, source=subprocess.DEVNULL,
+         target=subprocess.DEVNULL, timeout=8):
+    process = subprocess.Popen(args, env=_environment(endpoint, temporary), cwd="/",
+                               stdin=source, stdout=target, stderr=subprocess.DEVNULL,
+                               close_fds=True, start_new_session=True, umask=0o077)
+    try:
+        status = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        status = None
+    if status != 0:
+        # wl-paste may spawn a native cat; never leave a hung child.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=3)
+        return False
+    return True
+
+
+def transfer(direction, env):
+    if direction not in DIRECTIONS:
+        raise StateError("Invalid clipboard direction")
+    pair = endpoints(env)
+    parent, nested, temporary = pair
+    source, target = (parent, nested) if direction == "from-system" else (nested, parent)
+    # Native tools own the bytes. A successful read must complete before
+    # replacing the destination selection; empty/non-text/oversized or
+    # failed reads never clear the destination.
+    fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC)
+    try:
+        if not _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd):
+            raise StateError("No readable text in the source clipboard")
+        size = os.fstat(fd).st_size
+        if not 0 < size <= LIMIT:
+            raise StateError("Copy nonempty text up to 4 MiB")
+        if endpoints(env) != pair:
+            raise StateError("Desktop changed; reopen the box")
+        os.lseek(fd, 0, os.SEEK_SET)
+        if not _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd):
+            raise StateError("Clipboard destination refused the text; retry")
+    finally:
+        os.close(fd)
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in DIRECTIONS:
+        return 3
+    env = os.environ
+    try:
+        nested, temporary = panel_context(env)
+    except (StateError, ConfigError, ValueError, OSError):
+        return 3
+    # Bounded native writers, including wl-paste's subprocess and wl-copy's
+    # own private temporary file. The runtime directory is removed by
+    # systemd when the display service stops.
+    os.umask(0o077)
+    lock = None
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT + 1, LIMIT + 1))
+        lock = os.open(temporary + "/transfer.lock", os.O_CREAT | os.O_RDWR
+                       | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StateError("Clipboard transfer already running; retry") from None
+        transfer(sys.argv[1], env)
+        return 0
+    except (StateError, ConfigError, ValueError, OSError, subprocess.SubprocessError) as error:
+        # Fixed messages only; never disclose clipboard bytes/native stderr.
+        message = str(error) if isinstance(error, StateError) else "Clipboard unavailable; reopen the box and retry"
+        try:
+            _run([DIALOG, "--title", "AGY box clipboard", "--error", message],
+                 nested, temporary, timeout=45)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return 3
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

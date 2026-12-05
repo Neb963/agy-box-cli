@@ -86,8 +86,8 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: matrix.suite == 'setup-upgrade'
         with:
-          name: acceptance-candidate-9e3c55819c2836837bed783b2169b2631528458b
-          run-id: 47440945240
+          name: acceptance-candidate-588d13413d43c22e6283cf1509636dbd733a0494
+          run-id: 47522370844
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/agy-box-baseline
       - name: Verify original P16 acceptance RPM (never rebuild)
@@ -100,7 +100,7 @@ jobs:
         if: matrix.suite == 'setup-upgrade'
         run: |
           cd "$RUNNER_TEMP/agy-box-baseline"
-          printf '%s  %s\n' 177f93387a6c67747e8a0b658c35fc2dcd821ded88272878eabdfe010f9d47f6 agy-box-cli.rpm | sha256sum -c
+          printf '%s  %s\n' e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e agy-box-cli.rpm | sha256sum -c
           sha256sum -c agy-box-cli.rpm.sha256
       - name: Install disposable guest harness tools
         run: |

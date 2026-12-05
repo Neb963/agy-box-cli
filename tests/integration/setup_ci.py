@@ -326,7 +326,7 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
         old_config = Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes()
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
-        check(old_release == b"3.9e3c55819c2836837bed783b2169b2631528458b.fc43",
+        check(old_release == b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43",
               "Wrong exact previous P17 acceptance RPM")
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)

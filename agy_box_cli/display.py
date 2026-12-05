@@ -28,6 +28,8 @@ SOCKET = "wayland-agy"
 MOUNT = "/run/agy-box-display"
 BOX_DISPLAY = MOUNT + "/" + SOCKET
 WESTON = "/usr/bin/weston"
+WESTON_CONFIG = "/usr/libexec/agy-box-cli/weston.ini"
+CLIPBOARD_PREFIX = "agy-box-cli-clipboard-"
 KWIN = "/usr/bin/kwin_wayland"
 KWIN_WRAPPER = "/usr/bin/kwin_wayland_wrapper"
 INFO = "/usr/bin/wayland-info"
@@ -82,6 +84,19 @@ def path(box_id):
 
 def unit(box_id):
     return "agy-box-cli-display-" + validate_box_id(box_id) + ".service"
+
+
+def clipboard_directory(box_id):
+    return CLIPBOARD_PREFIX + validate_box_id(box_id)
+
+
+def _configured(pid):
+    # A previous RPM's live default shell must not be reused after upgrade.
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\x00")
+        return ("--config=" + WESTON_CONFIG).encode() in args and b"--no-config" not in args
+    except OSError:
+        return False
 
 
 def _record_name(box_id):
@@ -336,7 +351,8 @@ def ensure_locked(box, config, *, required=False):
     with _directory(box, operator, create=True) as fd:
         info = _info(box, operator)
         saved = management._read(RUNTIME_DIR, _record_name(box.id), Parent, optional=True)
-        if parent is not None and saved == parent and _socket(box, operator, fd, info):
+        pid = _socket(box, operator, fd, info) if parent is not None and saved == parent else None
+        if pid and _configured(pid):
             mode = stat.S_IMODE(os.stat(SOCKET, dir_fd=fd, follow_symlinks=False).st_mode)
             if mode != 0o660:
                 raise StateError("Unexpected nested Wayland socket permissions")
@@ -359,11 +375,19 @@ def ensure_locked(box, config, *, required=False):
             "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes",
             "--property=KillMode=control-group", "--property=Restart=no",
             "--property=TimeoutStopSec=5s", "--property=UMask=0007",
+            "--property=LimitCORE=0",
+            "--property=RuntimeDirectory=" + clipboard_directory(box.id),
+            "--property=RuntimeDirectoryMode=0700",
+            "--property=InaccessiblePaths=-/usr/bin/weston-terminal",
             "--property=StandardOutput=null", "--property=StandardError=null",
             "/usr/bin/env", "-i", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",
             "HOME=" + operator.pw_dir, "XDG_RUNTIME_DIR=" + runtime,
             "WAYLAND_DISPLAY=" + parent.name,
-            WESTON, "--backend=wayland", "--renderer=pixman", "--no-config",
+            "AGY_BOX_ID=" + box.id, "AGY_BOX_PARENT_DISPLAY=" + parent.name,
+            "AGY_BOX_PARENT_PID=" + str(parent.pid),
+            "AGY_BOX_PARENT_DEVICE=" + str(parent.device),
+            "AGY_BOX_PARENT_INODE=" + str(parent.inode),
+            WESTON, "--backend=wayland", "--renderer=pixman", "--config=" + WESTON_CONFIG,
             "--shell=desktop-shell.so",
             "--socket=" + path(box.id) + "/" + SOCKET, "--idle-time=0",
         )

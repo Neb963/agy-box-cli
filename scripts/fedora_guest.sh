@@ -15,8 +15,8 @@ rpm_digest=$(sha256sum "$candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
 baseline_sha=d113ba01aded22fadbf253f8e8c74f193064546c
 expected_baseline=c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905
 if [[ $suite == setup-upgrade ]]; then
-  baseline_sha=9e3c55819c2836837bed783b2169b2631528458b
-  expected_baseline=177f93387a6c67747e8a0b658c35fc2dcd821ded88272878eabdfe010f9d47f6
+  baseline_sha=588d13413d43c22e6283cf1509636dbd733a0494
+  expected_baseline=e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e
 fi
 baseline_digest=-
 if [[ $suite == upgrade || $suite == setup-upgrade ]]; then
@@ -240,7 +240,7 @@ if [[ $3 == setup || $3 == setup-upgrade ]]; then
   else
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/setup_ci.py "$bundle"
   fi
-  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
+  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "5.$1.fc43"
   rpm -q libsecret.x86_64 gnome-keyring
   rpm -V agy-box-cli
   printf '%s  %s\n' "$2" "$bundle/agy-box-cli.rpm" | sha256sum --check
@@ -251,7 +251,7 @@ if [[ $3 == setup || $3 == setup-upgrade ]]; then
 fi
 initial_rpm=$rpm
 initial_sha=$1
-initial_release=4
+initial_release=5
 if [[ $3 == upgrade ]]; then
   initial_rpm=/home/fedora/agy-box-cli-ci/baseline.rpm
   initial_sha=$4
@@ -333,7 +333,7 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
     fi
   fi
 fi
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "5.$1.fc43"
 rpm -q libsecret.x86_64
 rpm -V agy-box-cli
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
@@ -365,7 +365,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "4.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "5.$1.fc43"
 rpm -q libsecret.x86_64
 rpm -V agy-box-cli
 if [[ $3 == desktop ]]; then

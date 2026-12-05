@@ -1,0 +1,22 @@
+name: P17 desktop usability qualification
+on:
+  push:
+    branches: [main]
+    paths:
+      - agy_box_cli/display.py
+      - agy_box_cli/desktop.py
+      - agy_box_cli/clipboard.py
+      - agy_box_cli/authorization.py
+      - packaging/weston.ini
+      - packaging/agy-box-cli.spec
+      - tests/integration/desktop_ci.py
+      - tests/unit/test_clipboard.py
+      - .github/workflows/p17-desktop-checkpoint.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    uses: ./.github/workflows/fedora.yml
+    with:
+      suite: full

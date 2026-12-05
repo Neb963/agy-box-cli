@@ -34,8 +34,8 @@ def main():
             "Only run in a disposable CI environment as root")
     require(sys.flags.isolated, "Use isolated Python for installed-package checks")
     commit = sys.argv[1]
-    release_number = sys.argv[2] if len(sys.argv) == 3 else "4"
-    require(len(sys.argv) in (2, 3) and release_number in ("1", "2", "3", "4"),
+    release_number = sys.argv[2] if len(sys.argv) == 3 else "5"
+    require(len(sys.argv) in (2, 3) and release_number in ("1", "2", "3", "4", "5"),
             "Invalid expected RPM release number")
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit),
             "Invalid candidate commit")
@@ -44,7 +44,7 @@ def main():
     )
     require(release == f"{release_number}.{commit}.fc43", "Installed RPM does not match candidate commit")
     subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
-    if release_number == "4":
+    if release_number in ("4", "5"):
         requires = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
         require("libsecret(x86-64) >= 0.21.8.2" in requires, "Missing corrected native credential library dependency")
@@ -54,6 +54,15 @@ def main():
                 "Installed native libsecret predates the GnuTLS fix")
         print("Installed native libsecret:", version, flush=True)
         print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
+    if release_number == "5":
+        for path in ("/usr/libexec/agy-box-cli/weston.ini",
+                     "/usr/libexec/agy-box-cli/clipboard-from-system.png",
+                     "/usr/libexec/agy-box-cli/clipboard-to-system.png"):
+            info = Path(path).lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o644, "Unsafe installed display resource")
+        for path in ("/usr/bin/wl-copy", "/usr/bin/wl-paste", "/usr/bin/kdialog"):
+            require(os.access(path, os.X_OK), "Missing packaged clipboard prerequisite")
     for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):
         private_directory(path)
@@ -77,7 +86,7 @@ def main():
             "Installed entry point lost interpreter isolation")
     require(not CONFIG.exists() and not CONFIG.is_symlink(),
             "Refusing to overwrite existing configuration")
-    if release_number in ("3", "4"):
+    if release_number in ("3", "4", "5"):
         # The installed CLI must handle pristine state without a config, and
         # refuse ordinary users before reading any protected setup data.
         result = subprocess.run([CLI, "setup-status"], capture_output=True, timeout=15)

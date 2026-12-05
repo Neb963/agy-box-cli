@@ -536,10 +536,10 @@ def exercise(directory, fixture):
                   "Native diagnostic requires the disposable desktop fixture")
             for box in (a, b):
                 unit = credentials.unit_name(box.id, "keyring")
-                directory = Path("/run/systemd/system") / (unit + ".d")
-                directory.mkdir(mode=0o755)
-                diagnostic_dropins.append(directory)
-                (directory / "90-ci-diagnostic.conf").write_text("[Service]\nStandardError=journal\n")
+                dropin = Path("/run/systemd/system") / (unit + ".d")
+                dropin.mkdir(mode=0o755)
+                diagnostic_dropins.append(dropin)
+                (dropin / "90-ci-diagnostic.conf").write_text("[Service]\nStandardError=journal\n")
             fixture.cmd("/usr/bin/systemctl", "daemon-reload")
         host_denials(a)
         host_denials(b)
@@ -732,9 +732,9 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         for listener, path in zip(listeners, FIXTURE_PATHS):
             listener.close()
             os.unlink(path)
-        for directory in diagnostic_dropins:
-            (directory / "90-ci-diagnostic.conf").unlink(missing_ok=True)
-            directory.rmdir()
+        for dropin in diagnostic_dropins:
+            (dropin / "90-ci-diagnostic.conf").unlink(missing_ok=True)
+            dropin.rmdir()
         if diagnostic_dropins:
             fixture.cmd("/usr/bin/systemctl", "daemon-reload")
     host_guard.verify()

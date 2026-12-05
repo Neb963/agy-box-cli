@@ -121,7 +121,14 @@ def store():
 def lookup():
     result = native([Tool.SECRET_TOOL.value, 'lookup',
                      'application', 'agy-box-cli-ci', 'purpose', 'p07'])
-    assert result.returncode == 0 and result.stdout.rstrip(b'\\n') == value, 'Native libsecret lookup mismatch'
+    if result.returncode or result.stdout.rstrip(b'\\n') != value:
+        # Fixed outcome categories only. Never log the native value,
+        # returned data, password, item attributes or native stderr.
+        reason = c.native_failure(result.stderr, result.returncode)
+        outcome = 'EMPTY' if not result.stdout else 'MISMATCH'
+        raise AssertionError('Native libsecret lookup failed: ' + reason +
+                             ' exit=' + str(result.returncode) + ' result=' + outcome +
+                             ' collection=' + c.collection_status())
 
 def assert_encrypted():
     directory = Path(os.environ['XDG_DATA_HOME']) / 'keyrings'
@@ -256,7 +263,28 @@ for path in ('/run/user/{a.uid}/bus',
     management.stop(a.id)
     check(not Path(runtime.path(a)).exists() and all(not Path(f"/proc/{pid}").exists() for pid in a_pids),
           "Credential processes or sockets survived stop")
-    other.run(code("lookup()"))
+    check(actual_pids(b) == b_pids, "Stopping A changed B's credential processes")
+    other.run(code(f"""
+c.verify_local({b_pids[0]}, {b_pids[1]})
+lookup()
+c.verify_local({b_pids[0]}, {b_pids[1]})
+"""))
+    if os.environ.get("AGY_BOX_DESKTOP_CI") == "1":
+        # Exercise 512 independent native libsecret sessions against B's
+        # unchanged persistent collection. The historical GnuTLS DH
+        # width bug can appear on random session establishment; do not
+        # retry any failed read or relax the exact value assertion.
+        other.run(code(f"""
+c.verify_local({b_pids[0]}, {b_pids[1]})
+assert c.collection_status() == 'UNLOCKED'
+for _ in range(512):
+    lookup()
+c.verify_local({b_pids[0]}, {b_pids[1]})
+assert c.collection_status() == 'UNLOCKED'
+assert_encrypted()
+"""), timeout=180)
+        check(actual_pids(b) == b_pids, "Native stress reads replaced B's provider")
+        print("PASS: 512 independent native libsecret lookups after stopping another box; same provider and exact persisted value", flush=True)
     reopened = Session(a, cfg)
     sessions.append(reopened)
     check_shell(reopened, cfg, fixture.EXIT_A, fixture.TARGET, fixture.PORT)

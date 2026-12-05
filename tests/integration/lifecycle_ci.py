@@ -692,8 +692,15 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         check(len(set(exits.values())) == 2, "Baseline boxes lack distinct exits")
         check(lifecycle.uninstall_state() is None, "Baseline already retiring")
         host_guard.verify()
-        # Real RPM transaction, no downgrade, --force or fake uninstall hook.
-        command(RPM, "-U", str(rpm_path), timeout=180)
+        # Real dependency-resolving native upgrade; no downgrade, --force,
+        # skipped dependency checks or fake uninstall hook. The old RPM may
+        # have retained Fedora's pre-fix libsecret.
+        print("Live upgrade credential library before:", command(RPM, "-q", "libsecret").stdout,
+              flush=True)
+        command("/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", "--setopt=timeout=30",
+                "upgrade", str(rpm_path), timeout=600)
+        print("Live upgrade credential library after:",
+              command(RPM, "-q", "--whatprovides", "libsecret >= 0.21.8.2").stdout, flush=True)
         check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == new_release,
               "Native RPM upgrade did not install the candidate")
         command(RPM, "-V", "agy-box-cli")

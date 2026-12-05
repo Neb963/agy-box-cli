@@ -52,6 +52,9 @@ class GitHubTests(unittest.TestCase):
                 (b"org.freedesktop.DBus.Error.LimitsExceeded", 1, "BUS_LIMIT"),
                 (b"Object does not exist at path /synthetic", 1, "OBJECT_MISSING"),
                 (b"encryption failure", 1, "CRYPTO"),
+                (b"received an invalid or unencryptable secret", 1, "CRYPTO"),
+                (b"The secret was transferred or encrypted in an invalid way", 1, "CRYPTO"),
+                (b"Received invalid secret from the secret storage", 1, "CRYPTO"),
                 (self.token, 1, "REFUSED")):
             self.assertEqual(credentials.native_failure(message, code), reason)
         with self.assertRaises(github.StageError) as error:

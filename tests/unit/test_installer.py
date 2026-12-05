@@ -20,6 +20,14 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn(b"install,update,uninstall,doctor", result.stdout)
 
+    def test_credential_library_dependency_refusal(self):
+        missing = subprocess.CompletedProcess([], 1, b"", b"")
+        with patch.dict(self.globals, command=unittest.mock.Mock(return_value=missing)):
+            self.assertFalse(self.module["verify_package"]())
+            self.globals["command"].assert_called_once_with(
+                [self.globals["RPM"], "-q", "--whatprovides", "libsecret >= 0.21.8.2"],
+                capture=True, allowed=(0, 1), operation="credential library verification")
+
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40
         release = "4." + source + ".fc43"

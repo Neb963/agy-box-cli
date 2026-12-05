@@ -230,6 +230,14 @@ def stop_before_upgrade():
 
 
 def verify_package():
+    # Use RPM's native dependency comparison, not string comparison or a
+    # cryptographic fallback. Older Fedora libsecret/GnuTLS can fail even
+    # with a correctly unlocked provider and valid encrypted data.
+    library = command([RPM, "-q", "--whatprovides", "libsecret >= 0.21.8.2"],
+                      capture=True, allowed=(0, 1), operation="credential library verification")
+    if library.returncode:
+        print("Credential library: ERROR. Use Install/Update with the approved bundle to obtain Fedora libsecret >= 0.21.8.2.")
+        return False
     result = command([SUDO, "--", RPM, "-V", "agy-box-cli"], capture=True, allowed=(0, 1))
     if result.returncode:
         print("Package/dependency verification: ERROR. Use Install with the same approved bundle to repair.")

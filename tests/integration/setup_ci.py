@@ -269,7 +269,8 @@ def main(bundle, previous=None):
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Canceled import initialized identities")
         # Fedora's npm dependency is a capability provided by nodejs-npm,
         # not necessarily a package literally named npm.
-        for dependency in ("agy-box-cli", "nodejs", "npm", "python3-pip", "gcc", "make"):
+        for dependency in ("agy-box-cli", "nodejs", "npm", "python3-pip", "gcc", "make",
+                           "libsecret >= 0.21.8.2"):
             command("/usr/bin/rpm", "-q", "--whatprovides", dependency)
         for argv in (("/usr/bin/node", "--version"), ("/usr/bin/npm", "--version"),
                      ("/usr/bin/python3", "-m", "pip", "--version"),
@@ -328,6 +329,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
         check(old_release == b"3.9e3c55819c2836837bed783b2169b2631528458b.fc43",
               "Wrong exact previous P17 acceptance RPM")
+        print("Installer upgrade credential library before:",
+              command("/usr/bin/rpm", "-q", "libsecret").decode().strip(), flush=True)
         drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
                                  (b"Open gh's native browser login now", b"n\n")],
               user, expected=3, hidden=(private,), required=(b"NOT READY",),
@@ -338,6 +341,9 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
               "Installer did not upgrade actual previous P17 package")
         print("PASS: actual installer update from exact previous P17 RPM with preserved incomplete box and setup", flush=True)
 
+    print("Installer credential library after:",
+          command("/usr/bin/rpm", "-q", "--whatprovides", "libsecret >= 0.21.8.2").decode().strip(),
+          flush=True)
     from agy_box_cli import lifecycle, management, wireguard as wg
     from agy_box_cli.state import mutation_lock
     cfg = management.ensure_initialized()

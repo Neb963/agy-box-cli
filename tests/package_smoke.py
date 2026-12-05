@@ -44,6 +44,12 @@ def main():
     )
     require(release == f"{release_number}.{commit}.fc43", "Installed RPM does not match candidate commit")
     subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
+    if release_number == "4":
+        requires = subprocess.check_output(
+            ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
+        require("libsecret >= 0.21.8.2" in requires, "Missing corrected native credential library dependency")
+        subprocess.run(["/usr/bin/rpm", "-q", "--whatprovides", "libsecret >= 0.21.8.2"], check=True)
+        print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
     for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):
         private_directory(path)

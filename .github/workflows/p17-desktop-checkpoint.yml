@@ -7,6 +7,10 @@ on:
       - agy_box_cli/setup_state.py
       - tests/integration/desktop_ci.py
       - tests/integration/setup_ci.py
+      - agy_box_cli/credentials.py
+      - tests/integration/credential_ci.py
+      - packaging/agy-box-cli.spec
+      - install.sh
       - .github/workflows/p17-desktop-checkpoint.yml
 permissions:
   contents: read

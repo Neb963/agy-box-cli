@@ -28,7 +28,10 @@ Requires:       procps-ng
 Requires:       dbus-daemon
 Requires:       gnome-keyring
 Requires:       gcr3
-Requires:       libsecret
+# libsecret 0.21.8 fixes the GnuTLS DH shared-secret width mismatch.
+# Fedora 43 publishes the corrected 0.21.8.2 build; unversioned dependency
+# leaves the vulnerable-to-intermittent-failure stock library installed.
+Requires:       libsecret >= 0.21.8.2
 Requires:       libselinux-utils
 Requires:       selinux-policy-targeted
 Requires:       policycoreutils

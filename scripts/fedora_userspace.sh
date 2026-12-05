@@ -59,7 +59,8 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     start=$SECONDS
     timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install /output/agy-box-cli.rpm
     echo "rpm_install_seconds=$((SECONDS-start))"
-    rpm -q agy-box-cli python3 systemd
+    rpm -q agy-box-cli python3 systemd libsecret gnome-keyring
+    rpm -q --whatprovides "libsecret >= 0.21.8.2"
     start=$SECONDS
     cd /
     python3 -I -m unittest discover -s "$src/tests/unit" -p "test_*.py" -v

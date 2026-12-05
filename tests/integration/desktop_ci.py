@@ -373,6 +373,11 @@ def display_children(box, user):
     if Path("/usr/bin/weston-terminal").is_file():
         check(not os.path.samefile(terminal, "/usr/bin/weston-terminal"),
               "Default host terminal executable was not masked")
+    mounts = Path(f"/proc/{pid}/mountinfo").read_text().splitlines()
+    check(any(row.split()[4] == "/tmp" and row.split(" - ", 1)[1].startswith("tmpfs ")
+              for row in mounts)
+          and not os.path.samefile(f"/proc/{pid}/root/tmp", "/tmp"),
+          "Native wl-copy hardcoded /tmp is not a private memory-backed mount")
     scratch = Path("/run") / display.clipboard_directory(box.id)
     info = scratch.lstat()
     check(info.st_uid == user.pw_uid and stat.S_IMODE(info.st_mode) == 0o700,

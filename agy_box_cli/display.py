@@ -378,6 +378,9 @@ def ensure_locked(box, config, *, required=False):
             "--property=LimitCORE=0",
             "--property=RuntimeDirectory=" + clipboard_directory(box.id),
             "--property=RuntimeDirectoryMode=0700",
+            # wl-copy 2.2.1 hardcodes /tmp despite TMPDIR. Keep its native
+            # temporary clipboard backing entirely in this service's tmpfs.
+            "--property=TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,mode=1777",
             "--property=InaccessiblePaths=-/usr/bin/weston-terminal",
             "--property=StandardOutput=null", "--property=StandardError=null",
             "/usr/bin/env", "-i", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",

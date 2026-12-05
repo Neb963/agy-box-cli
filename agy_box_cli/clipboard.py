@@ -161,8 +161,9 @@ def main():
     except (StateError, ConfigError, ValueError, OSError):
         return 3
     # Bounded native writers, including wl-paste's subprocess and wl-copy's
-    # own private temporary file. The runtime directory is removed by
-    # systemd when the display service stops.
+    # own temporary file. wl-copy 2.2.1 ignores TMPDIR and uses /tmp;
+    # the display service gives it a dedicated tmpfs. The scratch directory
+    # and native memory-backed files disappear with the service.
     os.umask(0o077)
     lock = None
     try:

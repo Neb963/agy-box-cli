@@ -516,6 +516,17 @@ import subprocess
 data = subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newline'],timeout=10)
 assert data == {sample.encode()!r}, 'Native clipboard text differs'
 """)
+    parent = display.parent_session(user)
+    check(parent is not None, "Actual parent desktop unavailable")
+    probe = subprocess.run([sys.executable, "-I", "-c", (
+        "import os; from agy_box_cli import display\n"
+        "try: match = os.path.samefile('/proc/" + str(parent.pid) + "/exe', display.KWIN)\n"
+        "except PermissionError: print('PROTECTED')\n"
+        "else: print('VERIFIED' if match else 'MISMATCH')\n")],
+        capture_output=True, timeout=5, **who)
+    check(probe.returncode == 0 and probe.stdout.strip() in (b"PROTECTED", b"VERIFIED"),
+          "Unexpected unprivileged parent executable probe")
+    print("Native KWin executable visibility as ordinary operator:", probe.stdout.decode().strip(), flush=True)
     focus_panel(b, user, who)
     set_selection(sb, other_sample)
     # Use an independent ordinary native Qt editor for both host directions.

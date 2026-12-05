@@ -32,6 +32,7 @@ DIRECTIONS = ("from-system", "to-system")
 RESULT = "transfer.result"
 RESULTS = frozenset(("START", "CONTEXT_REFUSED", "SOURCE_REFUSED",
                      "EMPTY_OR_LIMIT", "DISPLAY_CHANGED", "TARGET_REFUSED",
+                     "PARENT_REFUSED", "BUFFER_REFUSED", "SOURCE_ERROR", "TARGET_ERROR",
                      "NATIVE_ERROR", "OK"))
 
 
@@ -47,6 +48,9 @@ class Endpoint:
     device: int
     inode: int
     pid: int
+    peer: int = 0
+    peer_start: int = 0
+    start: int = 0
 
 
 def _group(pid):
@@ -56,23 +60,17 @@ def _group(pid):
     return groups[0][3:]
 
 
-def _endpoint(path, uid, *, parent=False, service=None):
+def _endpoint(path, uid, *, service):
     info = Path(path).lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid:
         raise StateError("Clipboard display identity changed; reopen the box")
     peer, owner, _ = display._peer(path)
     if peer <= 0 or owner != uid:
         raise StateError("Clipboard display identity changed; reopen the box")
-    if parent:
-        pid = display._kwin_pid(peer, uid)
-        if pid is None:
-            raise StateError("System desktop changed; reopen the box")
-    else:
-        pid = peer
-        if (_group(pid) != service or not os.path.samefile(f"/proc/{pid}/exe", display.WESTON)
-                or not display._configured(pid)):
-            raise StateError("Clipboard requires the managed nested display")
-    return Endpoint(path, info.st_dev, info.st_ino, pid)
+    if (_group(peer) != service or not os.path.samefile(f"/proc/{peer}/exe", display.WESTON)
+            or not display._configured(peer)):
+        raise StateError("Clipboard requires the managed nested display")
+    return Endpoint(path, info.st_dev, info.st_ino, peer)
 
 
 def panel_runtime(env):
@@ -115,17 +113,55 @@ def _result(temporary, direction, result):
         os.close(fd)
 
 
+
+def _verify_parent(endpoint, uid, peer, owner):
+    # The privileged display launcher verified both packaged executables,
+    # their relationship, and the socket. KWin's file capabilities can
+    # prevent ordinary same-UID /proc/exe access. Retain the root-verified
+    # PID/starttime/UID/parent binding, rather than trust names or add ptrace.
+    def lifetimes():
+        return (display._process_start(peer, uid),
+                display._process_start(endpoint.pid, uid,
+                                       parent=peer if peer != endpoint.pid else None))
+    try:
+        info = Path(endpoint.path).lstat()
+        expected = (endpoint.peer_start, endpoint.start)
+        if (owner != uid or peer != endpoint.peer or peer <= 0
+                or not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid
+                or (info.st_dev, info.st_ino) != (endpoint.device, endpoint.inode)
+                or lifetimes() != expected):
+            raise StateError("Parent display identity changed")
+        processes = ((endpoint.pid, display.KWIN),) if peer == endpoint.pid else (
+            (peer, display.KWIN_WRAPPER), (endpoint.pid, display.KWIN))
+        for pid, executable in processes:
+            try:
+                if not os.path.samefile(f"/proc/{pid}/exe", executable):
+                    raise StateError("Parent display executable changed")
+            except PermissionError:
+                # The exact lifetime was already authenticated at launch.
+                pass
+        if lifetimes() != expected:
+            raise StateError("Parent display identity changed")
+    except (StateError, OSError, ValueError):
+        raise ClipboardError("PARENT_REFUSED", "System desktop changed; reopen the box") from None
+
+
 def endpoints(env):
     nested, temporary = panel_context(env)
     uid = os.getuid()
-    parent_name = env.get("AGY_BOX_PARENT_DISPLAY", "")
-    if display.PARENT_NAME.fullmatch(parent_name) is None:
-        raise StateError("System desktop changed; reopen the box")
-    parent = _endpoint(f"/run/user/{uid}/" + parent_name, uid, parent=True)
-    if (str(parent.device), str(parent.inode), str(parent.pid)) != (
-            env.get("AGY_BOX_PARENT_DEVICE"), env.get("AGY_BOX_PARENT_INODE"),
-            env.get("AGY_BOX_PARENT_PID")):
-        raise StateError("System desktop changed; reopen the box")
+    try:
+        parent_name = env["AGY_BOX_PARENT_DISPLAY"]
+        if display.PARENT_NAME.fullmatch(parent_name) is None:
+            raise ValueError("Invalid display name")
+        numbers = tuple(int(env["AGY_BOX_PARENT_" + key]) for key in
+                        ("DEVICE", "INODE", "PID", "PEER", "PEER_START", "START"))
+        if any(n <= 0 for n in numbers):
+            raise ValueError("Invalid display identity")
+        parent = Endpoint(f"/run/user/{uid}/" + parent_name, *numbers)
+        peer, owner, _ = display._peer(parent.path)
+    except (KeyError, OSError, ValueError):
+        raise ClipboardError("PARENT_REFUSED", "System desktop changed; reopen the box") from None
+    _verify_parent(parent, uid, peer, owner)
     return parent, nested, temporary
 
 
@@ -167,12 +203,7 @@ def _run_host(action, endpoint, temporary, **kwargs):
         conn.settimeout(1)
         conn.connect(endpoint.path)
         peer, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        info = Path(endpoint.path).lstat()
-        if (uid != os.getuid() or peer <= 0 or info.st_uid != uid
-                or not stat.S_ISSOCK(info.st_mode)
-                or (info.st_dev, info.st_ino) != (endpoint.device, endpoint.inode)
-                or display._kwin_pid(peer, uid) != endpoint.pid):
-            raise ClipboardError("DISPLAY_CHANGED", "System desktop changed; reopen the box")
+        _verify_parent(endpoint, os.getuid(), peer, uid)
         conn.setblocking(True)
         return _run([HOST, action, str(conn.fileno())], endpoint, temporary,
                     pass_fds=(conn.fileno(),), **kwargs)
@@ -187,10 +218,16 @@ def transfer(direction, env):
     # Native tools own the bytes. A successful read must complete before
     # replacing the destination selection; empty/non-text/oversized or
     # failed reads never clear the destination.
-    fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
-        read = (_run_host("read", source, temporary, target=fd) if source == parent
-                else _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd))
+        fd = os.memfd_create("agy-clipboard", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    except OSError:
+        raise ClipboardError("BUFFER_REFUSED", "Cannot prepare private clipboard buffer") from None
+    try:
+        try:
+            read = (_run_host("read", source, temporary, target=fd) if source == parent
+                    else _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ClipboardError("SOURCE_ERROR", "Cannot read native source clipboard") from None
         if not read:
             raise ClipboardError("SOURCE_REFUSED", "No readable text in the source clipboard")
         size = os.fstat(fd).st_size
@@ -198,11 +235,17 @@ def transfer(direction, env):
             raise ClipboardError("EMPTY_OR_LIMIT", "Copy nonempty text up to 4 MiB")
         if endpoints(env) != pair:
             raise ClipboardError("DISPLAY_CHANGED", "Desktop changed; reopen the box")
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
-                    fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
-        os.lseek(fd, 0, os.SEEK_SET)
-        written = (_run_host("write", target, temporary, source=fd) if target == parent
-                   else _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd))
+        try:
+            fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                        fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+            os.lseek(fd, 0, os.SEEK_SET)
+        except OSError:
+            raise ClipboardError("BUFFER_REFUSED", "Cannot seal private clipboard buffer") from None
+        try:
+            written = (_run_host("write", target, temporary, source=fd) if target == parent
+                       else _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ClipboardError("TARGET_ERROR", "Cannot write native destination clipboard") from None
         if not written:
             raise ClipboardError("TARGET_REFUSED", "Clipboard destination refused the text; retry")
     finally:

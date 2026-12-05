@@ -140,6 +140,60 @@ def _kwin_pid(peer, uid):
     return matches[0] if len(matches) == 1 else None
 
 
+def _process_start(pid, uid, *, parent=None):
+    """Native process lifetime/UID, including nondumpable capability-bearing KWin.
+
+    The comm field can contain spaces and parentheses. The fields after its
+    final closing parenthesis begin with state (3), PPid (4), starttime (22).
+    None of these fields require ptrace access to the executable link.
+    """
+    if type(pid) is not int or pid <= 0:
+        raise StateError("Invalid parent display process")
+    proc = Path(f"/proc/{pid}")
+    raw = (proc / "stat").read_bytes()
+    prefix, sep, tail = raw.rpartition(b") ")
+    fields = tail.split()
+    if (not sep or not prefix.startswith(str(pid).encode() + b" (")
+            or len(fields) < 20 or fields[0] in (b"Z", b"X", b"x")
+            or not fields[1].isdigit() or not fields[19].isdigit()
+            or (parent is not None and int(fields[1]) != parent)):
+        raise StateError("Parent display process changed")
+    owners = next((line.split()[1:] for line in (proc / "status").read_text().splitlines()
+                   if line.startswith("Uid:")), [])
+    start = int(fields[19])
+    if owners != [str(uid)] * 4 or start <= 0:
+        raise StateError("Parent display process changed")
+    return start
+
+
+def _parent_anchor(parent, uid):
+    """Privileged launch validation binds the exact listener and KWin lifetime."""
+    pathname = f"/run/user/{uid}/" + parent.name
+    def snapshot():
+        info = Path(pathname).lstat()
+        peer, owner, _ = _peer(pathname)
+        if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid or owner != uid
+                or (info.st_dev, info.st_ino) != (parent.device, parent.inode)):
+            raise StateError("Parent Wayland session changed")
+        return (peer, _process_start(peer, uid),
+                _process_start(parent.pid, uid, parent=peer if peer != parent.pid else None))
+    before = snapshot()
+    if _kwin_pid(before[0], uid) != parent.pid or snapshot() != before:
+        raise StateError("Parent Wayland session changed")
+    return dict(zip(("AGY_BOX_PARENT_PEER", "AGY_BOX_PARENT_PEER_START",
+                     "AGY_BOX_PARENT_START"), map(str, before)))
+
+
+def _anchor_matches(pid, anchor):
+    # A previous live display with only the old PID/socket metadata must be
+    # recreated; never silently reuse it without the lifetime binding.
+    try:
+        values = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        return all(f"{key}={value}".encode() in values for key, value in anchor.items())
+    except OSError:
+        return False
+
+
 def _parent_ready(operator, socket_path):
     # A wrapper may still listen while its compositor is absent or starting.
     # A bounded native Wayland round trip as the operator distinguishes a
@@ -348,11 +402,17 @@ def ensure_locked(box, config, *, required=False):
     """
     operator = operator_account(config.operator, config.operator_uid)
     parent = parent_session(operator)
+    anchor = None
+    if parent is not None:
+        try:
+            anchor = _parent_anchor(parent, operator.pw_uid)
+        except (StateError, OSError, ValueError):
+            parent = None  # Session changed during validation; headless is still legal.
     with _directory(box, operator, create=True) as fd:
         info = _info(box, operator)
         saved = management._read(RUNTIME_DIR, _record_name(box.id), Parent, optional=True)
         pid = _socket(box, operator, fd, info) if parent is not None and saved == parent else None
-        if pid and _configured(pid):
+        if pid and _configured(pid) and _anchor_matches(pid, anchor):
             mode = stat.S_IMODE(os.stat(SOCKET, dir_fd=fd, follow_symlinks=False).st_mode)
             if mode != 0o660:
                 raise StateError("Unexpected nested Wayland socket permissions")
@@ -390,6 +450,7 @@ def ensure_locked(box, config, *, required=False):
             "AGY_BOX_PARENT_PID=" + str(parent.pid),
             "AGY_BOX_PARENT_DEVICE=" + str(parent.device),
             "AGY_BOX_PARENT_INODE=" + str(parent.inode),
+            *(f"{key}={value}" for key, value in anchor.items()),
             WESTON, "--backend=wayland", "--renderer=pixman", "--config=" + WESTON_CONFIG,
             "--shell=desktop-shell.so",
             "--socket=" + path(box.id) + "/" + SOCKET, "--idle-time=0",
@@ -404,7 +465,8 @@ def ensure_locked(box, config, *, required=False):
                 pid = _socket(box, operator, fd, info)
                 if pid:
                     os.chmod(SOCKET, 0o660, dir_fd=fd)
-                    if parent_session(operator) != parent:
+                    if (parent_session(operator) != parent
+                            or _parent_anchor(parent, operator.pw_uid) != anchor):
                         raise StateError("Parent Wayland session changed during display startup")
                     _verify_nested(operator, path(box.id) + "/" + SOCKET)
                     management._write(RUNTIME_DIR, _record_name(box.id), parent)

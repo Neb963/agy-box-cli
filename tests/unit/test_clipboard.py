@@ -4,6 +4,8 @@ from pathlib import Path
 import fcntl
 import tempfile
 import os
+import stat
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -112,3 +114,41 @@ class ClipboardTests(unittest.TestCase):
         with patch.object(display.Path, "read_bytes",
                           return_value=b"/usr/bin/weston\0--config=" + display.WESTON_CONFIG.encode() + b"\0"):
             self.assertTrue(display._configured(123))
+
+    def test_root_anchored_parent_handles_protected_executable_and_rejects_changes(self):
+        endpoint = clipboard.Endpoint("/run/user/1000/wayland-0", 1, 2, 30, 20, 200, 300)
+        info = SimpleNamespace(st_mode=stat.S_IFSOCK | 0o600, st_uid=1000, st_dev=1, st_ino=2)
+        def start(pid, uid, *, parent=None):
+            self.assertEqual(uid, 1000)
+            self.assertEqual(parent, 20 if pid == 30 else None)
+            return {20: 200, 30: 300}[pid]
+        with patch.object(clipboard.Path, "lstat", return_value=info), \
+             patch.object(display, "_process_start", side_effect=start), \
+             patch.object(clipboard.os.path, "samefile", side_effect=PermissionError):
+            clipboard._verify_parent(endpoint, 1000, 20, 1000)
+            for peer, owner in ((21, 1000), (20, 1001)):
+                with self.assertRaisesRegex(clipboard.ClipboardError, "System desktop changed"):
+                    clipboard._verify_parent(endpoint, 1000, peer, owner)
+        with patch.object(clipboard.Path, "lstat", return_value=info), \
+             patch.object(display, "_process_start", side_effect=(200, 301)):
+            with self.assertRaises(clipboard.ClipboardError):
+                clipboard._verify_parent(endpoint, 1000, 20, 1000)
+        with patch.object(clipboard.Path, "lstat", return_value=info), \
+             patch.object(display, "_process_start", side_effect=start), \
+             patch.object(clipboard.os.path, "samefile", return_value=False):
+            with self.assertRaises(clipboard.ClipboardError):
+                clipboard._verify_parent(endpoint, 1000, 20, 1000)
+
+    def test_process_start_checks_lifetime_owner_and_parent(self):
+        # Linux stat fields 3..22, including an adversarial comm delimiter.
+        raw = b"30 (name ) with spaces) S 20 " + b"0 " * 17 + b"300 0\n"
+        with patch.object(display.Path, "read_bytes", return_value=raw), \
+             patch.object(display.Path, "read_text", return_value="Uid:\t1000\t1000\t1000\t1000\n"):
+            self.assertEqual(display._process_start(30, 1000, parent=20), 300)
+            with self.assertRaises(StateError):
+                display._process_start(30, 1000, parent=21)
+            with self.assertRaises(StateError):
+                display._process_start(30, 1001, parent=20)
+        with patch.object(display.Path, "read_bytes", return_value=raw.replace(b") S 20", b") Z 20")):
+            with self.assertRaises(StateError):
+                display._process_start(30, 1000, parent=20)

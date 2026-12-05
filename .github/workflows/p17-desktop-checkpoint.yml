@@ -8,6 +8,8 @@ on:
       - agy_box_cli/clipboard.py
       - native/host-clipboard.c
       - agy_box_cli/authorization.py
+      - agy_box_cli/credentials.py
+      - tests/unit/test_credentials.py
       - agy_box_cli/execution.py
       - tests/unit/test_execution.py
       - packaging/weston.ini

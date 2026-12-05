@@ -274,7 +274,8 @@ c.verify_local({b_pids[0]}, {b_pids[1]})
         # intermittent crash, without retrying failures or modifying data.
         other.run(code(f"""
 for _ in range(256):
-    assert c.collection_status() == 'UNLOCKED', 'Native metadata read failed'
+    state, reason = c.collection_metadata()
+    assert state == 'UNLOCKED', 'Native metadata read failed: ' + state + ' ' + reason
     c.verify_local({b_pids[0]}, {b_pids[1]})
 """), timeout=180)
         check(actual_pids(b) == b_pids, "Metadata reads replaced native provider")
@@ -395,7 +396,14 @@ def _userspace():
         check(result.returncode == 0, f"Installed native {kind} readiness failed")
     import runpy
     github_fixture = runpy.run_path(str(Path(__file__).with_name("github_ci.py")))
-    for body in (BUS_CONTRACT + INITIALIZE + github_fixture["LOCAL_INITIALIZE"],
+    metadata_stress = """
+provider = (c.bus_peer(), c.provider_pid())
+for _ in range(256):
+    state, reason = c.collection_metadata()
+    assert state == 'UNLOCKED', 'Native metadata read failed: ' + state + ' ' + reason
+    c.verify_local(*provider)
+"""
+    for body in (BUS_CONTRACT + INITIALIZE + metadata_stress + github_fixture["LOCAL_INITIALIZE"],
                  REOPEN + github_fixture["LOCAL_REOPEN"]):
         bus = keyring = None
         try:
@@ -414,7 +422,7 @@ def _userspace():
         shutil.rmtree(base)
         base.mkdir(mode=0o700)
         os.chown(base, box.uid, box.gid)
-    print("PASS: installed Fedora native private bus and GNOME Keyring, real encrypted libsecret storage, locked restart and unlock persistence (userspace only)", flush=True)
+    print("PASS: installed Fedora native private bus and GNOME Keyring, real encrypted libsecret storage, 256 exact native metadata observations with unchanged provider, locked restart and unlock persistence (userspace only)", flush=True)
     print("PASS: installed native gh secure-storage reads and Git helper, controlled remote login/API, fallback/account refusal, refresh and local-only removal", flush=True)
 
 

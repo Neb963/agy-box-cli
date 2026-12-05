@@ -55,6 +55,11 @@ def main():
         print("Installed native libsecret:", version, flush=True)
         print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
     if release_number == "5":
+        requires = subprocess.check_output(
+            ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
+        require("python3-dbus" in requires, "Missing native D-Bus metadata binding")
+        subprocess.run(["/usr/bin/python3", "-I", "-c", "from dbus.bus import BusConnection"], check=True)
+        print("PASS: installed native D-Bus metadata binding", flush=True)
         arch = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli"], text=True)
         require(arch == "x86_64", "Candidate does not contain its native host client")

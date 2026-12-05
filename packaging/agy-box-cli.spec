@@ -31,6 +31,7 @@ Requires:       unbound
 Requires:       ca-certificates
 Requires:       procps-ng
 Requires:       dbus-daemon
+Requires:       python3-dbus
 Requires:       gnome-keyring
 Requires:       gcr3
 # libsecret 0.21.8 fixes the GnuTLS DH shared-secret width mismatch.

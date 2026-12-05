@@ -167,24 +167,136 @@ def verify_local(bus_pid, keyring_pid):
         raise StateError("Private credential service owner changed; stop and reopen")
 
 
+# The native metadata client has a fixed, nonsecret result contract. Do
+# not expose native D-Bus error text or returned object paths.
+METADATA_STATES = frozenset(("UNAVAILABLE", "UNINITIALIZED", "LOCKED", "UNLOCKED"))
+METADATA_STAGES = ("CONNECT", "OWNER", "ALIAS", "LOCKED")
+METADATA_ERRORS = ("INVALID", "UNAVAILABLE", "TIMEOUT", "OBJECT_MISSING",
+                   "DENIED", "BUS_LIMIT", "LOCKED", "REFUSED")
+METADATA_FAILURES = frozenset(("WORKER_UNAVAILABLE", "WORKER_TIMEOUT", "WORKER_INVALID",
+                               "OWNER_CHANGED", "BUS_CHANGED",
+                               *(stage + "_" + reason for stage in METADATA_STAGES
+                                 for reason in METADATA_ERRORS)))
+
+
+def _metadata_error(error):
+    # The native exception name, not arbitrary exception text, selects a
+    # fixed diagnostic category.
+    name = error.get_dbus_name() or ""
+    suffix = name.removeprefix("org.freedesktop.DBus.Error.")
+    if suffix in ("NoReply", "Timeout", "TimedOut"):
+        return "TIMEOUT"
+    if suffix in ("NameHasNoOwner", "ServiceUnknown", "Disconnected", "NoServer"):
+        return "UNAVAILABLE"
+    if suffix in ("UnknownObject", "UnknownInterface", "UnknownMethod", "UnknownProperty"):
+        return "OBJECT_MISSING"
+    if suffix in ("AccessDenied", "AuthFailed"):
+        return "DENIED"
+    if suffix == "LimitsExceeded":
+        return "BUS_LIMIT"
+    if name == "org.freedesktop.Secret.Error.IsLocked":
+        return "LOCKED"
+    return "REFUSED"
+
+
+def _read_collection(connection, dbus):
+    """One native connection, one unique provider owner, metadata only.
+
+    GNOME Keyring initializes a caller record on the incoming method.
+    Separate one-shot busctl processes for ReadAlias and Properties.Get
+    force the property getter to race a newly registered client again.
+    Await the alias reply before using the same client's Locked call.
+    Never use a proxy that implicitly introspects or reads all properties.
+    """
+    def call(destination, path, interface, method, signature, args):
+        return connection.call_blocking(destination, path, interface, method,
+                                        signature, args, timeout=2.0)
+
+    def owner():
+        return call(DBUS, "/org/freedesktop/DBus", DBUS, "GetNameOwner", "s", (SECRET,))
+
+    stage = "OWNER"
+    try:
+        first = owner()
+        if not isinstance(first, dbus.String) or re.fullmatch(r":[0-9]+\.[0-9]+", first) is None:
+            return "UNAVAILABLE", "OWNER_INVALID"
+        # Unique destination names cannot auto-start a missing provider.
+        stage = "ALIAS"
+        alias = call(first, ROOT, "org.freedesktop.Secret.Service", "ReadAlias", "s", ("default",))
+        if not isinstance(alias, dbus.ObjectPath):
+            return "UNAVAILABLE", "ALIAS_INVALID"
+        if alias in ("/", ROOT + "/collection/session"):
+            state = "UNINITIALIZED"
+        else:
+            if re.fullmatch(re.escape(ROOT) + r"/collection/[A-Za-z0-9_]+", alias) is None:
+                return "UNAVAILABLE", "ALIAS_INVALID"
+            stage = "LOCKED"
+            locked = call(first, alias, "org.freedesktop.DBus.Properties", "Get", "ss",
+                          ("org.freedesktop.Secret.Collection", "Locked"))
+            if not isinstance(locked, dbus.Boolean):
+                return "UNAVAILABLE", "LOCKED_INVALID"
+            state = "LOCKED" if locked else "UNLOCKED"
+        stage = "OWNER"
+        if owner() != first:
+            return "UNAVAILABLE", "OWNER_CHANGED"
+        return state, "OK"
+    except dbus.DBusException as error:
+        return "UNAVAILABLE", stage + "_" + _metadata_error(error)
+
+
+def _metadata_worker():
+    # Fedora's native libdbus binding is loaded only in this bounded
+    # unprivileged worker. No session/system-bus lookup or environment
+    # override is used. A subprocess deadline also covers authentication
+    # and connection setup, which have no per-call D-Bus deadline.
+    try:
+        import dbus
+        from dbus.bus import BusConnection
+    except ImportError:
+        return "UNAVAILABLE", "WORKER_UNAVAILABLE"
+    try:
+        before = bus_peer()
+        connection = BusConnection(address(os.getuid()))
+        try:
+            result = _read_collection(connection, dbus)
+        finally:
+            connection.close()
+        if bus_peer() != before:
+            return "UNAVAILABLE", "BUS_CHANGED"
+        return result
+    except dbus.DBusException as error:
+        return "UNAVAILABLE", "CONNECT_" + _metadata_error(error)
+    except (StateError, OSError, ValueError):
+        return "UNAVAILABLE", "CONNECT_UNAVAILABLE"
+
+
+def collection_metadata():
+    """Read only the native default alias and Locked state; fixed diagnostics."""
+    try:
+        positive_id(os.getuid())
+        result = subprocess.run(
+            ["/usr/bin/python3", "-I", "-m", "agy_box_cli.credentials", "metadata"],
+            env={"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8"},
+            cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=12, check=False)
+    except subprocess.TimeoutExpired:
+        return "UNAVAILABLE", "WORKER_TIMEOUT"
+    except (StateError, OSError, ValueError):
+        return "UNAVAILABLE", "WORKER_UNAVAILABLE"
+    try:
+        state, reason = result.stdout.decode("ascii").strip().split(" ")
+    except (UnicodeError, ValueError):
+        return "UNAVAILABLE", "WORKER_INVALID"
+    if (result.returncode or state not in METADATA_STATES
+            or (state == "UNAVAILABLE" and reason not in METADATA_FAILURES)
+            or (state != "UNAVAILABLE" and reason != "OK")):
+        return "UNAVAILABLE", "WORKER_INVALID"
+    return state, reason
+
+
 def collection_status():
     """Only alias and lock metadata; never enumerate or retrieve secrets."""
-    try:
-        provider_pid()
-        alias = _bus("call", SECRET, ROOT, "org.freedesktop.Secret.Service",
-                     "ReadAlias", "s", "default")
-        match = re.fullmatch(rb'o "(/[A-Za-z0-9_/]*)"', alias)
-        if not match:
-            return "UNAVAILABLE"
-        path = match[1].decode("ascii")
-        if path in ("/", ROOT + "/collection/session"):
-            return "UNINITIALIZED"
-        if not path.startswith(ROOT + "/collection/"):
-            return "UNAVAILABLE"
-        locked = _bus("get-property", SECRET, path, "org.freedesktop.Secret.Collection", "Locked")
-        return {b"b true": "LOCKED", b"b false": "UNLOCKED"}.get(locked, "UNAVAILABLE")
-    except (StateError, OSError, ValueError):
-        return "UNAVAILABLE"
+    return collection_metadata()[0]
 
 
 def require_unlocked():
@@ -350,13 +462,15 @@ def main():
                     configure_prompt(BOX_DISPLAY)
             except FileNotFoundError:
                 pass  # An intentionally headless isolated shell is valid.
-            state = collection_status()
+            state, reason = collection_metadata()
             if state == "UNAVAILABLE":
-                raise StateError("Private credential backend unavailable")
+                raise StateError("Private credential backend unavailable: " + reason)
             print("Private credentials: " + state
                   + (" (use the native provider to initialize/unlock)"
                      if state != "UNLOCKED" else ""), flush=True)
             os.execv("/bin/bash", ("/bin/bash", "--noprofile", "--norc", "-i"))
+        elif len(sys.argv) == 2 and sys.argv[1] == "metadata":
+            print(*_metadata_worker(), flush=True)
         elif len(sys.argv) == 2 and sys.argv[1] == "status":
             print(collection_status())
         else:

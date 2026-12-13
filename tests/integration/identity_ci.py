@@ -1,8 +1,10 @@
 """P02 production-path integration on a disposable hosted runner/container."""
 
 import grp
+import json
 import os
 from pathlib import Path
+import pty
 import pwd
 import stat
 import subprocess
@@ -420,6 +422,38 @@ def main():
                   "Incorrect operator-owned desktop resource")
     check(not (Path(operator.pw_dir) / ".config/konsolerc").exists(),
           "Manager altered administrator default Konsole profile")
+    command("config", updated.id, "--name", "日本語")
+    updated = management.load_box(updated.id)
+    entries = json.loads(command("list", "--json").stdout)
+    expected_keys = {"id", "name", "color", "relay", "provisioning", "creation_pending", "runtime"}
+    check(all(set(row) == expected_keys for row in entries)
+          and [row["name"] for row in entries if row["id"] == updated.id] == ["日本語"],
+          "Installed JSON selection schema or Unicode name differs from the documented interface")
+    header = command("list").stdout.splitlines()[0].split("\t")
+    check({"NETWORK", "LAST_EXIT", "CHECKED_AT_EPOCH", "OBSERVED_AT_EPOCH", "ENABLED"} <= set(header),
+          "Installed text List lost its connectivity fields")
+    shortcut = desktop_root / "applications" / (desktop.PREFIX + updated.id + ".desktop")
+    def open_from_pty(reference, expected):
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([CLI, "open", reference], stdin=slave, stdout=slave,
+                                    stderr=subprocess.PIPE, text=True, timeout=15, cwd="/",
+                                    env={"HOME": operator.pw_dir, "LANG": "C.UTF-8", "PATH": "/usr/bin"},
+                                    user=operator.pw_uid, group=operator.pw_gid, extra_groups=[gid])
+            check(result.returncode == 3 and expected in result.stderr,
+                  "Installed ordinary launch did not reach its expected fixed refusal")
+        finally:
+            os.close(slave)
+            os.close(master)
+    open_from_pty("日本語", "Select a published relay")
+    backup = shortcut.with_suffix(".desktop.disabled")
+    shortcut.rename(backup)
+    try:
+        open_from_pty("日本語", "Unknown or ambiguous box name")
+        open_from_pty(updated.id, "Select a published relay")
+    finally:
+        backup.rename(shortcut)
+    print("PASS: installed Unicode name and missing-shortcut ID fallback, documented JSON and text schemas", flush=True)
     print("PASS: operator-owned fixed-ID launchers, profiles, colors and icons; default profile unchanged", flush=True)
     print("PASS: real sudo passwordless operator-only fixed action, malformed arguments denied, unassigned launch refused",
           flush=True)

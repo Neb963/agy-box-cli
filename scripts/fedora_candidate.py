@@ -9,6 +9,9 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
 REPO = "Neb963/agy-box-cli"
@@ -23,6 +26,43 @@ def github_json(path):
     if not path.startswith(API + "/actions/"):
         raise ValueError("Invalid Actions evidence path")
     return json.loads(subprocess.check_output(["gh", "api", path], timeout=20))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def download_archive(artifact_id, length, archive):
+    """Keep the workflow token on GitHub and temporary URLs out of logs."""
+    origin = f"https://api.github.com{API}/actions/artifacts/{artifact_id}/zip"
+    request = Request(origin, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                                       "Accept": "application/vnd.github+json"})
+    opener = build_opener(NoRedirect())
+    try:
+        with opener.open(request, timeout=20):
+            raise ValueError("Artifact endpoint did not return a signed download")
+    except HTTPError as error:
+        with error:
+            target = error.headers.get("Location")
+            if error.code != 302 or not target:
+                raise ValueError(f"GitHub artifact request failed (HTTP {error.code})") from None
+    except (OSError, URLError):
+        raise ValueError("Could not request the GitHub artifact") from None
+    url = urlsplit(target)
+    if url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment:
+        raise ValueError("GitHub artifact redirect must use HTTPS")
+    try:
+        with opener.open(target, timeout=45) as response:
+            data = response.read(length + 1)
+    except HTTPError as error:
+        error.close()
+        raise ValueError(f"GitHub archive download failed (HTTP {error.code})") from None
+    except (OSError, URLError):
+        raise ValueError("Could not download the GitHub archive") from None
+    if len(data) != length:
+        raise ValueError("Development archive length changed during download")
+    archive.write_bytes(data)
 
 
 def install_checked_archive(archive, output, digest):
@@ -77,15 +117,15 @@ def main():
     pin = re.fullmatch(r"sha256:([a-f0-9]{64})", artifact["digest"])
     if (not pin or artifact["workflow_run"]["head_sha"] != source
             or artifact["workflow_run"]["id"] != int(run_ids[0]) or type(artifact["id"]) is not int
+            or artifact["id"] <= 0
             or not 0 < artifact["size_in_bytes"] <= MAX_ARCHIVE):
         raise SystemExit("Development RPM artifact identity could not be verified")
     with tempfile.TemporaryDirectory() as temporary:
         archive = Path(temporary) / "development.zip"
-        with archive.open("wb") as stream:
-            subprocess.run(["gh", "api", f"{API}/actions/artifacts/{artifact['id']}/zip"],
-                           stdout=stream, timeout=60, check=True)
-        if archive.stat().st_size != artifact["size_in_bytes"]:
-            raise SystemExit("Development archive length changed during download")
+        try:
+            download_archive(artifact["id"], artifact["size_in_bytes"], archive)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         install_checked_archive(archive, output, pin[1])
     print(f"Reused exact installed RPM from CI {refs[0]}; verified check evidence {', '.join(refs)}", flush=True)
     subprocess.run([sys.executable, "-m", "scripts.bundle_installer", "install.sh", str(output)],

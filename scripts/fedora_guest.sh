@@ -296,6 +296,7 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install audit
   if [[ $3 == network-updated ]]; then
     timeout 600 dnf -y --refresh --setopt=timeout=30 upgrade selinux-policy selinux-policy-targeted
+    export AGY_BOX_CONTENTION_CI=1
   fi
   audit_window
   rpm -q unbound redsocks selinux-policy-targeted systemd

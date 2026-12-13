@@ -13,9 +13,6 @@ on:
         options: [full, package, identity, network]
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.group || 'affected' }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   scope:
     name: Select affected checks
@@ -39,6 +36,9 @@ jobs:
     name: Fast checks (F)
     needs: scope
     if: needs.scope.outputs.fast == 'true'
+    concurrency:
+      group: ci-fast-${{ github.event_name }}-${{ github.ref }}-${{ inputs.group || 'affected' }}
+      cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

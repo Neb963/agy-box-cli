@@ -5,6 +5,7 @@ reads, gh setup-git, Git helper, Secret Service, systemd, network and Git HTTP
 backend are exercised. No real GitHub request or workflow token is used.
 """
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import os
@@ -13,6 +14,8 @@ import pwd
 import runpy
 import subprocess
 import sys
+import threading
+import time
 from unittest.mock import patch
 
 from agy_box_cli import cli, credentials, execution, github, management, relay, runtime
@@ -158,7 +161,7 @@ def check(ok, message):
         raise AssertionError(message)
 
 
-def source_runner(revision, cfg):
+def source_runner(revision, cfg, before_api=None):
     """External account response double, executed under the real operator UID."""
     def run(args, env, **kwargs):
         if args[0] != github.GH:
@@ -169,6 +172,8 @@ def source_runner(revision, cfg):
         if args[:2] == [github.GH, "api"]:
             check(args == [github.GH, "api", "--hostname", "github.com", "--include",
                            "user", "--jq", "{login,id}"], "Unexpected source account request")
+            if before_api is not None:
+                before_api()
             script = ("import os; assert os.getuid()==" + str(cfg.operator_uid) +
                       "; print('HTTP/2 200 OK\\nGitHub-Authentication-Token-Expiration: 2037-01-01 00:00:00 UTC\\n\\n"
                       "{\"login\":\"synthetic-ci\",\"id\":123}')")
@@ -290,6 +295,66 @@ git('-C',str(target),'push','origin','HEAD:refs/heads/main')
     session.run(body, timeout=100)
 
 
+def contention(cfg, a, b, real_source):
+    """Keep the external account preflight waiting while native commands run."""
+    from agy_box_cli import lifecycle
+    from agy_box_cli.config import STATE_DIR
+    from agy_box_cli.state import atomic_write, open_trusted_directory, remove_private_file
+
+    original = github.record(a.id)
+    for maintenance in (False, True):
+        entered, release = threading.Event(), threading.Event()
+
+        def delayed_api():
+            entered.set()
+            check(release.wait(48), "Control did not complete while the provider response was delayed")
+
+        with patch.object(github, "source", side_effect=lambda config: real_source(
+                config, runner=source_runner(1, cfg, delayed_api))), ThreadPoolExecutor(max_workers=1) as pool:
+            refresh = pool.submit(management.refresh_github, a.id)
+            renamed = marker = False
+            try:
+                check(entered.wait(8), "Refresh did not reach the external account request")
+                if maintenance:
+                    with mutation_lock(timeout=5, operation="package maintenance"), open_trusted_directory(
+                            STATE_DIR) as state:
+                        check(lifecycle.package_maintenance() is None, "Unexpected maintenance fixture state")
+                        evidence = ("6." + "a" * 40 + ".fc43 " + "b" * 64 + "\n").encode()
+                        atomic_write(state, lifecycle.PACKAGE_MAINTENANCE, evidence)
+                        marker = True
+                    expected = "Package maintenance pending"
+                else:
+                    started = time.monotonic()
+                    result = subprocess.run(["/usr/bin/agy-box-cli", "stop", b.id], capture_output=True,
+                                            text=True, timeout=25)
+                    elapsed = time.monotonic() - started
+                    check(result.returncode == 0 and execution.lifecycle(b) == "STOPPED",
+                          "Public Stop did not safely finish during another box's source preflight")
+                    management.configure(a.id, name=a.name + " contention")
+                    renamed = True
+                    # The external response is held beyond the normal lock admission budget.
+                    release.wait(max(0, 35 - (time.monotonic() - started)))
+                    expected = "The box or provisioning state changed"
+                check(not refresh.done(), "Refresh returned before release of the source response")
+                release.set()
+                try:
+                    refresh.result(timeout=12)
+                except StateError as error:
+                    check(expected in str(error), "Refresh returned an unexpected admission result")
+                else:
+                    raise AssertionError("Refresh published using stale maintenance or identity state")
+                check(github.record(a.id) == original, "Refused refresh changed existing credential metadata")
+            finally:
+                release.set()
+                if renamed:
+                    management.configure(a.id, name=a.name)
+                if marker:
+                    with mutation_lock(), open_trusted_directory(STATE_DIR) as state:
+                        remove_private_file(state, lifecycle.PACKAGE_MAINTENANCE)
+    print(f"PASS: public peer Stop in {elapsed:.3f}s during a 35s source delay; stale identity and maintenance refused",
+          flush=True)
+
+
 def exercise(directory, fixture, cfg, a, b, Session, sessions):
     credential_fixture = runpy.run_path(str(Path(__file__).with_name("credential_ci.py")))
     credential_fixture["pam_fixture"]()
@@ -355,6 +420,11 @@ def exercise(directory, fixture, cfg, a, b, Session, sessions):
         sessions.extend((sa,sb,sc))
         for session in (sa,sb,sc):
             session.run(CLIENT+"\nverify(1)",timeout=35)
+        if os.environ.get("AGY_BOX_CONTENTION_CI") == "1":
+            contention(cfg, a, b, real_source)
+            sb = Session(b, cfg)
+            sessions.append(sb)
+            sb.run(credential_fixture["CLIENT"] + "\nunlock(password)\n" + CLIENT + "\nverify(1)", timeout=35)
         git_work(sa,first=True)
         git_work(sb,first=False)
         sa.run(r"""

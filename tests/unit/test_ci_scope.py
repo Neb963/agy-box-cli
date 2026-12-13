@@ -1,11 +1,14 @@
 """Impact selection and immutable RPM reuse for the Actions workflows."""
 import hashlib
+import io
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 from zipfile import ZipFile
 
 
@@ -77,6 +80,32 @@ class ScopeTests(unittest.TestCase):
 
 
 class CandidateArchiveTests(unittest.TestCase):
+    def test_signed_download_does_not_forward_or_log_authorization(self):
+        download = ARTIFACT["download_archive"]
+        target = "https://artifacts.example.test/result.zip?signature=synthetic"
+        origin = "https://api.github.com/repos/Neb963/agy-box-cli/actions/artifacts/123/zip"
+        opener = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, GH_TOKEN="synthetic"), \
+                patch.dict(download.__globals__, build_opener=lambda *_: opener):
+            output = Path(directory) / "artifact.zip"
+            for status in (200, 403):
+                with self.subTest(status=status):
+                    opener.open.reset_mock()
+                    redirect = HTTPError(origin, 302, "", {"Location": target}, io.BytesIO())
+                    result = io.BytesIO(b"archive") if status == 200 else HTTPError(
+                        target, status, target, {}, io.BytesIO())
+                    opener.open.side_effect = [redirect, result]
+                    if status == 200:
+                        download(123, 7, output)
+                        self.assertEqual(output.read_bytes(), b"archive")
+                    else:
+                        with self.assertRaisesRegex(ValueError, r"^GitHub archive download failed \(HTTP 403\)$"):
+                            download(123, 7, output)
+                    initial, follow = opener.open.call_args_list
+                    self.assertEqual(initial.args[0].full_url, origin)
+                    self.assertEqual(initial.args[0].get_header("Authorization"), "Bearer synthetic")
+                    self.assertEqual(follow.args, (target,))
+
     def test_only_exact_archive_and_rpm_bytes_are_reused(self):
         install = ARTIFACT["install_checked_archive"]
         rpm = b"synthetic immutable RPM"

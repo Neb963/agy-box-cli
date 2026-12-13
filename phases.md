@@ -230,7 +230,7 @@ The full qualification succeeded on attempt 1; superseded push CI runs were not 
 
 ## P17 — Operator acceptance and release
 
-**Status:** ACTIVE — corrective implementation and automated qualification COMPLETE; awaiting operator acceptance and release authorization  
+**Status:** ACTIVE — reconciled audit corrections, new exact-candidate qualification and operator acceptance pending
 **Evidence:** Operator started acceptance of the P16 candidate. Initial infrastructure setup succeeded; first box provisioning remains incomplete because live resolver verification failed. A native SELinux domain-transition conflict is also confirmed; causality between the transition conflict and resolver failure has not been established. NET-03, AUTH-02 and HOST-01 are not accepted. No remaining operator row is claimed passed. Operator reported first-run usability deficiencies (WireGuard import guidance, separate maintenance steps and mandatory manual color codes). Diagnose and correct these defects; preserve enforcing policy and fail-closed DNS, and requalify any changed candidate before resuming acceptance.
 
 **Pre-fix audit (source and prior qualification evidence):**
@@ -384,6 +384,55 @@ All V jobs used the same exact candidate bytes on booted Fedora 43 with SELinux 
 - [ ] Publish exact accepted distribution and checksum after owner authorization.
 
 **Required checks:** O plus any affected F/L/U/V; every mandatory acceptance row passes on the target workstation. Release exact verified artifact only.
+
+### Reconciled audit corrections
+
+The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evidence above remains historical. This queue tracks the 40 audit findings; the SPEC §11 table retains the release criteria. An implementation entry requires actual test evidence before closure.
+
+| Order | Finding | Correction and required evidence | State |
+|---|---|---|---|
+| 1 | UX-01 | Resolve an exact name and row collision explicitly. Exercise ASCII and Unicode decimal names in every picker. | Pending |
+| 1 | NET-01 | Resume verified owned teardown after the gate disappears. Inject each cleanup interruption; twice retry public Stop, retain the peer and refuse foreign resources. | Pending |
+| 1 | LIF-02 | Block admission and egress, stop workloads before private provider and bus, then remove remaining resources. Exercise native termination-time persistence, failures, detached work, reap and retry. | Pending |
+| 2 | AUTH-02 | Guard ordinary authenticated AGY execution with per-box native initialization/unlock. Exercise locked/uninitialized/unlocked/dead, cancellation, parallel tabs, Stop/reopen and reboot against an encrypted synthetic fixture; test real still-valid sessions separately. | Pending |
+| 2 | AUTH-01 | Report provider processes and nonsecret collection state separately. Verify absent, locked, unlocked, unavailable and replaced provider without prompt or secret access. | Pending |
+| 2 | UX-04 | Distinguish timeout, no text, oversize, endpoint change and native failure, with destination unchanged. | Pending |
+| 2 | DSP-01 | Compare exact build, topology and fixed host protocol/result data. Verify actual Konsole and Chromium paste, both explicit directions, windowed/fullscreen, keyboard and second-box controls. Target cause remains unclassified. | Operator differential pending |
+| 3 | IPC-01 | Remove unnecessary active credential/display pathname IPC from offline inspection. Verify real native connection refusal and unchanged listing, provider and workload state. | Pending |
+| 3 | DAT-01 | Reconcile conflicting per-history workspace and dependency evidence without vendor index edits. Chain A→B→C across conflicting and missing rows; no silent stale path or child loss. | Pending |
+| 3 | DAT-02 | Preflight stopped identities, initialized destination, capacity, unresolved scope and all artifact collisions before export. Test zero routine prompts, one scoped overwrite, exceptional incomplete consent, changed scope and zero rejected export starts. | Pending |
+| 3 | DAT-03 | Return destination/disposition/backup receipt on normal and committed recovery paths. Verify precise manifest after multiple overwrites and no rollback locator. | Pending |
+| 3 | UX-08 | Select recent checked histories by row or UUID, with filtering/paging, deterministic ties and escaped labels. Test empty/stale/invalid input and disallow same or ineligible destination. | Pending |
+| 3 | PERF-01 | One canonical picker inventory and one shared gateway check per listing. Count workloads and measure at 1, 8 and 32 while retaining drift detection. | Pending |
+| 4 | SET-01 | Preflight scoped recursive changes; keep ownership-verified Stop and removal usable during optional repair. Test unsupported entries and failure mid-pass with live work. | Pending |
+| 4 | LIF-01 | Restore healthy retained boxes and allow checked offline correction of an inaccessible workdir. Verify missing/moved/changed/mounted paths and no replacement allocation. | Pending |
+| 4 | OWN-01 | Match guard coverage to protected active, creating and retired reservations; refuse uncertain ownership. Check matching foreign account policy and masks stay unchanged. | Pending |
+| 4 | OPS-01 | Exclude admissions and transfers across Stop and DNF with durable recovery; handle old packages explicitly. Exercise late Open, transfer, failed transaction, restart and same-version repair. | Pending |
+| 4 | PKG-01 | Require authenticated qualification bound to repo/SHA/attempt/full suites/both digests/class before elevation. Test inert wrong authority, class, scope and digest. Production trust anchor requires an owner decision if GitHub provenance is insufficient. | Pending |
+| 4 | QA-01 | Check both original upgrade inputs and preserve permitted exact bytes. Verify early pinned hashes and both upgrades using durable owner escrow when available. | Durable storage and permission pending |
+| 5 | OPS-03 | Do not label skipped probes fresh. Preserve historical times and verify pending versus actual same-second checked results. | Pending |
+| 5 | OPS-04 | Include incomplete retirement after active-record removal; show saved decision and recovery and fail readiness until completion. | Pending |
+| 5 | OPS-05 | Compare consistent inventory versions across external checks. Exercise concurrent add, removal and same-ID update. | Pending |
+| 5 | OPS-02 | Project live failures separately from stopped history and host prerequisites. Test enabled, wrong, duplicate, unavailable, blocked and stopped through both doctor entry points. | Pending |
+| 5 | CFG-01 | Keep canonical labels and provide checked republish after each component write failure. Preserve foreign files and fixed IDs. | Pending |
+| 5 | NET-02 | Skip identical resolved assignment; show saved assignment and real activation verdict on change. Verify no runtime transition for equality and visible offline/wrong-exit outcomes. | Pending |
+| 6 | SET-02 | Reject canonical TTY truncation before import. Native PTY tests cover 4,095/4,096 line and 64 KiB aggregate boundaries, cancellation and terminal restoration. | Pending |
+| 6 | SET-03 | Check assigned workdir as actual UID/groups without project execution. Test owner and named ACL denial, supplementary group and default ACL access. | Pending |
+| 6 | SET-04 | Verify protected AGY digest receipt and bounded unprivileged supported version; test legacy migration, incompatible binary and rollback. | Pending |
+| 6 | GIT-01 | Preserve existing Git config aliases while appending exact approved entries idempotently. | Pending |
+| 6 | GIT-03 | Validate source/account before changing destination status. Test source failure, mismatch, interrupted publication and retry. | Pending |
+| 6 | GIT-04 | Distinguish fixed provider, sign-in, identity and author failures. Only offer login for an applicable result; assert no secret output. | Pending |
+| 6 | GIT-02 | Reconcile the retain/purge credential contract before changing archived data. Exercise public retain, purge and later purge-by-ID with surviving control and zero revocation. | Retention decision pending |
+| 7 | OPS-06 | Provide actionable bounded busy outcome and measure delayed operation against unrelated Stop, same-box access and package exclusion. Narrow scope only with verified ownership and intent. | Pending |
+| 7 | UX-02 | Recover from selector timeout, denial and malformed JSON without dispatch; retry successfully in a PTY. | Pending |
+| 7 | UX-03 | Display existing DNS, preserve blank and offer explicit stopped-network reset; test fresh, retained, change and refusal. | Pending |
+| 7 | UX-05 | Align name/ID and stable JSON documentation, diagnostics semantics and installed examples, including missing shortcut and Unicode. | Pending |
+| 7 | UX-06 | Round-trip ordinary, Unicode, spaced and leading-hyphen names through menu and parser. | Pending |
+| 7 | UX-07 | Show fresh/retained prompt defaults and retry invalid choice. Test y/yes/n/no, blank, zero, EOF and interrupt. | Pending |
+| 8 | QA-02 | Capture loss-checked, attributed enforcing evidence for setup, failure, success and reboot. Relevant seeded denials require disposition and unrelated denials are kept distinct. | Pending |
+| 8 | INV-01 | Run two ordinary installed Creates and same-ID resume. Compare first failure stage across relay, publication, provider and protected intent without collecting private data. | Unresolved hypothesis |
+
+After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with both historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ## Phase closure
 

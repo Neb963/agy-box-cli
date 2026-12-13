@@ -2,13 +2,15 @@
 
 **Last completed phase:** P16 — Candidate qualification (historical).
 
-**Active phase:** P17 — Operator acceptance and release. Preserve the current box and all data. Release 4 passed automated qualification but actual acceptance exposed desktop usability and an unclassified repeated creation failure.
+**Active phase:** P17 — Reconciled audit corrections, exact qualification and operator acceptance. Preserve the existing box and all data. The release-5 qualification below is historical evidence.
 
-- [x] Original resolver, installer/menu, Plasma wrapper and native libsecret corrections; exact release-4 qualification passed.
-- [x] Fixed native Weston panel and profiles, named palette, removed default keyboard/terminal, explicit two-way text clipboard with selected-box isolation. Real KWin panel transfers and both security directions passed.
-- [x] Single-connection metadata and stop-only actual exit/reap corrections passed real enforcing desktop, native credential stress and reboot.
-- [x] Full exact release-5 RPM/installer qualification (all F/L/U/V), including historical P16 live upgrade and release-4 installer upgrade; acceptance-only artifact published after gate passes.
-- [ ] Remaining SPEC §11 actual workstation/provider/account acceptance and owner license/release decision.
+- [ ] Prevent wrong-target selection and fix owned Stop recovery and shutdown ordering.
+- [ ] Add native AGY readiness, honest status, and explicit clipboard capability and failure feedback.
+- [ ] Isolate inspection; correct repeated handoffs and add scoped copy review, recent selection, recovery receipt and bounded selection cost.
+- [ ] Fix workspace, account ownership, package maintenance and release provenance; preserve exact upgrade inputs.
+- [ ] Fix status projection, configuration retry and relay no-op, setup and GitHub provisioning; measure delay and repair remaining prompts and references.
+- [ ] Expand native audit windows and repeat full F/L/U/V qualification at the final code SHA. Track every report ID in the P17 audit table in phases.md.
+- [ ] Remaining SPEC §11 workstation/provider/account acceptance and owner license/release decision.
 
 **Historical upgrade baseline (not for further distribution):** release 4, `588d13413d43c22e6283cf1509636dbd733a0494`, [full 47522370844](https://github.com/Neb963/agy-box-cli/actions/runs/47522370844), RPM SHA-256 `e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e`, artifact 15934272704.
 
@@ -18,4 +20,4 @@
 
 **Qualified release-5 acceptance candidate:** source `824693e6deddc1ff58cc3ba8d0ea64f1947c193f`, [full 47544879581](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581) SUCCESS (11/11 mandatory jobs plus same-bytes publication; all four ordinary F/L/U passed). [Download acceptance-only bundle 15944165440](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581/artifacts/15944165440), expires 2027-03-05. RPM SHA-256 `756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467`; installer SHA-256 `4be532769c671ef416ce5e6bb06efa21a7201dfa4d376cfb70ccd5f0c3f48d1d`; artifact ZIP SHA-256 `89ae1ecf60c70ae72b475b7cb14e74b4d494d808da1680dc70cd3a9125dcb053`. Detailed actual evidence and job links in phases.md. The final desktop independently passed 256 native metadata observations, 512 exact native secret reads, real panel transfers, actual reserved-UID reap, and reboot credential/cookie persistence. No original intermittent abort or residual-process failure recurred after the corrections; exact earlier causes remain unclassified. No owner-approved release yet.
 
-**Next action (operator-only blocker):** use the exact qualified bundle, save work and run `bash ./install.sh` → Update (or Install only to resume retained/incomplete setup). Do not recreate, retire, purge or manually reset the existing box. Confirm installation doctor, existing box launch and actual workstation desktop/account/provider acceptance per SPEC §11, with sanitized results only. Investigate any actual repeated creation failure without demanding recreation. Keep P17 active until all required O evidence and explicit owner license/release decision are recorded; do not publish a final release before then.
+**Next action:** Implement the first corrective increment, run fast checks, push to main, and monitor exact-SHA Actions. Investigate workstation-only symptoms on supported disposable fixtures when available.

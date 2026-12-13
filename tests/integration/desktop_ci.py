@@ -405,11 +405,36 @@ def native_konsole(cfg, box, user, who):
 def verify_nested_permissions(session, user, who):
     # Exercise actual native authorization as the box UID, not just the
     # compositor's socket ownership or an operator-side registry listing.
-    # The nested wayland backend needs a visible parent output for repaint.
+    # Keep a visible, repainting client on the nested output. Weston applies
+    # capture authorization when its renderer services the request.
     x, y, width, height, _, _ = focus_panel(session.box, user, who)
     send_input(who, f"move {int(x + width / 2)} {int(y + height / 2)}\n")
-    session.run("""
-import os, re, subprocess, tempfile
+    animation = """
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QLabel
+
+application = QApplication([])
+label = QLabel()
+label.resize(360, 180)
+label.show()
+frames = 0
+
+def repaint():
+    global frames
+    if not label.windowHandle().isExposed():
+        return
+    if frames == 0:
+        print('EXPOSED', flush=True)
+    frames += 1
+    label.setText(str(frames))
+
+timer = QTimer()
+timer.timeout.connect(repaint)
+timer.start(40)
+application.exec()
+"""
+    session.run(f"""
+import os, re, select, subprocess, sys, tempfile
 from pathlib import Path
 from agy_box_cli import display
 names = display.verify_local()
@@ -421,18 +446,27 @@ for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
         'Privileged nested protocol was not denied: ' + name)
 if 'weston_capture_v1' in names:
     with tempfile.TemporaryDirectory() as directory:
-        env = dict(os.environ, XDG_PICTURES_DIR=directory, WAYLAND_DEBUG='client')
+        client = subprocess.Popen([sys.executable, '-I', '-c', {animation!r}],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM='wayland'))
         try:
-            result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
-                                    env=env, capture_output=True, timeout=10)
-        except subprocess.TimeoutExpired as error:
-            trace = error.stderr or b''
-            events = re.findall(rb'weston_capture_source_v1[@#][0-9]+[.]([a-z_]+)[(]', trace)
-            known = {b'format', b'formats_done', b'size', b'capture', b'failed', b'complete', b'retry'}
-            stages = {event.decode() for event in events if event in known}
-            if re.search(rb'weston_capture_v1[@#][0-9]+[.]create[(]', trace):
-                stages.add('create')
-            raise AssertionError('Native screenshooter timed out at capture stages ' + str(sorted(stages))) from None
+            assert select.select([client.stdout], [], [], 8)[0] and client.stdout.readline().strip() == b'EXPOSED', (
+                'Native nested capture-control surface was not exposed')
+            env = dict(os.environ, XDG_PICTURES_DIR=directory, WAYLAND_DEBUG='client')
+            try:
+                result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
+                                        env=env, capture_output=True, timeout=10)
+            except subprocess.TimeoutExpired as error:
+                trace = error.stderr or b''
+                events = re.findall(rb'weston_capture_source_v1[@#][0-9]+[.]([a-z_]+)[(]', trace)
+                known = {{b'format', b'formats_done', b'size', b'capture', b'failed', b'complete', b'retry'}}
+                stages = {{event.decode() for event in events if event in known}}
+                if re.search(rb'weston_capture_v1[@#][0-9]+[.]create[(]', trace):
+                    stages.add('create')
+                raise AssertionError('Native screenshooter timed out at capture stages ' + str(sorted(stages))) from None
+        finally:
+            client.terminate()
+            client.communicate(timeout=5)
         assert b'unauthorized' in result.stderr.lower(), 'Native capture authorization not denied'
         assert not list(Path(directory).iterdir()), 'Unauthorized screenshot was written'
 """)

@@ -408,9 +408,10 @@ def source_plan(tree, identifier):
         unresolved.extend("lineage:" + child for child in prior.difference(ids))
     paths = [*components(ids), *((("conversation_summaries.db" + ext,), False)
                                 for ext in ("", "-wal", "-shm", "-journal"))]
-    _, generation, size = fingerprints(tree, paths)
+    _, generation, budget, largest_database = fingerprints(tree, paths)
     return {"ids": ids, "workspace": workspace, "unresolved": sorted(set(unresolved)),
-            "generation": generation, "size": size}
+            "generation": generation, "size": budget.bytes, "entries": budget.files,
+            "largest_database": largest_database, "scratch_space": filesystem_space(tempfile.gettempdir())}
 
 
 def prior_transfer_children(tree, identifier):
@@ -448,6 +449,7 @@ def fingerprints(tree, paths):
     """Validate selected entries and describe their generation without reading bodies."""
     digest = hashlib.sha256()
     budget = Budget()
+    databases = {}
     present = []
     for path, directory in paths:
         exists = tree.exists(path, directory)
@@ -455,17 +457,25 @@ def fingerprints(tree, paths):
         if exists:
             for name, is_dir, _, info in tree.walk(path, directory):
                 budget.add(0 if is_dir else info.st_size)
+                if path[0] == "conversations" and path[1].endswith((".db", ".db-wal")):
+                    identifier = path[1].split(".", 1)[0]
+                    databases[identifier] = databases.get(identifier, 0) + info.st_size
                 digest.update(json.dumps((name, info.st_ino, info.st_dev, info.st_mode, info.st_size,
                                           info.st_mtime_ns, info.st_ctime_ns)).encode("ascii") + b"\n")
-    return present, digest.hexdigest(), budget.bytes
+    return present, digest.hexdigest(), budget, max(databases.values(), default=0)
+
+
+def filesystem_space(path):
+    space = os.statvfs(path)
+    return {"available": space.f_bavail * space.f_frsize, "block_size": space.f_frsize,
+            "filesystem": space.f_fsid}
 
 
 def destination_plan(tree, ids):
     if not tree.exists(("conversations",), True):
         fail("Destination AGY conversation directory was not initialized")
-    old, generation, _ = fingerprints(tree, components(ids))
-    space = os.fstatvfs(tree.fd)
-    return {"old": old, "generation": generation, "available": space.f_bavail * space.f_frsize}
+    old, generation, _, _ = fingerprints(tree, components(ids))
+    return {"old": old, "generation": generation, "space": filesystem_space(tree.fd)}
 
 
 def tar_entry(archive, path, directory, fd, info, budget):

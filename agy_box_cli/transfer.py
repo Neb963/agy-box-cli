@@ -22,7 +22,8 @@ from .conversations import validate_id
 from .identity import check_box_identity
 from .native import NativeError, Tool, run_tool
 from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file, remove_private_file
-from .transfer_worker import CAPACITY_ERROR, MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_valid, stage_name, validate_manifest
+from .transfer_worker import (CAPACITY_ERROR, MAX_BYTES, MAX_CONTROL, MAX_FILES, MAX_IDS,
+                              components, filesystem_space, ids_valid, stage_name, validate_manifest)
 
 MARKER = "conversation-transfer.json"
 PHASES = ("started", "prepared", "committed", "rolledback")
@@ -123,10 +124,13 @@ def clear():
 
 
 def validate_plan(plan, identifier):
-    if not isinstance(plan, dict) or set(plan) != {"ids", "workspace", "unresolved", "generation", "size"}:
+    keys = {"ids", "workspace", "unresolved", "generation", "size", "entries", "largest_database", "scratch_space"}
+    if not isinstance(plan, dict) or set(plan) != keys:
         raise StateError("Invalid source transfer plan")
     if (not _valid_generation(plan["generation"]) or type(plan["size"]) is not int
-            or not 0 <= plan["size"] <= MAX_BYTES):
+            or not 0 <= plan["size"] <= MAX_BYTES or type(plan["entries"]) is not int
+            or not 1 <= plan["entries"] <= MAX_FILES or type(plan["largest_database"]) is not int
+            or not 0 <= plan["largest_database"] <= plan["size"] or not _valid_space(plan["scratch_space"])):
         raise StateError("Invalid source transfer generation")
     ids = ids_valid(plan["ids"])
     if ids[0] != identifier:
@@ -154,17 +158,42 @@ def _valid_generation(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
+def _valid_space(space):
+    return (isinstance(space, dict) and set(space) == {"available", "block_size", "filesystem"}
+            and all(type(value) is int and value >= 0 for value in space.values())
+            and 0 < space["block_size"] <= 1024 * 1024 and space["filesystem"] < 2 ** 64)
+
+
 def _destination_plan(dst, marker, ids):
     result = run_worker(dst, marker, "preflight", ids)
-    if not isinstance(result, dict) or set(result) != {"old", "generation", "available"}:
+    if not isinstance(result, dict) or set(result) != {"old", "generation", "space"}:
         raise StateError("Invalid destination preflight response")
     flags = result["old"]
     if (not isinstance(flags, list) or len(flags) != len(components(ids))
             or any(type(flag) is not bool for flag in flags)
             or not _valid_generation(result["generation"])
-            or type(result["available"]) is not int or result["available"] < 0):
+            or not _valid_space(result["space"])):
         raise StateError("Invalid destination transfer generation")
     return result
+
+
+def _check_transfer_space(plan, destination, spool):
+    # Export overlaps the anonymous tar with one raw SQLite/WAL copy,
+    # a snapshot and possible journal. Import overlaps that tar with the
+    # new stage. Retained backups are renamed on the destination mount.
+    archive = plan["size"] + 8192 * plan["entries"] + 10240
+    scratch = 3 * plan["largest_database"] + 128 * 1024
+    stage = plan["size"] + (plan["entries"] + 16) * destination["block_size"]
+    if archive > spool["available"]:
+        raise StateError("Insufficient space for the transfer spool before export")
+    for label, required, target in (("source snapshot", scratch, plan["scratch_space"]),
+                                    ("destination stage", stage, destination)):
+        available = target["available"]
+        if target["filesystem"] and target["filesystem"] == spool["filesystem"]:
+            required += archive
+            available = min(available, spool["available"])
+        if required > available:
+            raise StateError(f"Insufficient space for the transfer {label} before export")
 
 
 def check_worker(box_id, nonce, action):
@@ -481,10 +510,9 @@ def _copy_attempt(src_ref, dst_ref, identifier, *, overwrite, allow_incomplete,
             destination = _destination_plan(dst, marker, plan["ids"])
             collisions = ["/".join(path) for present, (path, _) in
                           zip(destination["old"], components(plan["ids"])) if present]
-            space = os.statvfs(STATE_DIR)
-            if plan["size"] > min(destination["available"], space.f_bavail * space.f_frsize):
-                raise StateError("Insufficient space for the selected transfer before export")
-            scope = (src, dst, plan, destination["generation"])
+            _check_transfer_space(plan, destination["space"], filesystem_space(STATE_DIR))
+            reviewed_plan = {key: value for key, value in plan.items() if key != "scratch_space"}
+            scope = (src, dst, reviewed_plan, destination["generation"])
             if reviewed is not None and scope != reviewed:
                 raise StateError("Transfer scope changed. Review the current plan again.")
             if plan_only or review and (collisions and not overwrite

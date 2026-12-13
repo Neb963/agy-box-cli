@@ -98,7 +98,9 @@ class TransferTests(unittest.TestCase):
 
     def test_source_plan_explicit_unresolved(self):
         plan = {"ids": [A, C], "workspace": ["/srv/projects/alpha"],
-                "unresolved": ["database:" + C], "generation": "0" * 64, "size": 20}
+                "unresolved": ["database:" + C], "generation": "0" * 64, "size": 20,
+                "entries": 2, "largest_database": 12,
+                "scratch_space": {"available": 1048576, "block_size": 4096, "filesystem": 42}}
         self.assertEqual(transfer.validate_plan(plan, A), plan)
         for key, value in (("ids", [C]), ("workspace", ["relative"]),
                            ("unresolved", ["unknown:" + C]), ("unresolved", ["brain:../etc"])):
@@ -106,6 +108,17 @@ class TransferTests(unittest.TestCase):
             bad[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(StateError):
                 transfer.validate_plan(bad, A)
+
+    def test_capacity_estimate_combines_overlapping_allocations_on_one_filesystem(self):
+        spool = {"available": 500000, "block_size": 4096, "filesystem": 1}
+        staging = dict(spool, filesystem=2)
+        scratch = dict(spool, available=2000000, filesystem=3)
+        plan = {"size": 200000, "entries": 16, "largest_database": 39000, "scratch_space": scratch}
+        transfer._check_transfer_space(plan, staging, spool)
+        with self.assertRaisesRegex(StateError, "destination stage"):
+            transfer._check_transfer_space(plan, dict(staging, filesystem=1), spool)
+        with self.assertRaisesRegex(StateError, "source snapshot"):
+            transfer._check_transfer_space(dict(plan, scratch_space=dict(scratch, filesystem=1)), staging, spool)
 
     def test_pipe_relay_preserves_bytes_and_drains_diagnostics(self):
         data = bytes(range(256)) * 8192

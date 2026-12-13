@@ -547,6 +547,8 @@ The early fullscreen shortcut failed before the frame probe could run. Keep the 
 
 With the native parent seat connected, KWin and Konsole passed and Weston exposed the nested test surface. The client received no completed frame callbacks. Compare Mesa's software OpenGL renderer in the disposable guest without changing the configured candidate renderer, the private Wayland socket, or display access controls. Keep the production failure and require actual frame and capture evidence. [Enforcing desktop focus](https://github.com/Neb963/agy-box-cli/actions/runs/49151030014/job/151197894409)
 
+The Pixman run requested a frame callback and received none. The separate software OpenGL comparison also received none. Both paths exposed their test surfaces. Use the same animated client directly against the verified native direct and wrapped KWin listeners to locate the stall before changing the deployed renderer. [Renderer comparison](https://github.com/Neb963/agy-box-cli/actions/runs/49153129272/job/151204952466)
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

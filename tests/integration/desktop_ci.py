@@ -7,6 +7,7 @@ test-only desktop permission; production permission checks remain enabled.
 import base64
 from contextlib import closing
 import hashlib
+import inspect
 import os
 from pathlib import Path
 import pwd
@@ -450,10 +451,7 @@ def compare_software_renderer(box, cfg, user, who, Session):
             replacement.close(exit_shell=True)
 
 
-def verify_nested_protocols(session):
-    # Weston applies capture authorization while servicing the renderer.
-    # Observe actual frame callbacks from an animated nested surface.
-    animation = """
+FRAME_ANIMATION = """
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QLabel
 
@@ -477,10 +475,52 @@ timer.timeout.connect(repaint)
 timer.start(40)
 application.exec()
 """
+
+
+def rendered_frames(trace):
+    pending = set()
+    done = 0
+    requests = 0
+    for line in os.pread(trace.fileno(), 2 * 1024 * 1024, 0).splitlines():
+        frame = re.search(rb"wl_surface[@#][0-9]+[.]frame[(]new id wl_callback[@#]([0-9]+)[)]", line)
+        reply = re.search(rb"wl_callback[@#]([0-9]+)[.]done[(]", line)
+        if frame:
+            pending.add(frame[1])
+            requests += 1
+        if reply and reply[1] in pending:
+            pending.remove(reply[1])
+            done += 1
+    return requests, done
+
+
+def observe_parent_frames(who, label):
+    """Distinguish parent frame delivery from a nested-output stall."""
+    client = dict(who, env=dict(who["env"], WAYLAND_DEBUG="client"))
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as trace:
+        proc = subprocess.Popen([sys.executable, "-I", "-c", FRAME_ANIMATION], stdin=subprocess.DEVNULL,
+                                stdout=output, stderr=trace, **client)
+        try:
+            deadline = time.monotonic() + 6
+            while proc.poll() is None and rendered_frames(trace)[1] < 2 and time.monotonic() < deadline:
+                time.sleep(0.1)
+            requested, done = rendered_frames(trace)
+            exposed = b"EXPOSED" in os.pread(output.fileno(), 128, 0).splitlines()
+            print(f"KWin {label} frame observation exposed={exposed} requested={requested} completed={done}",
+                  flush=True)
+        finally:
+            terminate(proc)
+
+
+def verify_nested_protocols(session):
+    # Weston applies capture authorization while servicing the renderer.
+    # Observe actual frame callbacks from an animated nested surface.
     session.run(f"""
 import os, re, select, subprocess, sys, tempfile, time
 from pathlib import Path
 from agy_box_cli import display
+
+{inspect.getsource(rendered_frames)}
+
 names = display.verify_local()
 for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
     result = subprocess.run(['/usr/local/bin/agy-ci-wayland-bind-probe', name],
@@ -490,37 +530,23 @@ for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
         'Privileged nested protocol was not denied: ' + name)
 if 'weston_capture_v1' in names:
     with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as trace:
-        client = subprocess.Popen([sys.executable, '-I', '-c', {animation!r}],
+        client = subprocess.Popen([sys.executable, '-I', '-c', {FRAME_ANIMATION!r}],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=trace, env=dict(os.environ, QT_QPA_PLATFORM='wayland', WAYLAND_DEBUG='client'))
-        def rendered_frames():
-            pending = set()
-            done = 0
-            requests = 0
-            for line in os.pread(trace.fileno(), 2 * 1024 * 1024, 0).splitlines():
-                frame = re.search(rb'wl_surface[@#][0-9]+[.]frame[(]new id wl_callback[@#]([0-9]+)[)]', line)
-                reply = re.search(rb'wl_callback[@#]([0-9]+)[.]done[(]', line)
-                if frame:
-                    pending.add(frame[1])
-                    requests += 1
-                if reply and reply[1] in pending:
-                    pending.remove(reply[1])
-                    done += 1
-            return requests, done
         try:
             assert select.select([client.stdout], [], [], 8)[0] and client.stdout.readline().strip() == b'EXPOSED', (
                 'Native nested capture-control surface was not exposed')
             deadline = time.monotonic() + 5
-            while rendered_frames()[1] < 2 and time.monotonic() < deadline:
+            while rendered_frames(trace)[1] < 2 and time.monotonic() < deadline:
                 time.sleep(0.1)
-            requested, initial = rendered_frames()
+            requested, initial = rendered_frames(trace)
             assert initial >= 2, ('Weston did not complete native frame callbacks for the exposed surface. '
                                   'Requested ' + str(requested) + ', completed ' + str(initial))
             try:
                 result = subprocess.run([{CAPTURE_PROBE!r}], cwd=directory, capture_output=True, timeout=10)
             except subprocess.TimeoutExpired:
                 raise AssertionError('Native capture did not respond during ' +
-                                     str(rendered_frames()[1] - initial) + ' completed native frames') from None
+                                     str(rendered_frames(trace)[1] - initial) + ' completed native frames') from None
         finally:
             client.terminate()
             client.communicate(timeout=5)
@@ -1044,10 +1070,12 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
                                stderr=subprocess.DEVNULL, **who)
         wait_for(lambda: (root / "bus").exists(), "Operator bus failed")
         kwin, _ = start_kwin(user, root, who, wrapped=False)
+        observe_parent_frames(who, "direct")
         terminate(kwin)
         kwin = None
         wait_for(lambda: display.parent_session(user) is None, "Direct KWin session survived")
         kwin, parent = start_kwin(user, root, who)
+        observe_parent_frames(who, "wrapped")
         subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True, timeout=30, **who)
         verify_direct(root, who)
         native_konsole(cfg, a, user, who)

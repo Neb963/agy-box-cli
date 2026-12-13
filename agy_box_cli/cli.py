@@ -309,8 +309,13 @@ def dispatch(cli, args):
                                      field(row["children"]))))
                 return 0
             if args.command == "stop":
-                management.stop(args.box)
+                quality = management.stop(args.box)
                 print("Owned execution and network runtime stopped.")
+                print({"GRACEFUL": "Workloads terminated gracefully.",
+                       "FORCED": "Systemd forced workload termination.",
+                       "ABORTED": "A workload terminated with SIGABRT.",
+                       "UNKNOWN": "Workload termination outcome could not be verified.",
+                       "NO_WORKLOAD": "No workloads required termination."}[quality])
                 return 0
             if args.command == "doctor":
                 from . import clipboard

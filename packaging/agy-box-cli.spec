@@ -88,6 +88,7 @@ install -D -m 0755 bin/agy %{buildroot}%{_libexecdir}/agy-box-cli/bin/agy
 ln -s chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium-browser
 install -m 0755 host-clipboard %{buildroot}%{_libexecdir}/agy-box-cli/host-clipboard
 install -m 0644 packaging/weston.ini packaging/clipboard-from-system.png packaging/clipboard-to-system.png %{buildroot}%{_libexecdir}/agy-box-cli/
+install -m 0644 packaging/shell.bashrc %{buildroot}%{_libexecdir}/agy-box-cli/
 install -D -m 0644 packaging/agy-box-cli.1 %{buildroot}%{_mandir}/man1/agy-box-cli.1
 install -m 0644 agy_box_cli/*.py %{buildroot}%{python3_sitelib}/agy_box_cli/
 install -d -m 0700 %{buildroot}%{_sysconfdir}/agy-box-cli/boxes
@@ -95,6 +96,10 @@ install -d -m 0700 %{buildroot}%{_localstatedir}/lib/agy-box-cli
 install -D -m 0644 packaging/agy_box_cli.cil %{buildroot}%{_datadir}/selinux/packages/targeted/agy_box_cli.cil
 install -D -m 0644 packaging/agy-box-cli.tmpfiles %{buildroot}%{_tmpfilesdir}/agy-box-cli.conf
 install -D -m 0644 packaging/agy-box-cli-guard.service %{buildroot}%{_unitdir}/agy-box-cli-guard.service
+for purpose in shell auth inspect transfer diagnostic keyring bus; do
+    install -D -m 0644 packaging/workload-stop.conf \
+        "%{buildroot}%{_unitdir}/agy-box-cli-$purpose-.service.d/90-agy-workload-stop.conf"
+done
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../agy-box-cli-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/agy-box-cli-guard.service
 
@@ -138,4 +143,11 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/lib/agy-box-cli
 %{_tmpfilesdir}/agy-box-cli.conf
 %{_unitdir}/agy-box-cli-guard.service
+%{_unitdir}/agy-box-cli-shell-.service.d/
+%{_unitdir}/agy-box-cli-auth-.service.d/
+%{_unitdir}/agy-box-cli-inspect-.service.d/
+%{_unitdir}/agy-box-cli-transfer-.service.d/
+%{_unitdir}/agy-box-cli-diagnostic-.service.d/
+%{_unitdir}/agy-box-cli-keyring-.service.d/
+%{_unitdir}/agy-box-cli-bus-.service.d/
 %{_unitdir}/multi-user.target.wants/agy-box-cli-guard.service

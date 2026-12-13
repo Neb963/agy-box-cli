@@ -563,7 +563,8 @@ def main():
             print("Private credentials: " + state
                   + (" (use the native provider to initialize/unlock)"
                      if state != "UNLOCKED" else ""), flush=True)
-            os.execv("/bin/bash", ("/bin/bash", "--noprofile", "--norc", "-i"))
+            os.execv("/bin/bash", ("/bin/bash", "--noprofile", "--rcfile",
+                                   "/usr/libexec/agy-box-cli/shell.bashrc", "-i"))
         elif len(sys.argv) == 2 and sys.argv[1] == "metadata":
             print(*_metadata_worker(), flush=True)
         elif len(sys.argv) == 2 and sys.argv[1] == "status":

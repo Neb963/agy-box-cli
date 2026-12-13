@@ -84,6 +84,12 @@ def main():
                     and stat.S_IMODE(info.st_mode) == 0o644, "Unsafe installed display resource")
         for path in ("/usr/bin/wl-copy", "/usr/bin/wl-paste", "/usr/bin/kdialog"):
             require(os.access(path, os.X_OK), "Missing packaged clipboard prerequisite")
+        for path in (Path("/usr/libexec/agy-box-cli/shell.bashrc"),
+                     *(Path("/usr/lib/systemd/system") / f"agy-box-cli-{kind}-.service.d/90-agy-workload-stop.conf"
+                       for kind in ("shell", "auth", "inspect", "transfer", "diagnostic", "keyring", "bus"))):
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o644, "Unsafe installed Stop configuration")
     for path in ("/etc/agy-box-cli", "/etc/agy-box-cli/boxes",
                  "/var/lib/agy-box-cli", "/run/agy-box-cli"):
         private_directory(path)

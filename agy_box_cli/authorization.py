@@ -98,11 +98,10 @@ def _main(argv=None):
             if argv[0] == "desktop":
                 from .agy_binary import require_clear, verify_installed
                 from .identity import check_box_identity
-                from .execution import excluded
+                from .execution import require_admission
                 from .display import ensure_locked
                 require_clear()
-                if excluded(box_id):
-                    raise StateError("Interrupted execution operation; run stop or copy --recover before opening")
+                require_admission(box_id, "opening Desktop")
                 if check_box_identity(box, config.project_gid) != box:
                     raise StateError("Box identity differs from canonical configuration")
                 verify_installed()

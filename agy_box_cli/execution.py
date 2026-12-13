@@ -1,5 +1,6 @@
 """Authorized PTY workload services, launch exclusion and owned lifecycle."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -57,9 +58,20 @@ def excluded(box_id):
             or transfer_excluded(box_id) or retirement_excluded(box_id))
 
 
-def _log(operation, box, result, nonce):
+def require_admission(box_id, action):
+    from .lifecycle import require_available
+    from .transfer import excluded as transfer_excluded
+    require_available(box_id)
+    if transfer_excluded(box_id):
+        raise StateError("Conversation transfer incomplete; run copy --recover before " + action)
+    if any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect")):
+        raise StateError("Interrupted execution operation; run stop before " + action)
+
+
+def _log(operation, box, result, nonce, *, stop_details=""):
     syslog.openlog("agy-box-cli")
-    syslog.syslog(syslog.LOG_INFO, f"operation={operation} box={box.id} component=execution result={result} correlation={nonce}")
+    syslog.syslog(syslog.LOG_INFO, f"operation={operation} box={box.id} component=execution result={result} "
+                 f"correlation={nonce}" + stop_details)
 
 
 def slice_name(box_id):
@@ -81,10 +93,21 @@ def description(intent, purpose="shell"):
     return "agy-box-cli " + purpose + " " + intent.id + " " + intent.nonce
 
 
-def _info(unit):
+def _remaining(deadline, maximum=10):
+    if deadline is None:
+        return maximum
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise StateError("Execution shutdown deadline elapsed; run stop to resume")
+    return min(maximum, seconds)
+
+
+def _info(unit, deadline=None):
     result = run_tool(Tool.SYSTEMCTL, ("show", unit,
-                      "--property=LoadState,ActiveState,Description,User,Group,Slice,NetworkNamespacePath,Transient,ControlGroup,FreezerState,MainPID,PrivateNetwork"),
-                      allow_missing_unit=True)
+                      "--property=LoadState,ActiveState,Description,User,Group,Slice,NetworkNamespacePath,Transient,"
+                      "ControlGroup,FreezerState,MainPID,PrivateNetwork,Result,ExecMainCode,ExecMainStatus,"
+                      "TimeoutStopFailureMode,FinalKillSignal"),
+                      timeout=_remaining(deadline), allow_missing_unit=True)
     data = dict(line.split("=", 1) for line in result.decode().splitlines() if "=" in line)
     if "LoadState" not in data:
         raise StateError("Cannot determine execution unit state")
@@ -114,7 +137,7 @@ def _owned(box, unit, info):
     return True
 
 
-def units(box):
+def units(box, deadline=None):
     pattern = "agy-box-cli-shell-" + box.id + "-*.service"
     result = run_tool(Tool.SYSTEMCTL, ("list-units", "--all", "--type=service", "--plain",
                       "--no-legend", "--no-pager", pattern,
@@ -122,13 +145,14 @@ def units(box):
                       "agy-box-cli-inspect-" + box.id + "-*.service",
                       "agy-box-cli-transfer-" + box.id + "-*.service",
                       "agy-box-cli-diagnostic-" + box.id + "-*.service",
-                      *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)))
+                      *(credentials.unit_name(box.id, kind) for kind in credentials.KINDS)),
+                      timeout=_remaining(deadline))
     owned = []
     for line in result.decode().splitlines():
         if not line.strip():
             continue
         unit = line.split()[0]
-        info = _info(unit)
+        info = _info(unit, deadline)
         if _owned(box, unit, info):
             owned.append((unit, info))
     return owned
@@ -169,9 +193,9 @@ def _process_exit_state(entry):
         return "UNKNOWN"
 
 
-def verify_processes(box, owned):
+def verify_processes(box, owned, *, quiescent=()):
     """Never adopt or kill an arbitrary same-UID host process."""
-    prefixes = [cgroup(box.id) + "/" + unit for unit, _ in owned]
+    prefixes = [cgroup(box.id) + "/" + unit for unit, _ in owned if unit not in quiescent]
     for entry in Path("/proc").iterdir():
         if not entry.name.isdecimal():
             continue
@@ -247,7 +271,7 @@ def shell_arguments(box, record, intent, term, credential_pids):
             "--property=NetworkNamespacePath=" + gateway.NETNS_DIR + "/" + record.link.namespace,
             "--property=ExitType=cgroup", "--property=KillMode=control-group",
             "--property=Delegate=yes", "--property=DelegateSubgroup=workloads",
-            "--property=Restart=no", "--property=TimeoutStopSec=5s",
+            "--property=Restart=no", "--property=TimeoutStopSec=12s",
             "--property=UMask=0002",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-start "
             + intent.id + " " + intent.nonce,
@@ -307,8 +331,7 @@ def launch_locked(box, config, term):
     """Start under the global lock; caller waits for the PTY outside it."""
     from .agy_binary import require_clear, verify_installed
     require_clear()
-    if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop or copy --recover before opening")
+    require_admission(box.id, "opening")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir, box=box)
@@ -410,8 +433,7 @@ def github_locked(box, config, data, *, action="provision"):
     require_clear()
     if action not in ("provision", "remove") or not isinstance(data, bytes):
         raise StateError("Invalid GitHub provisioning operation")
-    if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop or copy --recover before GitHub refresh")
+    require_admission(box.id, "GitHub refresh")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     verify_workdir(config, box.workdir, box=box)
@@ -564,8 +586,7 @@ def inspect_locked(box, config, *, diagnostic=False, credential_pids=None):
     from .agy_binary import require_clear
     from .conversations import MAX_OUTPUT, refusal_reason, validate_result, validate_diagnostic
     require_clear()
-    if excluded(box.id):
-        raise StateError("Interrupted execution operation; run stop or copy --recover before listing")
+    require_admission(box.id, "listing")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
     if not host_guard.running_systemd():
@@ -627,49 +648,126 @@ def inspect_locked(box, config, *, diagnostic=False, credential_pids=None):
         raise
 
 
-def _wait_stopped(box, timeout=5):
-    """Observe actual quiescence after the owned systemd stop, not retry it.
-
-    A collected unit can disappear before an exiting process is reaped.
-    Only wait on an explicitly exiting or vanished process. A live or
-    unclassified foreign process still fails immediately. The mutation
-    lock, durable stop intent and closed network gate remain in force.
-    """
-    deadline = time.monotonic() + timeout
+def _verify_stop_processes(box, owned, deadline, *, quiescent=()):
+    # A collected unit can disappear before the kernel reaps a process.
+    # Only give explicitly exiting or vanished processes time to disappear.
     while True:
-        remaining = units(box)
-        if any(info.get("ActiveState") not in ("inactive", "failed") for _, info in remaining):
-            raise StateError("Box execution services are still active")
         try:
-            verify_processes(box, remaining)
+            verify_processes(box, owned, quiescent=quiescent)
         except UnmanagedProcessError as error:
             if error.exit_state not in ("EXITING", "GONE") or time.monotonic() >= deadline:
                 raise
-            time.sleep(0.1)
+            time.sleep(max(0, min(0.1, deadline - time.monotonic())))
             continue
-        return remaining
-
-
-def _stop_units(box, owned):
-    if not owned:
         return
-    names = {name for name, _ in owned}
+
+
+def _active(info):
+    return info.get("ActiveState") not in ("inactive", "failed")
+
+
+def _wait_stopped(box, timeout=5):
+    """Require all reserved-UID processes to disappear, even in an empty cgroup."""
+    deadline = time.monotonic() + timeout
+    remaining = units(box, deadline)
+    if any(_active(info) for _, info in remaining):
+        raise StateError("Box execution services are still active; run stop to resume")
+    _verify_stop_processes(box, remaining, deadline, quiescent={unit for unit, _ in remaining})
+    return remaining
+
+
+def _cgroup_empty(box, unit=""):
+    group = Path("/sys/fs/cgroup" + cgroup(box.id)) / unit
     try:
-        run_tool(Tool.SYSTEMCTL, ("stop", *sorted(names)), timeout=30)
+        return "populated 0" in (group / "cgroup.events").read_text().splitlines()
+    except FileNotFoundError:
+        return not group.exists()
+
+
+def _request_stop(current, deadline):
+    names = tuple(sorted(unit for unit, info in current.items()
+                         if _active(info) and info.get("ActiveState") != "deactivating"))
+    if not names:
+        return True
+    result = run_tool(Tool.SYSTEMCTL, ("list-jobs", "--full", "--no-legend", "--no-pager", *names),
+                      timeout=_remaining(deadline, 3))
+    stopping = {row[1] for row in (line.split() for line in result.decode().splitlines())
+                if len(row) >= 3 and row[2] == "stop"}
+    targets = tuple(name for name in names if name not in stopping)
+    if not targets:
+        return True
+    try:
+        run_tool(Tool.SYSTEMCTL, ("stop", "--no-block", *targets), timeout=_remaining(deadline, 3))
     except NativeError:
-        # A collected transient unit can disappear during the request.
-        # Refresh the owned units, but keep the caller's shutdown order.
-        for unit, info in units(box):
-            if unit in names and info.get("ActiveState") not in ("inactive", "failed"):
+        return False
+    return True
+
+
+def _stop_units(box, owned, deadline, *, quiescent=()):
+    names = {name for name, _ in owned}
+    if not names:
+        return {}
+    stopped = names.union(quiescent)
+    attempts = 0
+    while True:
+        remaining = units(box, deadline)
+        current = {unit: info for unit, info in remaining if unit in names}
+        if not any(_active(info) for info in current.values()) and all(
+                _cgroup_empty(box, unit) for unit in stopped):
+            _verify_stop_processes(box, remaining, min(deadline, time.monotonic() + 5), quiescent=stopped)
+            return current
+        if attempts < 2:
+            # A request failure can race transient collection or an accepted
+            # job. Refresh verified ownership and jobs before one possible retry.
+            attempts = 2 if _request_stop(current, deadline) else attempts + 1
+        time.sleep(_remaining(deadline, 0.1))
+
+
+@contextmanager
+def _keep_stop_results(owned, deadline):
+    """Hold systemd references on a private host bus until we read the results."""
+    bus = None
+    if not owned:
+        yield
+        return
+    try:
+        import dbus
+        try:
+            bus = dbus.bus.BusConnection("unix:path=/run/dbus/system_bus_socket")
+            manager = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                                                    introspect=False), "org.freedesktop.systemd1.Manager")
+            for name, _ in owned:
                 try:
-                    run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
-                except NativeError:
-                    current = _info(unit)
-                    if _owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
-                        raise
-    if any(unit in names and info.get("ActiveState") not in ("inactive", "failed")
-           for unit, info in units(box)):
-        raise StateError("Box execution services are still active")
+                    manager.RefUnit(name, timeout=_remaining(deadline, 0.5))
+                except dbus.DBusException:
+                    # The unit may have exited already. Missing results are uncertain.
+                    continue
+        except dbus.DBusException:
+            pass
+        yield
+    finally:
+        if bus is not None:
+            bus.close()
+
+
+def _stop_quality(workloads, results, recovering):
+    if not workloads:
+        return "UNKNOWN" if recovering else "NO_WORKLOAD"
+    qualities = set()
+    for unit, _ in workloads:
+        info = results.get(unit, {})
+        code, status = info.get("ExecMainCode"), info.get("ExecMainStatus")
+        if code in ("2", "3") and status == "6":
+            qualities.add("ABORTED")
+        elif ((code, status) == ("2", "9") or
+              (info.get("Result") == "timeout" and info.get("TimeoutStopFailureMode") == "terminate"
+               and info.get("FinalKillSignal") in ("9", "SIGKILL"))):
+            qualities.add("FORCED")
+        elif info.get("Result") == "success" and (code, status) in (("1", "0"), ("2", "15")):
+            qualities.add("GRACEFUL")
+        else:
+            qualities.add("UNKNOWN")
+    return next(quality for quality in ("ABORTED", "FORCED", "UNKNOWN", "GRACEFUL") if quality in qualities)
 
 
 def stop_locked(box):
@@ -677,13 +775,15 @@ def stop_locked(box):
     from .transfer import excluded as transfer_excluded
     if transfer_excluded(box.id):
         raise StateError("Conversation transfer incomplete; run copy --recover")
-    intent = _intent(box.id, "stop") or Intent(box.id, secrets.token_hex(8))
+    previous = _intent(box.id, "stop")
+    intent = previous or Intent(box.id, secrets.token_hex(8))
     _save(intent, "stop")
-    _clear(box.id, "start")
-    _clear(box.id, "auth")
-    _clear(box.id, "inspect")
+    stage, remaining, quality = "EXCLUSION", "RUNTIME", "UNKNOWN"
     try:
+        for kind in ("start", "auth", "inspect"):
+            _clear(box.id, kind)
         if host_guard.running_systemd():
+            stage, remaining = "NETWORK_GATE", "NETWORK"
             record = activation._runtime(box.id)
             block_error = None
             if record is not None:
@@ -691,35 +791,58 @@ def stop_locked(box):
                     activation.block_for_stop(record)
                 except (StateError, NativeError, OSError, ValueError) as error:
                     block_error = error
-            # Even if enforcement was damaged, terminate verified owned services.
-            # Never kill an arbitrary same-UID process outside their cgroups.
-            owned = units(box)
+            # Even if enforcement was damaged, terminate only verified owned services.
+            stage, remaining = "OWNERSHIP", "PROCESSES"
+            deadline = time.monotonic() + 35
+            owned = units(box, deadline)
+            _verify_stop_processes(box, owned, min(deadline, time.monotonic() + 5))
             if owned:
-                if _info(slice_name(box.id)).get("FreezerState") != "running":
-                    run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
-                _stop_units(box, [(unit, info) for unit, info in owned
-                                  if credentials.kind_for(box, unit) is None])
-                _stop_units(box, [(unit, info) for unit, info in units(box)
-                                  if credentials.kind_for(box, unit) is not None])
-            _wait_stopped(box)
+                stage, remaining = "THAW", "CGROUP"
+                if _info(slice_name(box.id), deadline).get("FreezerState") != "running":
+                    run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=_remaining(deadline, 5))
+            stage, remaining = "WORKLOADS", "WORKLOAD"
+            workloads = [(unit, info) for unit, info in owned if credentials.kind_for(box, unit) is None]
+            with _keep_stop_results(workloads, deadline):
+                results = _stop_units(box, workloads, deadline)
+                quality = _stop_quality(workloads, results, previous is not None)
+            quiescent = {unit for unit, _ in workloads}
+            for kind in ("keyring", "bus"):
+                stage, remaining = kind.upper(), "CREDENTIAL"
+                providers = [(unit, info) for unit, info in units(box, deadline)
+                             if credentials.kind_for(box, unit) == kind]
+                _stop_units(box, providers, deadline, quiescent=quiescent)
+                quiescent.update(unit for unit, _ in providers)
+            stage, remaining = "QUIESCENCE", "PROCESSES"
+            _wait_stopped(box, timeout=_remaining(deadline, 5))
             directory = Path("/sys/fs/cgroup" + cgroup(box.id))
+            remaining = "CGROUP"
             if directory.exists():
-                events = (directory / "cgroup.events").read_text().splitlines()
-                if "populated 0" not in events:
+                if not _cgroup_empty(box):
                     raise StateError("Box execution cgroup is still populated")
-                run_tool(Tool.SYSTEMCTL, ("stop", slice_name(box.id)), timeout=30)
+                run_tool(Tool.SYSTEMCTL, ("stop", slice_name(box.id)), timeout=_remaining(deadline, 5))
+            stage, remaining = "NETWORK", "NETWORK"
             if block_error is not None:
                 raise StateError("Workloads stopped; invalid network enforcement requires recovery") from block_error
             activation.stop_box(box.id)
+            stage, remaining = "DISPLAY", "DISPLAY"
             display.stop_locked(box)
+            stage, remaining = "RUNTIME", "RUNTIME"
             runtime.remove(box)
         elif (activation._runtime(box.id) is not None or os.path.lexists(runtime.path(box))
               or os.path.lexists(display.path(box.id))):
             raise StateError("Booted systemd host required for runtime teardown")
+        else:
+            quality = "UNKNOWN" if previous is not None else "NO_WORKLOAD"
+        stage, remaining = "INTENT", "INTENT"
         _clear(box.id, "stop")
-        _log("stop", box, "STOPPED", intent.nonce)
-    except BaseException:
-        _log("stop", box, "ERROR", intent.nonce)
+        _log("stop", box, "STOPPED", intent.nonce,
+             stop_details=f" stage=COMPLETE termination={quality} remaining=NONE recovery=no")
+        return quality
+    except BaseException as error:
+        if isinstance(error, UnmanagedProcessError):
+            remaining = "EXITING_PROCESS" if error.exit_state in ("EXITING", "GONE") else "UNVERIFIED_PROCESS"
+        _log("stop", box, "ERROR", intent.nonce,
+             stop_details=f" stage={stage} termination={quality} remaining={remaining} recovery=yes")
         raise
 
 

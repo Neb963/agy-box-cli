@@ -131,6 +131,11 @@ class Session:
         result, self.buffer = self.buffer[:index], self.buffer[index:]
         return result
 
+    def send(self, command):
+        pending = memoryview((command + "\n").encode())
+        while pending:
+            pending = pending[os.write(self.fd, pending):]
+
     def run(self, code, timeout=30):
         marker = "P05-" + secrets.token_hex(8)
         # Markers are only in encoded Python, never in the terminal echo.
@@ -139,20 +144,16 @@ class Session:
                   + "    print(" + repr(marker + "-FAIL") + ", flush=True)\n"
                   + "else:\n    print(" + repr(marker + "-OK") + ", flush=True)\n")
         payload = base64.b64encode(script.encode()).decode()
-        def send(command):
-            pending = memoryview((command + "\n").encode())
-            while pending:
-                pending = pending[os.write(self.fd, pending):]
         try:
             # Stay well below the canonical TTY line limit, and wait for
             # each assignment before sending another. Real stdin remains a
             # PTY for the Python fixture, including its interactive tests.
             for offset in range(0, len(payload), 768):
                 previous = "$__agy_ci_payload" if offset else ""
-                send("__agy_ci_payload=" + previous + "'" + payload[offset:offset+768] + "'")
+                self.send("__agy_ci_payload=" + previous + "'" + payload[offset:offset+768] + "'")
                 self.read_until(b"$ ", timeout=timeout)
-            send("/usr/bin/python3 -I -c 'import base64,sys; exec(base64.b64decode(sys.argv[1]))' "
-                 '"$__agy_ci_payload"; unset __agy_ci_payload')
+            self.send("/usr/bin/python3 -I -c 'import base64,sys; exec(base64.b64decode(sys.argv[1]))' "
+                      '"$__agy_ci_payload"; unset __agy_ci_payload')
             output = self.read_until((marker + "-").encode(), timeout)
             outcome = self.read_until(b"\n", timeout)
             check(outcome.strip() == b"OK",
@@ -460,6 +461,111 @@ assert p.returncode == 0, p.stderr.decode(errors='replace')[-1200:]
         print("PASS: actual nested child network namespace distinct from box/host, no initial-host listener arrivals", flush=True)
 
 
+def shell_units(box):
+    return [unit for unit, _ in execution.units(box) if unit.startswith("agy-box-cli-shell-")]
+
+
+def shell_stop_journal(unit):
+    return subprocess.check_output(["/usr/bin/journalctl", "--boot", "--no-pager", "--quiet",
+                                    "--output=cat", "--unit=" + unit, "_PID=1"], timeout=10).lower()
+
+
+def check_graceful_stop(units):
+    for unit in units:
+        journal = shell_stop_journal(unit)
+        check(b"stopped " in journal and not any(word in journal for word in
+              (b"timed out", b"timeout", b"sigabrt", b"dumped", b"sigkill")),
+              "PID 1 recorded unexpected shell escalation or no completed Stop")
+
+
+def shutdown_regression(box, cfg, other):
+    def public_stop():
+        return subprocess.run([CLI, "stop", box.id], capture_output=True, timeout=45)
+
+    def assert_stopped():
+        check(not execution.units(box) and activation._runtime(box.id) is None
+              and not Path(runtime.path(box)).exists() and not execution.excluded(box.id),
+              "Stop left a runtime resource or durable intent")
+        execution.verify_processes(box, [])
+        other.run("assert True")
+
+    idle = Session(box, cfg)
+    try:
+        names = shell_units(box)
+        check(len(names) == 1, "Expected one idle workload")
+        policy = subprocess.check_output(["/usr/bin/systemctl", "show", names[0],
+            "--property=KillMode,KillSignal,SendSIGHUP,TimeoutStopFailureMode,SendSIGKILL,FinalKillSignal,TimeoutStopUSec"],
+            timeout=10).splitlines()
+        expected = {b"KillMode=control-group", b"KillSignal=15", b"SendSIGHUP=no", b"SendSIGKILL=yes",
+                    b"TimeoutStopFailureMode=terminate", b"FinalKillSignal=9", b"TimeoutStopUSec=12s"}
+        check(set(policy) == expected, "Unexpected effective native shell stop policy: " + repr(sorted(policy)))
+        foreign = subprocess.Popen(["/usr/bin/sleep", "60"], user=box.subuid, group=box.subgid,
+                                   extra_groups=[], stdin=subprocess.DEVNULL)
+        try:
+            denied = public_stop()
+            check(denied.returncode == 3 and b"Unmanaged process with box or subordinate UID" in denied.stderr
+                  and foreign.poll() is None and shell_units(box) == names,
+                  "Stop signaled or accepted a foreign reserved subordinate process")
+            check(execution._intent(box.id, "stop") is not None and activation._runtime(box.id).gate_mode == "offline",
+                  "Ownership refusal lost exclusion or left egress open")
+        finally:
+            foreign.terminate()
+            foreign.wait(timeout=5)
+        before = time.monotonic()
+        result = public_stop()
+        check(result.returncode == 0 and b"Workloads terminated gracefully." in result.stdout
+              and time.monotonic() - before < 8, "Idle Bash did not stop promptly and gracefully")
+        check_graceful_stop(names)
+        assert_stopped()
+    finally:
+        idle.close()
+    print("PASS: native idle Bash graceful Stop; foreign subordinate UID refused with egress closed", flush=True)
+
+    nested = Session(box, cfg)
+    try:
+        unit, = shell_units(box)
+        nested.send("/bin/bash --noprofile --norc -i")
+        nested.read_until(b"$ ")
+        nested.send("trap '' TERM; printf '%s%s\\n' PIPELINE -READY; /usr/bin/sleep 120 | /usr/bin/sleep 120")
+        nested.read_until(b"PIPELINE-READY")
+        os.write(nested.fd, b"\x1a")
+        nested.read_until(b"Stopped")
+        nested.read_until(b"$ ")
+        before = time.monotonic()
+        interrupted = subprocess.run([sys.executable, "-I", "-c", """
+import os, sys
+from agy_box_cli import execution, management
+request = execution._request_stop
+def interrupt(*args):
+    if request(*args):
+        os._exit(79)
+    raise SystemExit(90)
+execution._request_stop = interrupt
+management.stop(sys.argv[1])
+""", box.id], capture_output=True, timeout=25)
+        intent = execution._intent(box.id, "stop")
+        check(interrupted.returncode == 79 and intent is not None
+              and execution._info(unit).get("ActiveState") == "deactivating",
+              "Controller interruption did not leave the original native Stop job active")
+        refused = Session(box, cfg, reject="Interrupted execution operation; run stop before opening")
+        refused.close()
+        result = public_stop()
+        elapsed = time.monotonic() - before
+        check(result.returncode == 0 and b"Systemd forced workload termination." in result.stdout
+              and 10 <= elapsed < 30, "Interrupted Stop did not converge with the original bounded SIGKILL")
+        journal = shell_stop_journal(unit)
+        check((b"sigkill" in journal or b"status=9/kill" in journal) and b"timeout" in journal
+              and b"sigabrt" not in journal and b"dumped" not in journal,
+              "Native forced Stop failed timeout or signal assertions")
+        assert_stopped()
+        repeat = public_stop()
+        check(repeat.returncode == 0 and b"No workloads required termination." in repeat.stdout,
+              "Repeated public Stop was not idempotent")
+    finally:
+        nested.close()
+    print("PASS: native nested Bash, suspended pipeline, interrupted Stop job and bounded SIGKILL without abort", flush=True)
+
+
 def exercise(directory, fixture):
     # Retire P04's lower-level fake identities. P05 uses genuine persistent
     # identities and the public CLI/sudo launcher, not a bypassed workload.
@@ -672,6 +778,7 @@ management.stop(box)
                 current.close()
         print("PASS: repeat public Stop after real gate, workload, namespace, record and runtime interruptions",
               flush=True)
+        shutdown_regression(a, cfg, other)
         # Offline open has valid default-deny gate and no provider refresh;
         # remove only the synthetic peer's per-relay rejection for recovery.
         fixture.ns(fixture.PEER, fixture.NFT, "-f", "-", data=(

@@ -4,6 +4,7 @@
 
 **Active phase:** P17 — Reconciled audit corrections, exact qualification and operator acceptance. Preserve the existing box and all data. The release-5 qualification below is historical evidence.
 
+- [ ] EXEC-03 uses the managed Bash init, scoped native escalation and one bounded Stop convergence window. Verify idle and delayed foreground Stop, forced nested Stop, unchanged peer and real recovery. Reproduce the legacy failure and exercise retained release-5 update with a live shell.
 - [ ] Selector and prompt fixes, interrupted Stop recovery and ordered workload shutdown implemented. Local F 115 passed; monitor installed regressions.
 - [ ] Managed AGY native readiness and separate provider/collection diagnostics implemented. Corrected the installed Linux PATH harness after two failed checkpoints. Fixed clipboard capability, last-result and failure diagnostics implemented. Target acceptance pending.
 - [x] Offline inspection isolation, handoff uncertainty, pre-export review, recent history selection and recovery receipt. Installed native transfer, scale, and actual PTY menu selection and consent passed.
@@ -11,7 +12,7 @@
 - [ ] Readiness, status freshness, configuration retry, identical relay, WireGuard line limit and GitHub source/alias changes implemented. Local F 117 passed; installed and concurrency coverage pending.
 - [ ] Added approved AGY digest/version verification, bounded busy feedback, DNS reset, stable command documentation and a public retain/purge regression. Local F 118 passed.
 - [ ] Added setup/reboot audit windows and preserved all three exact native upgrades. The original ZIP/RPM pairs were reverified. A local HTTPS exercise used the workflow's escrow fallback to verify all three originals and refuse wrong archives, missing storage and HTTP. Durable owner storage and a hosted escrow-only exercise remain pending.
-- [ ] Complete full exact Fedora 44 qualification. Updated-policy Go and resolver checks passed. Detach the guest suite's stdin from SSH while keeping its administrative context. Verify stock-policy coexistence, then qualify the resulting exact revision.
+- [ ] Complete full exact Fedora 44 qualification. Updated-policy Go and resolver checks passed. Stock-policy coexistence passed on the narrowed guest driver. Verify EXEC-03 and qualify the resulting exact revision.
 - [ ] Remaining SPEC §11 workstation/provider/account acceptance and owner license/release decision.
 
 **Historical upgrade baseline (not for further distribution):** release 4, `588d13413d43c22e6283cf1509636dbd733a0494`, [full 47522370844](https://github.com/Neb963/agy-box-cli/actions/runs/47522370844), RPM SHA-256 `e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e`, artifact 15934272704.

@@ -409,9 +409,8 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         if box_id in pending:
             raise StateError("Resume incomplete creation before editing box metadata")
         box = records[box_id]
-        from .execution import excluded
-        if excluded(box_id):
-            raise StateError("Interrupted execution operation; run stop or copy --recover before configuring")
+        from .execution import require_admission
+        require_admission(box_id, "configuring")
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")
         from .colors import normalize
@@ -644,7 +643,7 @@ def stop(reference):
         if check_box_identity(box, config.project_gid) != box:
             raise StateError("Box identity differs from canonical configuration")
         from .execution import stop_locked
-        stop_locked(box)
+        return stop_locked(box)
 
 
 def conversations(reference):

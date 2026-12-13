@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import time
 
 from agy_box_cli import credentials, execution, management, runtime
 from agy_box_cli.config import BOX_DIR
@@ -258,7 +259,7 @@ for path in ('/run/user/{a.uid}/bus',
           "Opening tabs or native unlock replaced a shared provider")
     print("PASS: actual independent private D-Bus/GNOME Keyring identities, shared tabs, restricted activation names and prompt hook, native encrypted collection and distinct synthetic secrets", flush=True)
 
-    # A detached application uses libsecret directly on SIGTERM. A new
+    # A foreground application uses libsecret directly on SIGTERM. A new
     # helper process would race systemd's required control-group termination.
     # Only fixed outcome codes are visible to the root test coordinator.
     shutdown = code("""
@@ -292,6 +293,7 @@ def known_value():
 
 def finish(*_):
     stage.write_text('TERM')
+    time.sleep(6)
     if not known_value():
         stage.write_text('LOOKUP_FAILED')
         raise SystemExit(3)
@@ -308,25 +310,29 @@ signal.signal(signal.SIGTERM, finish)
 while True:
     time.sleep(0.05)
 """)
-    first.run(code(f"""
-import time
-subprocess.Popen(['/usr/bin/python3', '-I', '-c', {shutdown!r}], cwd='/',
-                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                 stderr=subprocess.DEVNULL, start_new_session=True)
-ready = Path(os.environ['XDG_RUNTIME_DIR']) / 'shutdown-ready'
-deadline = time.monotonic() + 5
-while not ready.exists() and time.monotonic() < deadline:
-    time.sleep(0.05)
-assert ready.exists(), 'Shutdown fixture did not start'
-"""))
-    management.stop(a.id)
+    first.run(code(f"(Path(os.environ['XDG_RUNTIME_DIR']) / 'shutdown.py').write_text({shutdown!r})"))
+    first.send('/usr/bin/python3 -I "$XDG_RUNTIME_DIR"/shutdown.py')
+    ready = Path(runtime.path(a)) / "run/user" / str(a.uid) / "shutdown-ready"
+    deadline = time.monotonic() + 8
+    while not ready.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    check(ready.exists(), "Foreground shutdown fixture did not start")
+    execution_tests = runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))
+    workload_units = execution_tests["shell_units"](a)
+    before = time.monotonic()
+    quality = management.stop(a.id)
+    elapsed = time.monotonic() - before
     receipt = Path(a.home) / ".agy-ci-shutdown-complete"
     stage = receipt.read_text() if receipt.is_file() and receipt.stat().st_uid == a.uid else "NO_RECEIPT"
     if stage not in ("TERM", "LOOKUP_FAILED", "LOOKUP_OK", "STORE_FAILED", "COMPLETE", "NO_RECEIPT"):
         stage = "INVALID_RECEIPT"
     check(stage == "COMPLETE", "Workload could not finish native credential access before provider teardown: " + stage)
     receipt.unlink()
+    check(quality == "GRACEFUL" and 6 <= elapsed < 18, "Delayed foreground workload failed the measured grace window")
+    execution_tests["check_graceful_stop"](workload_units)
     print("PASS: existing native workload uses libsecret during Stop before its provider exits", flush=True)
+    print("PASS: delayed foreground TERM cleanup consumed six seconds, finished gracefully before native provider Stop",
+          flush=True)
     check(not Path(runtime.path(a)).exists() and all(not Path(f"/proc/{pid}").exists() for pid in a_pids),
           "Credential processes or sockets survived stop")
     check(actual_pids(b) == b_pids, "Stopping A changed B's credential processes")

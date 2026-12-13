@@ -404,10 +404,16 @@ def native_konsole(cfg, box, user, who):
 def verify_nested_permissions(session, user, who):
     # Exercise actual native authorization as the box UID, not just the
     # compositor's socket ownership or an operator-side registry listing.
-    # Keep a visible, repainting client on the nested output. Weston applies
-    # capture authorization when its renderer services the request.
-    x, y, width, height, _, _ = focus_panel(session.box, user, who)
-    send_input(who, f"move {int(x + width / 2)} {int(y + height / 2)}\n")
+    native_fullscreen(session.box, user, who, enabled=True)
+    try:
+        verify_nested_protocols(session)
+    finally:
+        native_fullscreen(session.box, user, who, enabled=False)
+
+
+def verify_nested_protocols(session):
+    # Weston applies capture authorization while servicing the renderer.
+    # Observe actual frame callbacks from an animated nested surface.
     animation = """
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QLabel
@@ -433,7 +439,7 @@ timer.start(40)
 application.exec()
 """
     session.run(f"""
-import os, select, subprocess, sys, tempfile
+import os, re, select, subprocess, sys, tempfile, time
 from pathlib import Path
 from agy_box_cli import display
 names = display.verify_local()
@@ -444,14 +450,35 @@ for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
     assert result.returncode == 0 and result.stdout.strip() == expected, (
         'Privileged nested protocol was not denied: ' + name)
 if 'weston_capture_v1' in names:
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as trace:
         client = subprocess.Popen([sys.executable, '-I', '-c', {animation!r}],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM='wayland'))
+                                  stderr=trace, env=dict(os.environ, QT_QPA_PLATFORM='wayland', WAYLAND_DEBUG='client'))
+        def rendered_frames():
+            pending = set()
+            done = 0
+            for line in os.pread(trace.fileno(), 2 * 1024 * 1024, 0).splitlines():
+                frame = re.search(rb'wl_surface[@#][0-9]+[.]frame\(new id wl_callback[@#]([0-9]+)\)', line)
+                reply = re.search(rb'wl_callback[@#]([0-9]+)[.]done[(]', line)
+                if frame:
+                    pending.add(frame[1])
+                if reply and reply[1] in pending:
+                    pending.remove(reply[1])
+                    done += 1
+            return done
         try:
             assert select.select([client.stdout], [], [], 8)[0] and client.stdout.readline().strip() == b'EXPOSED', (
                 'Native nested capture-control surface was not exposed')
-            result = subprocess.run([{CAPTURE_PROBE!r}], cwd=directory, capture_output=True, timeout=10)
+            deadline = time.monotonic() + 5
+            while rendered_frames() < 2 and time.monotonic() < deadline:
+                time.sleep(0.1)
+            initial = rendered_frames()
+            assert initial >= 2, 'Weston did not complete native frame callbacks for the exposed surface'
+            try:
+                result = subprocess.run([{CAPTURE_PROBE!r}], cwd=directory, capture_output=True, timeout=10)
+            except subprocess.TimeoutExpired:
+                raise AssertionError('Native capture did not respond during ' +
+                                     str(rendered_frames() - initial) + ' completed native frames') from None
         finally:
             client.terminate()
             client.communicate(timeout=5)

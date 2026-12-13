@@ -541,6 +541,8 @@ The corrected KWin fixture passed the full selected release-5 installer suite, i
 
 Weston 15's screenshooter can write a PNG from its own buffers after the server refuses an output. The disposable protocol probe requires the actual `unauthorized` event from each advertised nested output and exact preservation of its shared capture buffer. It writes no files. The local protocol exercise rejected both a successful capture event and a changed buffer accompanying a refusal. Enforcing native verification is pending. [Weston 15 callback and export path](https://gitlab.freedesktop.org/wayland/weston/-/blob/15.0.2/clients/screenshot.c)
 
+The direct probe also timed out in the enforcing desktop guest. The next fixture enters verified fullscreen and counts real Weston frame callbacks before submitting the standard capture request. A timeout reports actual callbacks during the request. This distinguishes a stalled nested compositor from a compositor that continues rendering without servicing the capture request. [Enforcing desktop focus](https://github.com/Neb963/agy-box-cli/actions/runs/49147524034/job/151186695463)
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

@@ -239,7 +239,6 @@ def operator_session(cfg):
 def prepare_software_rendering(user):
     # Stock KWin needs a render device even on its virtual backend. The VM has
     # no GPU render node. Its software renderer exports via native udmabuf.
-    subprocess.run(["modprobe", "udmabuf"], check=True, timeout=15)
     subprocess.run(["udevadm", "settle", "--timeout=10"], check=True, timeout=15)
     info = os.lstat(SOFTWARE_BUFFER)
     check(stat.S_ISCHR(info.st_mode) and info.st_uid == 0, "Unexpected guest render device")

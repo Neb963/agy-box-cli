@@ -293,6 +293,7 @@ with sqlite3.connect(path) as db:
         next_plan = call_worker(cfg, b, "plan", A, home=bh)
         check(next_plan["workspace"] is None and f"lineage:{A}" in next_plan["unresolved"]
               and f"workspace:{A}" in next_plan["unresolved"]
+              and f"lineage:{C}" in next_plan["unresolved"]
               and (dst / "conversations" / (C + ".db")).is_file(),
               "Repeated handoff silently trusted a conflicting workspace or lineage")
         check(not os.access(src, os.W_OK) or os.geteuid() == 0, "Unexpected test observer")

@@ -458,6 +458,12 @@ def reboot(rpm_path):
         # encrypted keyrings and shared fixture data. The actual provider may
         # flush on graceful stop, so compare credential persistence using
         # actual unlock after reinstall instead of comparing ciphertext bytes.
+        project = Path(cfg.workspace_root) / "p14-retained-project"
+        relocated = project.with_name("p14-relocated-project")
+        as_box(cfg, beta, "from pathlib import Path; import sys; Path(sys.argv[1]).mkdir(mode=0o775)", project)
+        cli("config", beta.id, "--workdir", str(project))
+        beta = management.load_box(beta.id)
+        active = [beta, other]
         before = fingerprints(cfg, active, retired)
         stable = {path: value for path, value in before.items() if "/keyrings/" not in path}
         lock = Path(RUNTIME_DIR) / "mutation.lock"
@@ -517,6 +523,7 @@ lifecycle.uninstall()
         print("PASS: actual RPM refusal, interrupted uninstall recovery and final erase; "
               "runtime and authorization removed, legacy/shared/private data and IDs retained", flush=True)
 
+        project.rename(relocated)
         command(RPM, "-i", str(rpm_path), timeout=180)
         check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == release,
               "Reinstalled RPM is not the same candidate")
@@ -524,7 +531,8 @@ lifecycle.uninstall()
         cli("list", expected=3, contains="Installation inactive")
         for box in active:
             no_runtime(box)
-        cli("init", "--operator", cfg.operator, "--workspace", cfg.workspace_root)
+        cli("init", "--operator", cfg.operator, "--workspace", cfg.workspace_root,
+            contains="needs an accessible project directory")
         check(lifecycle.uninstall_state() is None and SUDO_RULE.is_file(), "Explicit init did not restore authorization")
         host_guard.verify()
         check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity, "Reinstall replaced mutation lock inode")
@@ -537,6 +545,12 @@ lifecycle.uninstall()
             for relative, content in desktop.render(box.id, box.name, box.color).items():
                 check((Path(operator.pw_dir) / ".local/share" / relative).read_text() == content,
                       "Explicit init did not restore active launcher")
+        cli("doctor", beta.id, contains="WORKSPACE_ERROR")
+        check(management.load_box(other.id) == other, "Inaccessible retained project affected the healthy peer")
+        cli("config", beta.id, "--workdir", str(relocated))
+        check(management.load_box(beta.id).workdir == str(relocated), "Retained box workdir did not recover")
+        relocated.rename(project)
+        cli("config", beta.id, "--workdir", str(project))
         sessions.extend((open_persisted(Session, cfg, beta, credential, github, original=True),
                          open_persisted(Session, cfg, other, credential, github)))
         for box in active:

@@ -3,10 +3,20 @@ import json
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
-from agy_box_cli import config, gate, gateway, relay, resolver, network_probe, activation
+from agy_box_cli import config, gate, gateway, relay, resolver, network_probe, activation, management
 
 
 class RelayTests(unittest.TestCase):
+    def test_gateway_evidence_is_shared_only_within_one_snapshot(self):
+        for count in (1, 8, 32):
+            with self.subTest(count=count), patch.object(activation, "verified_gateway") as read:
+                snapshots = management._gateway_check_for_snapshot()
+                for _ in range(count):
+                    self.assertIs(snapshots(), read.return_value)
+                read.assert_called_once_with()
+                management._gateway_check_for_snapshot()()
+                self.assertEqual(read.call_count, 2)
+
     def test_public_schema_and_metadata(self):
         name = "se-got-wg-001"
         row = dict(hostname=name, type="wireguard", active=True,

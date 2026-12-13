@@ -1,11 +1,12 @@
 import hashlib
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from agy_box_cli import config, credentials, execution, github
+from agy_box_cli import config, credentials, execution, github, management
 from agy_box_cli.state import StateError
 
 
@@ -50,6 +51,46 @@ class GitHubTests(unittest.TestCase):
                     github.provision_locked(box, object())
                 save.assert_not_called()
                 launch.assert_not_called()
+
+    def test_source_preflight_releases_management_lock_and_rechecks_target(self):
+        box = config.Box("0123456789abcdef", "test", "#abcdef", "se-got-wg-001",
+                         "/srv/projects", 1001, 1002, 100000, 100000)
+        cfg = object()
+        target = cfg, box, None, None
+        held = False
+
+        @contextmanager
+        def lock():
+            nonlocal held
+            self.assertFalse(held)
+            held = True
+            try:
+                yield
+            finally:
+                held = False
+
+        def source(configuration):
+            self.assertIs(configuration, cfg)
+            self.assertFalse(held)
+            with lock():  # An unrelated management client can still enter.
+                self.assertTrue(held)
+            return self.account, self.token, "test", None
+
+        def destination(*args, **kwargs):
+            self.assertTrue(held)
+
+        with patch.object(management, "mutation_lock", side_effect=lock), \
+             patch.object(management, "_github_target_locked", return_value=target) as snapshot, \
+             patch.object(github, "source", side_effect=source), \
+             patch.object(github, "provision_locked", side_effect=destination) as provision:
+            self.assertEqual(management._provision_from_checked_source(target), box)
+            snapshot.assert_called_once_with(box.id)
+            provision.assert_called_once()
+            provision.reset_mock()
+            snapshot.return_value = (cfg, box, None, object())
+            with self.assertRaisesRegex(StateError, "state changed"):
+                management._provision_from_checked_source(target)
+            provision.assert_not_called()
 
     def test_private_input_and_redaction(self):
         self.assertEqual(github.read_payload(github.payload(self.account, self.token)),

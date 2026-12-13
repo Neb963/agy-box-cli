@@ -331,50 +331,69 @@ def _create_identity_locked(config, name=None, color=None, relay=None, workdir=N
     return box
 
 
+def _github_target_locked(reference):
+    from . import github
+    from .agy_binary import require_clear
+    from .lifecycle import require_available
+
+    config = ensure_initialized()
+    require_clear()
+    records, pending = _all_records()
+    box_id = _resolve(reference, records, pending)
+    require_available(box_id)
+    box = records.get(box_id)
+    if box is None:
+        raise StateError("Identity creation incomplete; run create --resume " + box_id)
+    if check_box_identity(box, config.project_gid) != box:
+        raise StateError("Box identity differs from canonical configuration")
+    request = pending.get(box_id)
+    if request is not None and (check_box_identity(request, config.project_gid) != box or not box.relay_endpoint):
+        raise StateError("Identity creation incomplete; run create --resume " + box_id)
+    return config, box, request, github.record(box_id)
+
+
+def _provision_from_checked_source(target, *, republish=False):
+    from . import github
+
+    config, box, request, _ = target
+    # Provider/API waits do not require exclusive access to other boxes.
+    # The account and token remain in memory and never enter the lock file.
+    source = github.source(config)
+    with mutation_lock():
+        if _github_target_locked(box.id) != target:
+            raise StateError("The box or provisioning state changed. Retry with the current identity.")
+        if republish and request is not None:
+            from .desktop import publish
+            publish(config, box)
+        github.provision_locked(box, config, source_result=source)
+        if request is not None:
+            _remove(STATE_DIR, _pending_name(box.id))
+        return box
+
+
 def create(name=None, color=None, relay=None, workdir=None, resume=None, *, confirm=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
         from .agy_binary import require_clear
-        from . import github
         require_clear()
         box = _create_identity_locked(config, name, color, relay, workdir, resume,
                                       require_tunnel=True, confirm=confirm)
-        try:
-            github.provision_locked(box, config)
-            _remove(STATE_DIR, _pending_name(box.id))
-        except (OSError, ValueError, RuntimeError) as error:
-            raise StateError("Creation incomplete; run auth refresh " + box.id +
-                             " after resolving: " + (str(error) if not isinstance(error, OSError)
-                                                      else "protected state unavailable")) from None
-        return box
+        target = _github_target_locked(box.id)
+    try:
+        _provision_from_checked_source(target)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise StateError("Creation incomplete; run auth refresh " + box.id +
+                         " after resolving: " + (str(error) if not isinstance(error, OSError)
+                                                  else "protected state unavailable")) from None
+    return box
 
 
 def refresh_github(reference):
     _root()
     with mutation_lock():
-        config = ensure_initialized()
-        from .agy_binary import require_clear
-        from . import github
-        require_clear()
-        records, pending = _all_records()
-        box_id = _resolve(reference, records, pending)
-        from .lifecycle import require_available
-        require_available(box_id)
-        box = records.get(box_id)
-        if box is None:
-            raise StateError("Identity creation incomplete; run create --resume " + box_id)
-        if check_box_identity(box, config.project_gid) != box:
-            raise StateError("Box identity differs from canonical configuration")
-        if box_id in pending:
-            if check_box_identity(pending[box_id], config.project_gid) != box or not box.relay_endpoint:
-                raise StateError("Identity creation incomplete; run create --resume " + box_id)
-            from .desktop import publish
-            publish(config, box)
-        github.provision_locked(box, config)
-        if box_id in pending:
-            _remove(STATE_DIR, _pending_name(box_id))
-        return box
+        target = _github_target_locked(reference)
+    return _provision_from_checked_source(target, republish=True)
 
 
 def configure(reference, *, name=None, color=None, relay=None, workdir=None, confirm=False):

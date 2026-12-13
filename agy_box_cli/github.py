@@ -646,12 +646,12 @@ def worker_main(provider, *, runner=quiet, action="provision"):
         return 3
 
 
-def provision_locked(box, config):
+def provision_locked(box, config, *, source_result=None):
     """Only nonsecret provisioning metadata is durable."""
     from . import execution
     previous = record(box.id)
     previous_login = previous.login if previous else ""
-    account, token, kind, expiry = source(config)
+    account, token, kind, expiry = source(config) if source_result is None else source_result
     if previous_login and previous_login.casefold() != account.login.casefold():
         raise SourceError("IDENTITY_MISMATCH")
     save(box.id, account.login, "INCOMPLETE")

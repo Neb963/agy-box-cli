@@ -399,11 +399,47 @@ def source_plan(tree, identifier):
             # Validate optional source artifact and sidecar types even when
             # their contents are not required.
             tree.exists(("annotations", item + ".pbtxt"), False)
+        # A completed overwrite receipt is positive evidence of a prior
+        # selected set. If the picker now drops one of those children,
+        # report the loss of agreement even when the workspace is unchanged.
+        prior = prior_transfer_children(tree, identifier)
+        unresolved.extend("lineage:" + child for child in prior.difference(ids))
     paths = [*components(ids), *((("conversation_summaries.db" + ext,), False)
                                 for ext in ("", "-wal", "-shm", "-journal"))]
     _, generation, size = fingerprints(tree, paths)
     return {"ids": ids, "workspace": workspace, "unresolved": sorted(set(unresolved)),
             "generation": generation, "size": size}
+
+
+def prior_transfer_children(tree, identifier):
+    seen = set()
+    scanned = 0
+    for name in tree.list(()):
+        if not name.startswith(STAGE_PREFIX):
+            continue
+        try:
+            if stage_name(name.removeprefix(STAGE_PREFIX)) != name:
+                continue
+        except ValueError:
+            continue
+        scanned += 1
+        if scanned > MAX_FILES:
+            fail("Transfer exceeds size or entry bound")
+        try:
+            if tree.exists((name, "new"), True) or not tree.exists((name, "old"), True):
+                continue
+            with tree.opened((name, "manifest.json"), False) as fd:
+                raw = os.read(fd, MAX_CONTROL + 1)
+            if len(raw) > MAX_CONTROL:
+                continue
+            receipt = validate_manifest(json.loads(raw))
+        except (OSError, StateError, ValueError, UnicodeError):
+            continue
+        if receipt["ids"][0] == identifier and any(receipt["old"]):
+            seen.update(receipt["ids"][1:])
+            if len(seen) > MAX_IDS:
+                fail("Transfer dependency count exceeds bound")
+    return seen
 
 
 def fingerprints(tree, paths):

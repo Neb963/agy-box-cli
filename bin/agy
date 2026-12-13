@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+import subprocess
 import sys
 
 from agy_box_cli.credentials import launch_agy
@@ -6,7 +7,7 @@ from agy_box_cli.state import StateError
 
 try:
     launch_agy(sys.argv[1:])
-except (StateError, ValueError, OSError, KeyboardInterrupt) as error:
+except (StateError, ValueError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
     message = str(error) if isinstance(error, StateError) else "Private launch failed or was interrupted"
     print("agy: " + message, file=sys.stderr)
     print("Retry from the box desktop for native collection unlock. Use Stop and reopen if the provider failed.",

@@ -297,6 +297,22 @@ def main():
     restrictive.mkdir(mode=0o700)
     command("config", "Alpha", "--workdir", str(restrictive), code=3,
             contains="not accessible")
+    owner_denied = WORKSPACE / "owner-denied"
+    owner_denied.mkdir()
+    os.chown(owner_denied, first.uid, gid)
+    owner_denied.chmod(0o577)
+    execute(["/usr/bin/setfacl", "-m", f"u:{operator.pw_uid}:rwx", str(owner_denied)])
+    as_python(a, gid, "import os,sys; assert not os.access(sys.argv[1], os.W_OK)", owner_denied)
+    command("config", "Alpha", "--workdir", str(owner_denied), code=3, contains="assigned box account")
+    named_denied = WORKSPACE / "named-denied"
+    named_denied.mkdir()
+    os.chown(named_denied, 0, gid)
+    named_denied.chmod(0o770)
+    execute(["/usr/bin/setfacl", "-m", f"u:{operator.pw_uid}:rwx,u:{first.uid}:r-x", str(named_denied)])
+    as_python(a, gid, "import os,sys; assert not os.access(sys.argv[1], os.W_OK)", named_denied)
+    command("config", "Alpha", "--workdir", str(named_denied), code=3, contains="assigned box account")
+    owner_denied.rmdir()
+    named_denied.rmdir()
     (WORKSPACE / "escape").symlink_to("/etc")
     command("config", "Alpha", "--workdir", str(WORKSPACE / "escape"), code=3)
     command("config", "Alpha", "--name", "Renamed", "--color", "#abcdef",
@@ -306,6 +322,41 @@ def main():
           (first.uid, first.gid, first.subuid, first.subgid, first.home),
           "Metadata config recreated identity")
     check(updated.name == "Renamed" and updated.color == "#abcdef", "Metadata update failed")
+    # Unsupported entries prevent traversal before the first ACL write.
+    # A later native write failure remains retryable and does not bar Stop.
+    from agy_box_cli import workspace
+    repair_file = WORKSPACE / "a-repair-file"
+    repair_file.write_text("synthetic repair content")
+    repair_file.chmod(0o600)
+    special = WORKSPACE / "z-repair-fifo"
+    os.mkfifo(special)
+    repair_args = ("init", "--operator", OPERATOR, "--approve-workspace", "--repair-existing")
+    try:
+        command(*repair_args, code=3, contains="refuses special")
+        check(stat.S_IMODE(repair_file.stat().st_mode) == 0o600,
+              "Preflight changed a file before rejecting the approved repair scope")
+    finally:
+        special.unlink()
+    native_apply = workspace._apply
+    calls = 0
+    def interrupt_repair(fd, operator_uid, project_gid):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise NativeError("synthetic mid-pass workspace repair interruption")
+        return native_apply(fd, operator_uid, project_gid)
+    with patch.object(workspace, "_apply", side_effect=interrupt_repair):
+        try:
+            management.initialize(OPERATOR, str(WORKSPACE), True, True)
+        except NativeError:
+            pass
+        else:
+            raise AssertionError("Native workspace repair interruption did not take effect")
+    check((Path(config.STATE_DIR) / management.INIT_PENDING).is_file(),
+          "Interrupted optional repair lost its scoped intent")
+    command("stop", updated.id, contains="Owned execution")
+    command(*repair_args, contains="Identity foundation initialized")
+    repair_file.unlink()
     command("list", contains="IDENTITY_READY")
     execute(["/usr/sbin/usermod", "-a", "-G", config.PROJECT_GROUP, OTHER])
     command("list", code=3, contains="Unexpected collaboration-group membership")

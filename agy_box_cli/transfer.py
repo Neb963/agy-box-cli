@@ -354,7 +354,12 @@ def run_worker(box, marker, action, payload=None, *, input_file=None, output_fil
     runtime.prepare(box)
     args = arguments(box, marker, action, payload)
     # No raw stderr or conversation content goes into the journal.
-    code, data, errors = stream_worker(args, input_file=input_file, output_file=output_file)
+    started = time.monotonic()
+    try:
+        code, data, errors = stream_worker(args, input_file=input_file, output_file=output_file)
+    finally:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        execution._log("copy", box, f"{action.upper()}_{elapsed_ms}_MS", marker["nonce"])
     marker["worker"] = None
     save(marker)
     worker_cleanup(box)

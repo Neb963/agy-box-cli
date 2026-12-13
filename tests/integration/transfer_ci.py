@@ -642,22 +642,29 @@ def btrfs_suite(cfg, a, b):
 def exhausted_filesystem(cfg, a, b):
     with tempfile.TemporaryDirectory(prefix="agy-transfer-space-ci-") as temporary:
         mount = Path(temporary)
-        subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=8m,mode=0711",
+        subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=8m,nr_inodes=4096,mode=0711",
                         "tmpfs", str(mount)], check=True, timeout=20)
         try:
-            homes = (mount / "source", mount / "destination")
-            for home, box in zip(homes, (a, b)):
-                home.mkdir(mode=0o700)
-                os.chown(home, box.uid, box.gid)
-            src = make_source(cfg, a, homes[0])
-            dst = make_destination(cfg, b, homes[1])
-            before_src, before_dst = snapshot(src), snapshot(dst)
-            ids = call_worker(cfg, a, "plan", A, home=homes[0])["ids"]
-            archive = call_worker(cfg, a, "export", ids, home=homes[0])
-            stage = {"ids": ids, "overwrite": True}
-
-            with (mount / "fill").open("w+b", buffering=0) as fill, (mount / "spool").open("wb") as spool:
+            # Allocate the real anonymous spool before building or filling
+            # the fixture. The intended failure is a data write, not creation
+            # of the spool inode or incidental directory entries.
+            with (mount / "fill").open("w+b", buffering=0) as fill, \
+                    tempfile.TemporaryFile(dir=mount, buffering=0) as spool:
+                homes = (mount / "source", mount / "destination")
+                for home, box in zip(homes, (a, b)):
+                    home.mkdir(mode=0o700)
+                    os.chown(home, box.uid, box.gid)
+                src = make_source(cfg, a, homes[0])
+                dst = make_destination(cfg, b, homes[1])
+                before_src, before_dst = snapshot(src), snapshot(dst)
+                ids = call_worker(cfg, a, "plan", A, home=homes[0])["ids"]
+                archive = call_worker(cfg, a, "export", ids, home=homes[0])
+                stage = {"ids": ids, "overwrite": True}
                 space = os.fstatvfs(fill.fileno())
+                print("Disposable transfer filesystem before exhaustion: blocks/inodes available",
+                      space.f_bavail, space.f_favail, flush=True)
+                check(space.f_bavail > 0 and space.f_favail > 16,
+                      "Transfer fixture already exhausted before filling the byte budget")
                 os.posix_fallocate(fill.fileno(), 0, space.f_bavail * space.f_frsize)
                 try:
                     os.pwrite(fill.fileno(), b"x", space.f_bavail * space.f_frsize)

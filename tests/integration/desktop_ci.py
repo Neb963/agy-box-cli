@@ -731,6 +731,13 @@ http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
 
 
 def launch_browser(session, box, page, operator_uid):
+    start = """
+import os
+import subprocess
+import sys
+subprocess.run(['agy', '--ci-credential-ready', 'one argument'], check=True, timeout=195)
+os.execvp('chromium', ('chromium', sys.argv[1]))
+"""
     session.run(f"""
 import os, subprocess, sys
 from pathlib import Path
@@ -745,13 +752,13 @@ assert not Path.home().joinpath('.gemini').exists()
 server = subprocess.Popen([sys.executable,'-I','-c',{SERVER!r}],stdin=subprocess.DEVNULL,
     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
 with (root/'browser-ci.log').open('wb') as log:
-    p=subprocess.Popen(['chromium','http://127.0.0.1:{PORT}/{page}'],stdin=subprocess.DEVNULL,
+    p=subprocess.Popen([sys.executable,'-I','-c',{start!r},'http://127.0.0.1:{PORT}/{page}'],stdin=subprocess.DEVNULL,
         stdout=log,stderr=log,start_new_session=True)
 (root/'browser-ci.pid').write_text(str(p.pid))
 """)
     # Distinct keyring passwords were established by the previous P07 fixture.
     prompt = wait_for(lambda: actual_processes(box, "gcr-prompter"),
-                      "Native GCR unlock prompt did not start", 35)
+                      "Managed AGY did not start the native GCR unlock prompt", 35)
     check(prompt, "Native GCR prompt missing")
     observe = runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]
     observe("gcr-prompter", prompt[0][0].name)

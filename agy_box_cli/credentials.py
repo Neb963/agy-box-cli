@@ -5,9 +5,12 @@ under the box identity in its own runtime; ordinary status reads only the
 default collection's alias and Locked property, never items or values.
 """
 
+import fcntl
 import os
 from pathlib import Path
+import pwd
 import re
+import secrets
 import socket
 import stat
 import struct
@@ -327,6 +330,98 @@ def settled_collection(provider):
         if attempt != 4:
             time.sleep(0.2 * (attempt + 1))
     return "UNAVAILABLE" if state == "UNLOCKED" else state
+
+
+def _prompt_for_collection(env, provider):
+    from . import display
+
+    display.verify_local()
+    configure_prompt(display.BOX_DISPLAY)
+    # secret-tool is libsecret's packaged native client. The random item has
+    # no account data; a locked/missing default collection invokes the normal
+    # GCR prompt. The password entered there never traverses this process.
+    attrs = ("agy-box-cli-purpose", "collection-readiness", "probe", secrets.token_hex(16))
+    stored = False
+    try:
+        result = subprocess.run([Tool.SECRET_TOOL.value, "store",
+                                 "--label=AGY box local credential readiness", *attrs],
+                                input=b"disposable-readiness-probe", stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, env=env, cwd="/", timeout=180, check=False)
+        if result.returncode:
+            raise StateError("Native credential initialization or unlock refused: "
+                             + native_failure(result.stderr, result.returncode))
+        stored = True
+        verify_local(*provider)
+        if settled_collection(provider) != "UNLOCKED":
+            raise StateError("Persistent private collection did not become ready after native unlock")
+    except subprocess.TimeoutExpired:
+        raise StateError("Native credential prompt timed out") from None
+    finally:
+        if stored:
+            result = subprocess.run([Tool.SECRET_TOOL.value, "clear", *attrs],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=env, cwd="/", timeout=10, check=False)
+            if result.returncode:
+                raise StateError("Could not remove disposable credential readiness item")
+
+
+def prepare_collection(env):
+    """Use native prompts only when required; one prompt at a time per box."""
+    provider = bus_peer(), provider_pid()
+    try:
+        if any(not os.path.samefile(f"/proc/{pid}/exe", tool.value)
+               for pid, tool in zip(provider, (Tool.DBUS_DAEMON, Tool.KEYRING))):
+            raise StateError("Unexpected private credential provider")
+    except OSError:
+        raise StateError("Private credential provider unavailable") from None
+    lock_path = Path(f"/run/user/{positive_id(os.getuid())}/agy-collection.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+                 | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise StateError("Unsafe private credential readiness lock")
+        deadline = time.monotonic() + 195
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise StateError("Another tab is waiting for native unlock. Finish its prompt and retry.") from None
+                time.sleep(0.2)
+        verify_local(*provider)
+        state, reason = collection_metadata()
+        verify_local(*provider)
+        if state == "UNAVAILABLE":
+            raise StateError("Private credential provider unavailable: " + reason)
+        if state != "UNLOCKED":
+            _prompt_for_collection(env, provider)
+        verify_local(*provider)
+        return provider
+    finally:
+        os.close(fd)
+
+
+def launch_agy(args):
+    """Preserve native arguments, working directory, terminal and exit status."""
+    from .agy_binary import BINARY, BIN_DIR
+    from .display import BOX_DISPLAY
+
+    uid = positive_id(os.getuid())
+    account = pwd.getpwuid(uid)
+    if os.geteuid() != uid or not account.pw_name.startswith("agy-box-"):
+        raise StateError("Run the managed AGY command from a box terminal")
+    validate_box_id(account.pw_name.removeprefix("agy-box-"))
+    if args not in (["-h"], ["--help"], ["--version"]):
+        env = {"HOME": account.pw_dir, "PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8",
+               "USER": account.pw_name, "XDG_RUNTIME_DIR": f"/run/user/{uid}",
+               "WAYLAND_DISPLAY": BOX_DISPLAY, "GDK_BACKEND": "wayland",
+               "XDG_SESSION_TYPE": "wayland", **environment(uid)}
+        prepare_collection(env)
+    binary = BIN_DIR + "/" + BINARY
+    os.execv(binary, (binary, *args))
 
 
 def configure_prompt(display):

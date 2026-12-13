@@ -38,6 +38,8 @@ def candidate(version):
     return (f"#!/bin/sh\n"
             f"if [ \"$1\" = --version ]; then printf '%s\\n' 'synthetic-agy-{version}'; "
             f"elif [ \"$1\" = --check-state ]; then test \"$(cat \"$HOME/.gemini/format\")\" = {version}; "
+            "elif [ \"$1\" = --ci-credential-ready ] && [ \"$2\" = 'one argument' ]; then "
+            "test \"$(/usr/bin/python3 -I -m agy_box_cli.credentials status)\" = UNLOCKED; "
             "else exit 2; fi\n").encode()
 
 
@@ -236,7 +238,9 @@ from pathlib import Path
 home = Path.home()
 assert os.getuid() != 0
 assert os.environ['AGY_CLI_DISABLE_AUTO_UPDATE'] == 'true'
-assert shutil.which('agy') == '/usr/local/bin/agy'
+expected = '/usr/libexec/agy-box-cli/bin/agy' if os.path.exists(
+    os.environ['XDG_RUNTIME_DIR'] + '/bus') else '/usr/local/bin/agy'
+assert shutil.which('agy') == expected
 assert subprocess.check_output(['agy','--version']).strip() == b'synthetic-agy-1'
 assert not os.access('/usr/local/bin/agy', os.W_OK)
 assert not os.access('/usr/local/bin', os.W_OK)

@@ -438,9 +438,7 @@ def native_provider(env, provider, *, prompt=True):
     if state != "UNLOCKED" and prompt:
         # The existing P09 readiness path invokes only the native GCR
         # collection dialog; neither manager nor gh handles its password.
-        from . import browser, display
-        display.verify_local()
-        if browser.verify_provider(env) != provider:
+        if credentials.prepare_collection(env) != provider:
             raise StateError("Private credential provider changed during unlock")
         state = native_collection_state(provider)
     if state != "UNLOCKED":

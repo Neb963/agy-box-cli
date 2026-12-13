@@ -237,6 +237,7 @@ def clean_environment(box, term="xterm-256color"):
 
 def shell_arguments(box, record, intent, term, credential_pids):
     environment = clean_environment(box, term)
+    environment["PATH"] = "/usr/libexec/agy-box-cli/bin:" + environment["PATH"].replace(":/usr/libexec/agy-box-cli/bin", "")
     environment["CONTAINERS_CONF_OVERRIDE"] = runtime.CONTAINERS_PATH
     return (Tool.SYSTEMD_RUN.value, "--pty", "--wait", "--collect",
             "--unit=" + unit_name(intent), "--description=" + description(intent),

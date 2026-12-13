@@ -85,6 +85,7 @@ install -d %{buildroot}%{_bindir} %{buildroot}%{python3_sitelib}/agy_box_cli
 install -m 0755 bin/agy-box-cli %{buildroot}%{_bindir}/agy-box-cli
 install -D -m 0755 bin/agy-box-cli-launch %{buildroot}%{_libexecdir}/agy-box-cli-launch
 install -D -m 0755 bin/chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium
+install -D -m 0755 bin/agy %{buildroot}%{_libexecdir}/agy-box-cli/bin/agy
 ln -s chromium %{buildroot}%{_libexecdir}/agy-box-cli/bin/chromium-browser
 install -m 0755 host-clipboard %{buildroot}%{_libexecdir}/agy-box-cli/host-clipboard
 install -m 0644 packaging/weston.ini packaging/clipboard-from-system.png packaging/clipboard-to-system.png %{buildroot}%{_libexecdir}/agy-box-cli/

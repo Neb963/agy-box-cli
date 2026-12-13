@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import pwd
-import secrets
 import stat
 import subprocess
 import sys
@@ -69,47 +68,6 @@ def environment():
             "XDG_STATE_HOME": home + "/.local/state", "WAYLAND_DISPLAY": display.BOX_DISPLAY,
             "GDK_BACKEND": "wayland", "XDG_SESSION_TYPE": "wayland",
             **credentials.environment(uid)}
-
-
-def verify_provider(env):
-    bus = credentials.bus_peer()
-    provider = credentials.provider_pid()
-    try:
-        if (not os.path.samefile(f"/proc/{bus}/exe", Tool.DBUS_DAEMON.value)
-                or not os.path.samefile(f"/proc/{provider}/exe", Tool.KEYRING.value)):
-            raise StateError("Unexpected private credential provider")
-    except OSError:
-        raise StateError("Private credential provider unavailable") from None
-    credentials.configure_prompt(display.BOX_DISPLAY)
-    if credentials.collection_status() == "UNAVAILABLE":
-        raise StateError("Private credential provider unavailable")
-    # secret-tool is libsecret's packaged native client. The random item has
-    # no account data; a locked/missing default collection invokes the normal
-    # GCR prompt. The password entered there never traverses this process.
-    attrs = ("agy-box-cli-purpose", "browser-readiness", "probe", secrets.token_hex(16))
-    stored = False
-    try:
-        result = subprocess.run([Tool.SECRET_TOOL.value, "store",
-                                 "--label=AGY box local credential readiness", *attrs],
-                                input=b"disposable-readiness-probe", stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, env=env, cwd="/", timeout=180, check=False)
-        if result.returncode:
-            raise StateError("Native credential initialization or unlock refused: "
-                             + credentials.native_failure(result.stderr, result.returncode))
-        stored = True
-        credentials.verify_local(bus, provider)
-        if credentials.settled_collection((bus, provider)) != "UNLOCKED":
-            raise StateError("Persistent private collection did not become ready after native unlock")
-    except subprocess.TimeoutExpired:
-        raise StateError("Native credential prompt timed out") from None
-    finally:
-        if stored:
-            result = subprocess.run([Tool.SECRET_TOOL.value, "clear", *attrs],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, env=env, cwd="/", timeout=10, check=False)
-            if result.returncode:
-                raise StateError("Could not remove disposable credential readiness item")
-    return bus, provider
 
 
 def _stop(process):
@@ -258,7 +216,7 @@ def launch(urls):
         except BlockingIOError:
             raise StateError("Chromium is already running in this box; use its existing window") from None
         display.verify_local()
-        provider = verify_provider(env)
+        provider = credentials.prepare_collection(env)
         return _start_native(args, env, provider)
     finally:
         os.close(fd)

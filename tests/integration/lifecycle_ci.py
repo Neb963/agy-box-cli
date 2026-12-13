@@ -726,7 +726,7 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         command(RPM, "-V", "agy-box-cli")
         # From this point audit only the corrected package. The old domain
         # mismatch is already independently documented by the P17 audit.
-        command("/usr/sbin/auditctl", "-m", "agy_box_cli_audit_probe")
+        command(sys.executable, "-I", str(Path(__file__).with_name("audit_ci.py")), "--begin")
         check(digest(rpm_path) == candidate_digest and lifecycle.uninstall_state() is None,
               "Upgrade modified candidate or executed retirement")
         check((lock.stat().st_dev, lock.stat().st_ino) == lock_identity and digest(SUDO_RULE) == authorization,

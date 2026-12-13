@@ -443,6 +443,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 
 **Supported workstation gate:** Fedora Bodhi lists Fedora 43 as archived with an end-of-life date of December 2, 2026. The pinned Fedora 43 guest remains a historical regression target. Owner approval of a supported Fedora target and exact native qualification there are outstanding before production release. [Fedora 43 Bodhi record](https://bodhi.fedoraproject.org/releases/F43)
 
+**Native fixture correction:** [full run 49068168308](https://github.com/Neb963/agy-box-cli/actions/runs/49068168308) on `d1865588affc81e286929326a0d6963959a96c56` passed F, both L jobs, and U. Fresh V setup stopped before the package transaction and reported no relevant AVCs in that failed window. Reproduced rejection of the synthetic CA with OpenSSL strict verification. The CA certificate lacked key usage. Its corrected certificate now passes strict hostname and trust verification locally. Setup logs classify qualification failures using fixed messages. Audit windows now use independent sentinels, including after reboot and the historical RPM replacement.
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with both historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ## Phase closure

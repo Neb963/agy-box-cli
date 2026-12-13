@@ -1,10 +1,13 @@
 """Validate native audit collection and report fixed, nonsecret AVC categories."""
 import re
+import secrets
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 import time
+
+WINDOW = Path("/run/agy-box-ci-audit-window")
 
 
 def observe_domain(label, pid, *, expected=None):
@@ -67,7 +70,9 @@ def begin():
     assert Path("/sys/fs/selinux/enforce").read_text().strip() == "1", "Audit window requires enforcing SELinux"
     read("/usr/bin/systemctl", "start", "auditd.service")
     read("/usr/sbin/semodule", "-DB")
-    read("/usr/sbin/auditctl", "-m", "agy_box_cli_audit_probe")
+    marker = "agy_box_cli_audit_" + secrets.token_hex(12)
+    read("/usr/sbin/auditctl", "-m", marker)
+    WINDOW.write_text(marker + "\n", encoding="ascii")
 
 
 def main():
@@ -75,6 +80,8 @@ def main():
     status = read("/usr/sbin/auditctl", "-s")
     assert re.search(r"^enabled\s+[12]\s*$", status, re.M), "Kernel audit disabled"
     assert re.search(r"^lost\s+0\s*$", status, re.M), "Kernel audit lost records"
+    marker = WINDOW.read_text(encoding="ascii").strip()
+    assert re.fullmatch(r"agy_box_cli_audit_[a-f0-9]{24}", marker), "Invalid audit window sentinel"
     # Auditd rotates audit.log to audit.log.1, then .2, etc. Preserve
     # chronology when the qualification crosses rotation.
     for attempt in range(10):
@@ -87,13 +94,13 @@ def main():
         for _, path in sorted(files, reverse=True):
             assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 64 * 1024 * 1024
             raw += path.read_text(errors="replace") + "\n"
-        if "agy_box_cli_audit_probe" in raw:
+        if marker in raw:
             break
         time.sleep(1)
-    assert "agy_box_cli_audit_probe" in raw, "Audit sentinel absent from actual log"
+    assert marker in raw, "Audit sentinel absent from actual log"
     # Upgrade tests deliberately record the corrected candidate's sentinel
     # after preparing the previous package's known bad resolver domain.
-    raw = raw.rsplit("agy_box_cli_audit_probe", 1)[1]
+    raw = raw.rsplit(marker, 1)[1]
     records = Counter()
     resolver_denials = 0
     required_review = Counter()
@@ -121,6 +128,7 @@ if __name__ == "__main__":
         try:
             main()
         finally:
+            WINDOW.unlink(missing_ok=True)
             read("/usr/sbin/semodule", "-B")
     else:
         raise SystemExit(2)

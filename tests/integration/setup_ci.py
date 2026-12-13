@@ -123,6 +123,10 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                           b"sudo: a terminal is required", b"sudo: a password is required",
                           b"sudo: ", b"Failed to resolve", b"Error:", b"Installation incomplete",
                           b"Setup incomplete", b"Resolver SELinux policy: ERROR",
+                          b"Cannot authenticate qualification through GitHub",
+                          b"GitHub did not confirm the pinned full qualification",
+                          b"GitHub qualification does not authenticate these exact distribution bytes",
+                          b"Bundle does not match the pinned qualification",
                           b"GITHUB_SOURCE: ERROR", b"KDE_WAYLAND: ERROR")
             print("Synthetic installer failure categories:", [x.decode() for x in categories if x in output], flush=True)
             codes = re.findall(rb"Native operation refused \((manager [a-z-]+|qualified RPM transaction|native command), exit (-?[0-9]+)\)", output)
@@ -199,7 +203,8 @@ def qualification_fixture(bundle, directory):
     try:
         command("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                 "-subj", "/CN=Disposable setup CA", "-keyout", str(directory / "ca.key"),
-                "-out", str(ca), "-addext", "basicConstraints=critical,CA:TRUE")
+                "-out", str(ca), "-addext", "basicConstraints=critical,CA:TRUE",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign")
         command("/usr/bin/openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
                 "-subj", "/CN=api.github.com", "-keyout", str(key), "-out", str(directory / "server.csr"))
         ext = directory / "extensions"
@@ -207,6 +212,8 @@ def qualification_fixture(bundle, directory):
         command("/usr/bin/openssl", "x509", "-req", "-in", str(directory / "server.csr"),
                 "-CA", str(ca), "-CAkey", str(directory / "ca.key"), "-CAcreateserial",
                 "-days", "1", "-extfile", str(ext), "-out", str(cert))
+        command("/usr/bin/openssl", "verify", "-x509_strict", "-verify_hostname", "api.github.com",
+                "-CAfile", str(ca), str(cert))
         anchor.write_bytes(ca.read_bytes())
         command("/usr/bin/update-ca-trust")
         hosts.write_bytes(previous + b"\n127.0.0.1 api.github.com\n")

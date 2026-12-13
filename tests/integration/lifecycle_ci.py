@@ -280,11 +280,20 @@ def fingerprints(cfg, active, retired):
         paths.append(Path(box.home) / "p14-reboot-data")
         paths.extend(sorted((Path(box.home) / ".local/share/keyrings").glob("*.keyring")))
         paths.extend(sorted((Path(box.home) / ".config/gh").glob("hosts.yml")))
+    payload_decisions = []
     for entry in retired:
         paths.append(Path(STATE_DIR) / lifecycle.filename(entry.id))
-        paths.append(Path(cfg.workspace_root) / ("p14-shared-" + entry.id) / "owned")
+        # Other suites retire real identities here too. All tombstones must
+        # survive, but only the lifecycle fixtures own these data canaries.
+        shared = Path(cfg.workspace_root) / ("p14-shared-" + entry.id)
+        if not shared.is_dir():
+            continue
+        payload_decisions.append(entry.decision)
+        paths.append(shared / "owned")
         if entry.decision == "retain":
             paths.append(Path(entry.home) / "p14-private/data")
+    check(sorted(payload_decisions) == ["purge", "retain"],
+          "Missing data-bearing retain and purge lifecycle fixtures")
     check(all(path.is_file() for path in paths), "Expected persistent lifecycle fixture is missing")
     return {str(path): [digest(path), path.stat().st_uid, path.stat().st_gid,
                         stat.S_IMODE(path.stat().st_mode)] for path in paths}

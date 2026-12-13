@@ -23,6 +23,7 @@ on:
       - tests/integration/desktop_ci.py
       - tests/integration/execution_ci.py
       - tests/integration/credential_ci.py
+      - tests/integration/lifecycle_ci.py
       - tests/integration/setup_ci.py
       - tests/integration/transfer_ci.py
       - scripts/fedora_guest.sh

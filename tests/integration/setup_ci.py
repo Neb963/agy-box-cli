@@ -49,13 +49,14 @@ def owned_file(path, data, user, mode=0o600):
     os.chown(path, user.pw_uid, user.pw_gid)
 
 
-def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), forbidden=(), timeout=1000):
+def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), forbidden=(), timeout=1000,
+          wayland_display="wayland-0"):
     """Drive the public Bash entrypoint through a real PTY, never log transcript."""
     runtime = "/run/user/" + str(user.pw_uid)
     env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
            "PATH": "/usr/bin:/usr/sbin:/usr/local/bin", "LANG": "C.UTF-8",
            "TERM": "xterm", "XDG_RUNTIME_DIR": runtime,
-           "WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland",
+           "WAYLAND_DISPLAY": wayland_display, "XDG_SESSION_TYPE": "wayland",
            "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + runtime + "/bus"}
     pid, master = pty.fork()
     if pid == 0:
@@ -318,7 +319,7 @@ def readiness_fixture(user, cfg, token):
                    b"    oauth_token: " + token + b"\n    users:\n        synthetic-ci:\n"
                    b"            oauth_token: " + token + b"\n", user)
 
-        yield
+        yield who["env"]["WAYLAND_DISPLAY"]
     finally:
         auth.unlink(missing_ok=True)
         desktop["terminate"](kwin)
@@ -670,10 +671,10 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
     check(shared.read_text() == "preserved synthetic shared state", "Shared file lost")
     with tempfile.TemporaryDirectory() as tmp:
         fixture = readiness_fixture(user, cfg, token)
-        next(fixture)
+        wayland = next(fixture)
         try:
             if previous is None:
-                drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
+                drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
                       required=(b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"READY for box creation"))
                 from agy_box_cli.relay import Assignment, socks_hostname
                 name = "se-got-wg-001"
@@ -685,13 +686,13 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             marker = Path(box.home) / "retained-setup.txt"
             marker.write_text("preserved private state")
             os.chown(marker, box.uid, box.gid)
-            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token),
+            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token), wayland_display=wayland,
                   required=(b"KDE_WAYLAND: OK", b"GITHUB_SOURCE: OK", b"Incomplete box:", b"NOT READY"))
             drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
-                  hidden=(private, token), required=(b"Manager removed",))
-            drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))
+                  hidden=(private, token), required=(b"Manager removed",), wayland_display=wayland)
+            drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",), wayland_display=wayland)
             check(marker.read_text() == "preserved private state", "Uninstall removed private home")
-            drive(bundle, ["install"], install_prompt, user, expected=3, hidden=(private, token),
+            drive(bundle, ["install"], install_prompt, user, expected=3, hidden=(private, token), wayland_display=wayland,
                   required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace",
                                                             b"Approve this exact executable"))
             check(management.load_box(box.id) == box and management.pending_create(box.id) is not None,
@@ -699,9 +700,9 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             check(hashlib.sha256(stored.read_bytes()).digest() == saved, "Maintenance changed WireGuard key")
             check(marker.read_text() == "preserved private state" and shared.is_file(), "Maintenance lost data")
             lifecycle.delete(box.id, "retain")
-            drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
+            drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
                   required=(b"READY for box creation",))
-            drive(bundle, ["update"], [], user, expected=0, hidden=(private, token),
+            drive(bundle, ["update"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
                   required=(b"READY for box creation",), forbidden=(b"Paste now", b"Shared workspace"))
             print("PASS: real KWin and native gh source readiness, pending-box diagnosis, retaining uninstall, "
                   "reinstall and idempotent update without repasting secrets", flush=True)

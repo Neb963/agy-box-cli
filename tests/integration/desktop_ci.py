@@ -247,7 +247,6 @@ def start_kwin(user, root, who, *, wrapped=True):
         log.close()
     try:
         parent = wait_for(lambda: display.parent_session(user), "KWin did not create its actual Wayland socket", 45)
-        check(parent.name == "wayland-0", "Unexpected fixture Wayland socket")
         peer, uid, _ = display._peer(str(root / parent.name))
         check(peer == proc.pid and uid == user.pw_uid, "Unexpected native listening peer")
         if wrapped:
@@ -256,8 +255,12 @@ def start_kwin(user, root, who, *, wrapped=True):
                   "Wrapper did not hand off the listener to the real KWin child")
             print("PASS: native Plasma wrapper socket peer resolved to actual KWin compositor", flush=True)
         else:
-            check(parent.pid == proc.pid, "Unexpected direct compositor peer")
+            check(parent.pid == proc.pid and parent.name == "wayland-0",
+                  "Unexpected direct compositor peer or requested socket")
             print("PASS: direct native KWin listener remains supported", flush=True)
+        # KWin's native wrapper chooses the socket ordinal. Give clients
+        # the name only after the actual listener and compositor are verified.
+        who["env"]["WAYLAND_DISPLAY"] = parent.name
         runpy.run_path(str(Path(__file__).with_name("audit_ci.py")))["observe_domain"]("kwin", parent.pid)
         return proc, parent
     except BaseException:
@@ -740,7 +743,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1",16661), Handler).serve_forever()
 """
 
 
-def launch_browser(session, box, page, operator_uid):
+def launch_browser(session, box, page, operator_uid, parent_socket):
     start = """
 import os
 import subprocess
@@ -756,6 +759,7 @@ assert display.verify_local()
 root = Path(os.environ['XDG_RUNTIME_DIR'])
 assert not Path('/run/user/{operator_uid}/bus').exists()
 assert not Path('/run/user/{operator_uid}/wayland-0').exists()
+assert not (Path('/run/user/{operator_uid}') / {parent_socket!r}).exists()
 assert not Path('/tmp/.X11-unix').exists()
 assert not Path('/run/agy-box-cli-displays').exists()
 assert not Path.home().joinpath('.gemini').exists()
@@ -948,7 +952,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         verify_nested_permissions(sa)
         native_clipboard(sa,a,who)
         before = len((directory / "https-observed").read_text().splitlines())
-        password = launch_browser(sa,a,"set",user.pw_uid)
+        password = launch_browser(sa, a, "set", user.pw_uid, parent.name)
         finish_browser(a,password,who,"set")
         verify_browser_exit(a, directory, fixture.EXIT_C, before)
         # The second box gets its own compositor, normal profile and exact
@@ -963,7 +967,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         # The next real keyboard input must target B's native unlock prompt.
         focus_panel(b, user, who)
         before = len((directory / "https-observed").read_text().splitlines())
-        password = launch_browser(sb,b,"set",user.pw_uid)
+        password = launch_browser(sb, b, "set", user.pw_uid, parent.name)
         finish_browser(b,password,who,"set")
         verify_browser_exit(b, directory, fixture.EXIT_B, before)
         check(native_sandbox(a) and native_sandbox(b), "Concurrent native browsers not isolated")
@@ -1044,7 +1048,7 @@ assert subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newlin
         print("PASS: actual KWin child restart detected despite unchanged wrapper and socket inode", flush=True)
         sa2 = Session(a,cfg)
         sessions.append(sa2)
-        password = launch_browser(sa2,a,"read",user.pw_uid)
+        password = launch_browser(sa2, a, "read", user.pw_uid, replacement.name)
         finish_browser(a,password,who,"read")
         management.stop(a.id)
         print("PASS: fresh native compositor and persistent Chromium cookie decryption after stop/reopen", flush=True)
@@ -1101,13 +1105,13 @@ def reboot():
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, **who)
             wait_for(lambda: (root / "bus").exists(), "Reboot operator bus failed")
-            kwin, _ = start_kwin(user, root, who)
+            kwin, parent = start_kwin(user, root, who)
             subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True,
                            timeout=30, **who)
             session = Session(box, cfg)
             before = len((directory / "https-observed").read_text().splitlines())
             browser_diagnostics(box, runtime_file(box, "browser-ci.log"))
-            password = launch_browser(session, box, "read", user.pw_uid)
+            password = launch_browser(session, box, "read", user.pw_uid, parent.name)
             finish_browser(box, password, who, "read")
             verify_browser_exit(box, directory, fixture.EXIT_C, before)
             print("PASS: actual guest reboot, native keyring unlock and Chromium cookie decryption", flush=True)

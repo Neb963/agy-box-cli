@@ -7,13 +7,14 @@ import re
 import selectors
 import stat
 import subprocess
+import tempfile
 import time
 
 from . import management
 from .config import STATE_DIR, ConfigError
 from .identity import check_box_identity, operator_account
 from .native import Tool, run_tool
-from .state import StateError, mutation_lock, open_trusted_directory
+from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file
 
 BIN_DIR = "/usr/local/bin"
 BINARY = "agy"
@@ -21,6 +22,7 @@ STAGE = ".agy-box-cli-candidate"
 BACKUP = "agy.previous"
 BACKUP_STAGE = ".agy-previous-new"
 INTENT = "agy-update.toml"
+APPROVED = "agy-approved.sha256"
 MAX_BINARY = 1024 * 1024 * 1024
 FLAGS = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -248,6 +250,7 @@ def _finish(directory, state, intent):
     os.fsync(directory)
     os.fsync(state)
     _discard(state, BACKUP_STAGE, (0o600,))
+    atomic_write(state, APPROVED, intent.candidate.encode("ascii"))
     management._remove(STATE_DIR, INTENT)
 
 
@@ -283,6 +286,39 @@ def verify_installed():
         os.close(fd)
 
 
+def verify_usable(config):
+    """Verify approved bytes and supported native version as an isolated non-root user."""
+    from .conversations import parse_version
+
+    with open_trusted_directory(STATE_DIR) as state, open_trusted_directory(BIN_DIR, private=False) as directory:
+        try:
+            approved = read_private_file(state, APPROVED, 64).decode("ascii")
+        except FileNotFoundError:
+            raise StateError("Legacy AGY install has no approved digest. Reconcile it using Install.") from None
+        if _hash(directory, BINARY, 0o755) != validate_digest(approved):
+            raise StateError("Shared AGY does not match the approved digest")
+    operator = operator_account(config.operator, config.operator_uid)
+    args = (Tool.SYSTEMD_RUN.value, "--quiet", "--wait", "--pipe", "--collect",
+            "--uid=" + str(operator.pw_uid), "--gid=" + str(operator.pw_gid),
+            "--working-directory=/", "--property=PrivateNetwork=yes", "--property=PrivateIPC=yes",
+            "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
+            "--property=ProtectSystem=strict", "--property=TemporaryFileSystem=/run:mode=0755",
+            "--property=LimitFSIZE=4096", "--property=RuntimeMaxSec=8s",
+            "/usr/bin/env", "-i", "HOME=/tmp", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",
+            BIN_DIR + "/" + BINARY, "--version")
+    try:
+        with tempfile.TemporaryFile() as output:
+            completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=output,
+                                       stderr=subprocess.DEVNULL, timeout=12, check=False)
+            output.seek(0)
+            version = parse_version(output.read(257))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise StateError("Cannot run approved AGY in the unprivileged version check") from None
+    if completed.returncode or version is None:
+        raise StateError("Approved AGY did not report a supported version")
+    return version
+
+
 def update(action, expected=None, *, compatible=False):
     management._root()
     if action not in ("promote", "rollback", "resume"):
@@ -313,6 +349,7 @@ def update(action, expected=None, *, compatible=False):
             if previous == expected:
                 _discard(directory, STAGE, (0o600, 0o755))
                 _discard(state, BACKUP_STAGE, (0o600,))
+                atomic_write(state, APPROVED, expected.encode("ascii"))
                 return expected
             if not previous and backup:
                 raise StateError("Previous AGY binary exists without an installed executable")

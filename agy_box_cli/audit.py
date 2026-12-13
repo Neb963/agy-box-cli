@@ -50,6 +50,11 @@ def identify(box_id):
         event.boxes.add(validate_box_id(box_id))
 
 
+def current_action():
+    event = _current.get()
+    return event.action if event else None
+
+
 def blocked(box_id, reason):
     if reason not in ("WRONG_EXIT", "DUPLICATE"):
         raise ValueError("Invalid safety action")

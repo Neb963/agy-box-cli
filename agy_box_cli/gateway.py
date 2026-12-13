@@ -237,12 +237,14 @@ def _verify_gateway(record):
     if _ns(GATEWAY, Tool.SYSCTL, "-n", "net.ipv4.ip_forward").strip() != b"0":
         raise StateError("Gateway IP forwarding is enabled")
     # Refuse unexpected links in the gateway; never silently adopt a physical link.
-    expected = {"lo", WG, *(box.link.interface for box in _boxes(record))}
-    if set(_links(GATEWAY)) - expected:
+    boxes = _boxes(record)
+    links = _links(GATEWAY)
+    expected = {"lo", WG, *(box.link.interface for box in boxes)}
+    if set(links) - expected:
         raise StateError("Unexpected interface in the managed gateway")
-    for box in _boxes(record):
-        if box.ready and not _owned_link(GATEWAY, box.link.interface, box.alias):
-            raise StateError("Missing owned gateway link")
+    for box in boxes:
+        if box.ready and links.get(box.link.interface, {}).get("ifalias") != box.alias:
+            raise StateError("Missing or unexpected owned gateway link")
     if not record.policy_digest or _policy_digest() != record.policy_digest:
         raise StateError("Gateway firewall differs from enforced policy")
     transport.verify(record)

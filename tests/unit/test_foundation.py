@@ -98,7 +98,7 @@ class StateTests(unittest.TestCase):
             self.root.chmod(0o700)
 
     def test_lock_excludes_independent_process_and_preserves_inode(self):
-        with state._lock(self.fd, owner=self.uid):
+        with state._lock(self.fd, owner=self.uid, operation="copy"):
             inode = (self.root / state.LOCK_NAME).stat().st_ino
             child = subprocess.run(
                 [sys.executable, "-c",
@@ -109,7 +109,7 @@ class StateTests(unittest.TestCase):
             )
             self.assertNotEqual(child.returncode, 0)
             self.assertIn(b"BlockingIOError", child.stderr)
-            with self.assertRaises(state.StateError):
+            with self.assertRaisesRegex(state.StateError, "Busy with copy"):
                 with state._lock(self.fd, owner=self.uid, timeout=0):
                     self.fail("double acquisition")
         with state._lock(self.fd, owner=self.uid, timeout=0):

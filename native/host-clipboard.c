@@ -163,7 +163,7 @@ static int receive_text(struct clipboard *c) {
     if (c->selection)
         for (unsigned i = 0; i < sizeof types / sizeof types[0]; i++)
             if (c->selection->types & (1U << i)) { type = types[i]; break; }
-    if (!type) return 3;
+    if (!type) return 4; /* No supported text offer. */
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC) < 0) return 3;
     ext_data_control_offer_v1_receive(c->selection->proxy, type, pipefd[1]);
@@ -278,7 +278,7 @@ int main(int argc, char **argv) {
         return own_selection(fd, st.st_size);
     }
     struct clipboard c = {0};
-    int result = connect_display(&c, fd) ? receive_text(&c) : 3;
+    int result = connect_display(&c, fd) ? receive_text(&c) : 5;
     if (c.display) wl_display_disconnect(c.display);
     return result;
 }

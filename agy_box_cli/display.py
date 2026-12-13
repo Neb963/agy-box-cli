@@ -194,7 +194,7 @@ def _anchor_matches(pid, anchor):
         return False
 
 
-def _parent_ready(operator, socket_path):
+def _parent_query(operator, socket_path):
     # A wrapper may still listen while its compositor is absent or starting.
     # A bounded native Wayland round trip as the operator distinguishes a
     # responding compositor from a listening but unserviced socket. Do not
@@ -203,9 +203,21 @@ def _parent_ready(operator, socket_path):
                             extra_groups=[], env={"PATH": "/usr/bin:/usr/sbin", "LANG": "C",
                                                  "XDG_RUNTIME_DIR": "/run/user/" + str(operator.pw_uid),
                                                  "WAYLAND_DISPLAY": socket_path},
-                            cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=5, check=False)
-    return result.returncode == 0
+    return result.stdout if result.returncode == 0 and len(result.stdout) <= 65536 else None
+
+
+def _parent_ready(operator, socket_path):
+    return _parent_query(operator, socket_path) is not None
+
+
+def parent_clipboard_available(operator, parent):
+    output = _parent_query(operator, f"/run/user/{operator.pw_uid}/{parent.name}")
+    if output is None:
+        return False
+    globals_ = set(re.findall(rb"(?m)^\s*interface: '([A-Za-z0-9_]+)',", output))
+    return {b"ext_data_control_manager_v1", b"wl_seat"} <= globals_
 
 
 def parent_session(operator):

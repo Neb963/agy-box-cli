@@ -273,8 +273,10 @@ def arguments(choice, read=input):
     if choice == "12":
         args = ["init", *options((("--operator", "Operator"), ("--workspace", "Workspace"),
                                   ("--wireguard", "Private WireGuard file")))]
-        address = ask("Alternative DoT IPv4 addresses (space-separated, blank: default)", True)
-        if address:
+        address = ask("DoT IPv4 addresses (blank: keep current, default: reset)", True)
+        if address.casefold() == "default":
+            args.append("--dns-reset")
+        elif address:
             for item in address.split():
                 args.extend(("--dns-address", item))
             args.extend(("--dns-name", ask("DoT TLS hostname")))

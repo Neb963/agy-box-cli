@@ -280,7 +280,7 @@ def main(bundle, previous, token):
     workspace.mkdir(mode=0o750)
     shared = workspace / "existing.txt"
     shared.write_text("preserved synthetic shared state")
-    owned_file(Path(user.pw_dir) / ".local/bin/agy", b"#!/bin/sh\nprintf 'agy synthetic 1.0\\n'\n",
+    owned_file(Path(user.pw_dir) / ".local/bin/agy", b"#!/bin/sh\nprintf 'agy 1.5.24\\n'\n",
                user, 0o700)
     install_prompt = [(b"Install this exact package", b"y\n")]
     setup_prompts = [(b"Shared workspace", str(workspace).encode()+b"\n"),
@@ -367,9 +367,10 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
         drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
+                                 (b"Approve this exact executable", b"y\n"),
                                  (b"Open gh's native browser login now", b"n\n")],
               user, expected=3, hidden=(private,), required=(b"NOT READY",),
-              forbidden=(b"Paste now", b"Shared workspace", b"Approve this exact executable"))
+              forbidden=(b"Paste now", b"Shared workspace"))
         check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
               "Installer upgrade replaced existing box")
         check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") != old_release,

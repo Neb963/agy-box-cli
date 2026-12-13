@@ -33,7 +33,52 @@ RESULT = "transfer.result"
 RESULTS = frozenset(("START", "CONTEXT_REFUSED", "SOURCE_REFUSED",
                      "EMPTY_OR_LIMIT", "DISPLAY_CHANGED", "TARGET_REFUSED",
                      "PARENT_REFUSED", "BUFFER_REFUSED", "SOURCE_ERROR", "TARGET_ERROR",
-                     "NATIVE_ERROR", "OK"))
+                     "SOURCE_TIMEOUT", "TARGET_TIMEOUT", "SOURCE_UNAVAILABLE", "NO_TEXT",
+                     "OVERSIZE", "NATIVE_ERROR", "OK"))
+
+
+def status(box, config):
+    """Fixed capability and last-result metadata; never query a selection."""
+    from . import management
+    from .config import RUNTIME_DIR
+    from .identity import operator_account
+    from .state import open_trusted_directory
+
+    try:
+        operator = operator_account(config.operator, config.operator_uid)
+        info = display._info(box, operator)
+        if info is None or info["ActiveState"] != "active":
+            return "NOT_RUNNING", "-", "-"
+        parent = management._read(RUNTIME_DIR, display._record_name(box.id), display.Parent, optional=True)
+        if parent is None or display.parent_session(operator) != parent:
+            return "PARENT_CHANGED", "-", "-"
+        ready = "AVAILABLE" if display.parent_clipboard_available(operator, parent) else "PROTOCOL_UNAVAILABLE"
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return "UNAVAILABLE", "-", "-"
+    try:
+        with open_trusted_directory("/run", private=False) as parent_dir:
+            directory = os.open(display.clipboard_directory(box.id), os.O_RDONLY | os.O_DIRECTORY
+                                | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_dir)
+            try:
+                scope = os.fstat(directory)
+                if scope.st_uid != operator.pw_uid or stat.S_IMODE(scope.st_mode) != 0o700:
+                    return ready, "-", "-"
+                fd = os.open(RESULT, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                             | os.O_CLOEXEC, dir_fd=directory)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != operator.pw_uid
+                            or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                            or info.st_size > 80):
+                        return ready, "-", "-"
+                    direction, result = stream.read(80).decode("ascii").split()
+                    if direction in DIRECTIONS and result in RESULTS:
+                        return ready, direction + " " + result, str(int(info.st_mtime))
+            finally:
+                os.close(directory)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return ready, "-", "-"
 
 
 class ClipboardError(StateError):
@@ -191,8 +236,7 @@ def _run(args, endpoint, temporary, *, source=subprocess.DEVNULL,
         except ProcessLookupError:
             pass
         process.wait(timeout=3)
-        return False
-    return True
+    return status
 
 
 def _run_host(action, endpoint, temporary, **kwargs):
@@ -228,11 +272,19 @@ def transfer(direction, env):
                     else _run([PASTE, "--type", "text", "--no-newline"], source, temporary, target=fd))
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ClipboardError("SOURCE_ERROR", "Cannot read native source clipboard") from None
-        if not read:
-            raise ClipboardError("SOURCE_REFUSED", "No readable text in the source clipboard")
+        if read is None:
+            raise ClipboardError("SOURCE_TIMEOUT", "Reading the source clipboard timed out. Copy again and retry.")
+        if source == parent and read == 4:
+            raise ClipboardError("NO_TEXT", "The system clipboard has no supported text selection.")
+        if source == parent and read == 5:
+            raise ClipboardError("SOURCE_UNAVAILABLE", "System clipboard protocol unavailable. Reopen the desktop.")
+        if read != 0:
+            raise ClipboardError("SOURCE_ERROR", "The native source clipboard could not be read.")
         size = os.fstat(fd).st_size
-        if not 0 < size <= LIMIT:
-            raise ClipboardError("EMPTY_OR_LIMIT", "Copy nonempty text up to 4 MiB")
+        if not size:
+            raise ClipboardError("NO_TEXT", "Copy nonempty text and retry.")
+        if size > LIMIT:
+            raise ClipboardError("OVERSIZE", "Copy text up to 4 MiB.")
         if endpoints(env) != pair:
             raise ClipboardError("DISPLAY_CHANGED", "Desktop changed; reopen the box")
         try:
@@ -246,7 +298,9 @@ def transfer(direction, env):
                        else _run([COPY, "--type", "text/plain;charset=utf-8"], target, temporary, source=fd))
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ClipboardError("TARGET_ERROR", "Cannot write native destination clipboard") from None
-        if not written:
+        if written is None:
+            raise ClipboardError("TARGET_TIMEOUT", "Submitting the destination clipboard timed out. Retry the transfer.")
+        if written != 0:
             raise ClipboardError("TARGET_REFUSED", "Clipboard destination refused the text; retry")
     finally:
         os.close(fd)

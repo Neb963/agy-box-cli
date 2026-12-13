@@ -406,6 +406,13 @@ def refusal_reason(value):
 VERSION = r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:[-+][A-Za-z0-9.-]{1,40})?"
 
 
+def parse_version(raw):
+    if len(raw) > 256:
+        return None
+    match = re.fullmatch(r"(?:[Aa][Gg][Yy] )?(" + VERSION + r")\s*", raw.decode("ascii").strip())
+    return match.group(1) if match else None
+
+
 def native_version():
     """Fixed version query under the same offline read-only identity boundary."""
     try:
@@ -417,10 +424,8 @@ def native_version():
                                     cwd="/", timeout=10)
             output.seek(0)
             raw = output.read(257)
-        if not result.returncode and len(raw) <= 256:
-            match = re.fullmatch(r"(?:[Aa][Gg][Yy] )?(" + VERSION + r")\s*", raw.decode("ascii").strip())
-            if match:
-                return match.group(1)
+        if not result.returncode:
+            return parse_version(raw) or "UNKNOWN"
     except (StateError, OSError, ValueError, subprocess.TimeoutExpired):
         pass
     return "UNKNOWN"

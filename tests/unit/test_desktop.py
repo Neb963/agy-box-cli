@@ -117,6 +117,7 @@ class DesktopTests(unittest.TestCase):
         endpoint = "/run/user/1000/wayland-0"
         with patch.object(display.subprocess, "run") as run:
             run.return_value.returncode = 0
+            run.return_value.stdout = b"interface: 'wl_seat',\ninterface: 'ext_data_control_manager_v1',\n"
             self.assertTrue(display._parent_ready(operator, endpoint))
             args, kwargs = run.call_args
             self.assertEqual(args, ([display.INFO],))
@@ -124,7 +125,11 @@ class DesktopTests(unittest.TestCase):
                              (1000, 1000, []))
             self.assertEqual(kwargs["env"]["WAYLAND_DISPLAY"], endpoint)
             self.assertEqual(kwargs["timeout"], 5)
-            self.assertEqual(kwargs["stdout"], display.subprocess.DEVNULL)
+            self.assertEqual(kwargs["stdout"], display.subprocess.PIPE)
+            parent = display.Parent("wayland-0", 1, 2, 3)
+            self.assertTrue(display.parent_clipboard_available(operator, parent))
+            run.return_value.stdout = b"interface: 'wl_seat',\n"
+            self.assertFalse(display.parent_clipboard_available(operator, parent))
             run.return_value.returncode = 1
             self.assertFalse(display._parent_ready(operator, endpoint))
 

@@ -403,6 +403,22 @@ assert (target/'beta.txt').read_text()=='beta\n'
         sessions.append(reopened)
         reopened.run(CLIENT+"\nverify(1)",timeout=35)
         print("PASS: real locked-provider refusal, native unlock and persisted credential recovery",flush=True)
+        from agy_box_cli import lifecycle
+        management.stop(cbox.id)
+        retained = cbox.id
+        archived_keys = Path(cbox.home) / ".local/share/keyrings"
+        check(any(archived_keys.glob("*.keyring")), "Disposable native keyring missing before retention")
+        # Public deletion uses the on-disk retirement contract. Keeping
+        # archival credentials never authorizes an ordinary launch.
+        public("delete", retained, "--retain", contains="retain complete")
+        check(lifecycle.record(retained).phase == "done" and github.record(retained) is not None
+              and any(archived_keys.glob("*.keyring")), "Retain erased the archived native credentials")
+        public("delete", retained, "--purge", "--confirm", retained, contains="purge complete")
+        check(github.record(retained) is None and not Path(cbox.home).exists(),
+              "Public purge left local credentials")
+        cbox = None
+        sb.run(CLIENT+"\nverify(1)",timeout=35)
+        print("PASS: public retain archives the encrypted credential; purge removes it locally and preserves the peer", flush=True)
     except BaseException:
         for box in (a,b,cbox):
             if box:

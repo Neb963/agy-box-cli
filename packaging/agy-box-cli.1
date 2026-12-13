@@ -41,6 +41,8 @@ explicit relay correction requires --relay RELAY --confirm.
 .B list [--json]
 Display configured identities and separate runtime, network, last-observation
 IPv4, timestamps, enforcement-enabled and provisioning fields.
+The JSON selection keys are id, name, color, relay, provisioning,
+creation_pending and runtime. Use doctor for current network evidence.
 .TP
 .B relays
 Show supported Mullvad exit relay IDs. Does not require sudo.
@@ -56,8 +58,11 @@ affected runtime before publishing the replacement.
 .B conversations BOX
 Read-only conversation metadata.
 .TP
-.B copy SRC DST ID [--overwrite] [--allow-incomplete]
-Transfer selected conversations. Use copy --recover for interrupted transfers.
+.B copy SRC DST ID [--plan] [--overwrite] [--allow-incomplete]
+Transfer selected conversations. Use the menu to choose a recent history.
+Use --plan to inspect collisions and missing dependencies before a scripted
+transfer. Use copy --recover for interrupted transfers and the private backup
+location after a committed overwrite.
 .TP
 .B auth refresh BOX
 Refresh authorized GitHub provisioning.

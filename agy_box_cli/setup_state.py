@@ -28,6 +28,7 @@ def status(*, check=False):
             "uninstall": removed.phase if removed else None,
             "package_maintenance": package_pending,
             "wireguard": "missing", "agy": "missing",
+            "agy_version": None,
             "agy_pending": binary_pending is not None,
             "boxes": [{"id": box.id, "name": box.name, "pending": box.id in creating}
                       for _, box in sorted(boxes.items())],
@@ -47,7 +48,10 @@ def status(*, check=False):
             result["wireguard"] = "invalid"
         try:
             agy_binary.verify_installed()
-            result["agy"] = "valid"
+            result["agy"] = "unverified"
+            if existing is not None:
+                result["agy_version"] = agy_binary.verify_usable(existing)
+                result["agy"] = "valid"
         except ERRORS:
             pass
     if check:

@@ -29,6 +29,7 @@ def parser():
     wg.add_argument("--wireguard-stdin", action="store_true", help="Read one private configuration from a pipe")
     init.add_argument("--dns-address", action="append", help="Alternative numeric IPv4 DoT upstream (repeatable)")
     init.add_argument("--dns-name", help="Alternative DoT TLS authentication hostname")
+    init.add_argument("--dns-reset", action="store_true", help="Restore the built-in authenticated DNS upstream")
     init.add_argument("--approve-workspace", action="store_true",
                       help="Approve permission changes to the selected workspace root")
     init.add_argument("--repair-existing", action="store_true",
@@ -227,10 +228,13 @@ def dispatch(cli, args):
                 operator = args.operator or os.environ.get("SUDO_USER")
                 if not operator:
                     raise ConfigError("Specify --operator for identity initialization")
-                from .resolver import Upstream
+                from .resolver import Upstream, load_upstream
                 if bool(args.dns_address) != bool(args.dns_name):
                     raise ConfigError("Specify --dns-address and --dns-name together")
-                dns = Upstream(",".join(args.dns_address), args.dns_name) if args.dns_address else None
+                if args.dns_reset and args.dns_address:
+                    raise ConfigError("Choose either --dns-reset or a custom upstream")
+                dns = Upstream() if args.dns_reset else (
+                    Upstream(",".join(args.dns_address), args.dns_name) if args.dns_address else None)
                 tunnel = None
                 if args.wireguard is not None:
                     management._root()
@@ -256,9 +260,11 @@ def dispatch(cli, args):
                             import_tunnel(tunnel)
                         if dns is not None:
                             configure_dns(dns)
-                    print("Network configuration imported; open requires a verified execution boundary.")
+                    print("Network configuration saved.")
                 else:
-                    print("Identity foundation initialized; select/import network configuration before opening.")
+                    print("Identity foundation initialized.")
+                current = load_upstream()
+                print(f"Authenticated DNS {current.auth_name} via {', '.join(current.addresses)}")
                 return 0
             if args.command == "create":
                 if args.resume is None and sys.stdin.isatty() and sys.stdout.isatty():
@@ -307,13 +313,20 @@ def dispatch(cli, args):
                 print("Owned execution and network runtime stopped.")
                 return 0
             if args.command == "doctor":
+                from . import clipboard
                 from .diagnostics import host_checks, action
                 print("HOST_COMPONENT\tSTATE\tACTION")
                 for row in host_checks():
                     print("\t".join(row))
                 print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIAL_PROVIDER\tCOLLECTION\tDETAIL\tACTION")
-                for box, status in management.diagnose(args.box, extra=True):
+                boxes = management.diagnose(args.box, extra=True)
+                for box, status in boxes:
                     print("\t".join((box.id, box.relay, *status, action(status))))
+                if boxes:
+                    config = management.load_config()
+                    print("ID\tSYSTEM_CLIPBOARD\tLAST_TRANSFER\tTRANSFER_AT_EPOCH")
+                    for box, _ in boxes:
+                        print("\t".join((box.id, *clipboard.status(box, config))))
                 return 0
             if args.command == "list" and args.json:
                 import json

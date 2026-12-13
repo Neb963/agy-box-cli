@@ -142,7 +142,7 @@ def atomic_write(directory, name, data, *, owner=0, mode=0o600):
 
 
 @contextmanager
-def _lock(directory, *, owner=0, timeout=30):
+def _lock(directory, *, owner=0, timeout=30, operation="management"):
     _check_directory(directory, owner)
     if not isinstance(timeout, (int, float)) or not 0 <= timeout <= 300:
         raise ValueError("Invalid mutation lock timeout")
@@ -168,8 +168,15 @@ def _lock(directory, *, owner=0, timeout=30):
                     raise
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise StateError("Management operation already in progress") from None
+                    active = os.pread(fd, 64, 0).decode("ascii", errors="ignore").strip()
+                    from .audit import ACTIONS
+                    if active not in ACTIONS | {"management", "package maintenance"}:
+                        active = "management"
+                    raise StateError(f"Busy with {active}. Retry this command when the current operation finishes.") from None
                 time.sleep(min(0.05, remaining))
+        data = (operation + "\n").encode("ascii")
+        os.pwrite(fd, data, 0)
+        os.ftruncate(fd, len(data))
         yield
     finally:
         # Closing releases flock. Never unlink the shared lock inode.
@@ -177,9 +184,14 @@ def _lock(directory, *, owner=0, timeout=30):
 
 
 @contextmanager
-def mutation_lock(*, timeout=30):
+def mutation_lock(*, timeout=30, operation=None):
+    from .audit import ACTIONS, current_action
+
+    operation = operation or current_action() or "management"
+    if operation not in ACTIONS | {"management", "package maintenance"}:
+        raise ValueError("Invalid management lock operation")
     with open_trusted_directory(RUNTIME_DIR) as directory:
-        with _lock(directory, timeout=timeout):
+        with _lock(directory, timeout=timeout, operation=operation):
             yield
 
 

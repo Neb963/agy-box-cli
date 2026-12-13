@@ -450,6 +450,7 @@ def promote_agy(state, user):
         root_cli("agy-binary", "resume")
         state = setup_state()
     if state["agy"] == "valid":
+        print("Approved shared AGY version " + state["agy_version"])
         return
     source = Path(user.pw_dir) / ".local/bin/agy"
     if not source.exists():
@@ -458,7 +459,7 @@ def promote_agy(state, user):
         raise Refused("The administrator-local AGY executable is unavailable or not executable")
     result = command([str(source), "--version"], capture=True, timeout=20)
     version = result.stdout.decode("utf-8", errors="replace").strip()
-    if not version or len(version) > 256 or not version.isprintable():
+    if not re.fullmatch(r"(?:[Aa][Gg][Yy] )?[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:[-+][A-Za-z0-9.-]{1,40})?", version):
         raise Refused("Cannot verify administrator-local AGY version")
     with source.open("rb") as stream:
         info = os.fstat(stream.fileno())

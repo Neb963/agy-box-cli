@@ -38,7 +38,7 @@ def host_checks():
         check("SELINUX", lambda: require(Path("/sys/fs/selinux/enforce").read_text().strip() == "1"),
               "Use enforcing Fedora; investigate relevant AVC denials")
         check("HOST_GUARD", host_guard.verify, "Inspect owned egress guard; stop affected boxes before recovery")
-        check("AGY_BINARY", agy_binary.verify_installed,
+        check("AGY_BINARY", lambda: agy_binary.verify_usable(management.load_config()),
               "Verify administrator-local candidate; use agy-binary promote with approved digest")
         check("AGY_UPDATE", agy_binary.require_clear, "Run agy-binary resume")
         check("TRANSFER", lambda: require(transfer.pending() is None), "Run copy --recover before using affected boxes")

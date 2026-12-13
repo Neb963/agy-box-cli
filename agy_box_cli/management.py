@@ -1,6 +1,7 @@
 """Root-only management transactions, serialized by the global lock."""
 
 from dataclasses import replace
+from functools import cache
 import grp
 import os
 import pwd
@@ -434,11 +435,12 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         return updated
 
 
-def _network_status(box, *, fresh=None):
+def _network_status(box, *, fresh=None, check_gateway=None):
     from .activation import status
     from .execution import lifecycle
     try:
-        observed = status(box, fresh=fresh)
+        observed = status(box, fresh=fresh, **(
+            {"check_gateway": check_gateway} if check_gateway is not None else {}))
         state = lifecycle(box) if isinstance(box, Box) else "STOPPED"
         if state == "TRANSFER_PENDING":
             return ("ERROR", *observed[1:-1], "TRANSFER_PENDING")
@@ -474,6 +476,18 @@ def inventory_boxes(records, creating, retired):
             **{box_id: entry.box for box_id, entry in retired.items() if entry.phase != "done"}}
 
 
+def _gateway_check_for_snapshot():
+    from .activation import verified_gateway
+
+    @cache
+    def check():
+        try:
+            return verified_gateway()
+        except (StateError, ConfigError, NativeError, OSError):
+            return None
+    return check
+
+
 def list_boxes(*, network=False, selection=False):
     _root()
     with mutation_lock():
@@ -482,6 +496,7 @@ def list_boxes(*, network=False, selection=False):
         from .execution import lifecycle
         from .github import status as github_status
         result = []
+        check_gateway = _gateway_check_for_snapshot()
         boxes = inventory_boxes(records, pending, retired)
         for box_id, box in sorted(boxes.items()):
             if box_id in retired and retired[box_id].phase != "done":
@@ -501,7 +516,7 @@ def list_boxes(*, network=False, selection=False):
                                    runtime=("ERROR" if provisioning == "DELETE_PENDING" else lifecycle(box)
                                             if isinstance(box, Box) else "STOPPED")))
             elif network:
-                observed = _network_status(box)
+                observed = _network_status(box, check_gateway=check_gateway)
                 if provisioning in ("DELETE_PENDING", "IDENTITY_ERROR", "WORKSPACE_ERROR"):
                     observed = ("ERROR", *observed[1:])
                 result.append((box, provisioning, observed))
@@ -544,10 +559,11 @@ def diagnose(reference=None, *, extra=False):
                 except (StateError, ConfigError, NativeError, OSError):
                     problems[box_id] = "DIAGNOSTIC_ERROR"
         result = []
+        check_gateway = _gateway_check_for_snapshot()
         for box_id in ids:
             if box_id in retired:
                 entry = retired[box_id]
-                observed = _network_status(entry.box)
+                observed = _network_status(entry.box, check_gateway=check_gateway)
                 detail = ("REPEAT_DELETE_" + entry.decision.upper() if entry.phase != "done"
                           else ("RETAINED" if entry.decision == "retain" else "PURGED") + "_IDS_RESERVED")
                 state = "ERROR" if entry.phase != "done" else "STOPPED"
@@ -563,7 +579,7 @@ def diagnose(reference=None, *, extra=False):
                                                 *(("NOT_CHECKED",) if extra else ()), "CREATE_PENDING")))
                 continue
             box = records[box_id]
-            observed = _network_status(box, fresh=fresh.get(box_id))
+            observed = _network_status(box, fresh=fresh.get(box_id), check_gateway=check_gateway)
             problem = problems.get(box_id)
             collection = "NOT_CHECKED"
             credential_state = "UNAVAILABLE"

@@ -49,7 +49,7 @@ class ClipboardTests(unittest.TestCase):
                     seals = fcntl.fcntl(kwargs["source"], fcntl.F_GET_SEALS)
                     self.assertTrue(seals & fcntl.F_SEAL_WRITE)
                     self.assertEqual(os.read(kwargs["source"], 4096), sample)
-                return True
+                return 0
             with patch.object(clipboard, "endpoints", return_value=self.pair), \
                  patch.object(clipboard, "_run", side_effect=native) as run, \
                  patch.object(clipboard, "_run_host", side_effect=lambda action, ep, tmp, **kw: native([action], ep, tmp, **kw)) as host:
@@ -58,8 +58,12 @@ class ClipboardTests(unittest.TestCase):
                 self.assertEqual(host.call_count, 1)
 
     def test_empty_failed_oversized_and_changed_source_never_replace_target(self):
-        for result, size, changed in ((False, 1, False), (True, 0, False),
-                                      (True, clipboard.LIMIT + 1, False), (True, 1, True)):
+        for result, size, changed, code in (
+            (None, 1, False, "SOURCE_TIMEOUT"), (4, 0, False, "NO_TEXT"),
+            (5, 0, False, "SOURCE_UNAVAILABLE"), (3, 0, False, "SOURCE_ERROR"),
+            (0, 0, False, "NO_TEXT"), (0, clipboard.LIMIT + 1, False, "OVERSIZE"),
+            (0, 1, True, "DISPLAY_CHANGED"),
+        ):
             def read(action, endpoint, temporary, **kwargs):
                 self.assertEqual(action, "read")
                 os.ftruncate(kwargs["target"], size)
@@ -70,8 +74,9 @@ class ClipboardTests(unittest.TestCase):
                  patch.object(clipboard, "endpoints", side_effect=[self.pair, second]), \
                  patch.object(clipboard, "_run_host", side_effect=read) as host, \
                  patch.object(clipboard, "_run") as run:
-                with self.assertRaises(StateError):
+                with self.assertRaises(clipboard.ClipboardError) as error:
                     clipboard.transfer("from-system", {})
+                self.assertEqual(error.exception.code, code)
                 self.assertEqual(host.call_count, 1)
                 run.assert_not_called()
 

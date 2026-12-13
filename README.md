@@ -30,10 +30,10 @@ For advanced recovery, direct CLI commands remain available. Existing workspace 
 | `create --name NAME [--color COLOR] --relay RELAY [--workdir PATH]` | Provision; interactive missing fields are prompted |
 | `create --resume ID [--relay RELAY --confirm]` | Resume interrupted identity creation or explicitly correct its exit |
 | `list` / `relays` | List identities / supported relay catalog (relays does not require sudo) |
-| `open ID` / `desktop-open ID` | Operator-only terminal / native graphical shortcut |
+| `open BOX` / `desktop-open BOX` | Operator-only terminal / native graphical shortcut |
 | `config BOX [--name NAME] [--color COLOR] [--relay RELAY] [--workdir PATH]` | Show or modify metadata; relay reassignment requires `--confirm` and stops affected runtime |
 | `conversations BOX` | Read-only native conversation metadata |
-| `copy SRC DST ID [--overwrite] [--allow-incomplete]` / `copy --recover` | Explicit individual transfer and interrupted transaction recovery |
+| `copy SRC DST ID [--plan] [--overwrite] [--allow-incomplete]` / `copy --recover` | Review, copy and recover a selected conversation |
 | `auth refresh BOX` | Reprovision authorized GitHub credential |
 | `stop BOX` | Stop owned processes, display and network resources |
 | `delete BOX --retain` / `delete BOX --purge --confirm ID` | Explicit retirement decision; no destructive noninteractive default |
@@ -41,7 +41,9 @@ For advanced recovery, direct CLI commands remain available. Existing workspace 
 | `agy-binary promote/rollback/resume` | Explicit shared executable maintenance (see below) |
 | `--help`, `--version`, `man agy-box-cli` | Reference |
 
-Management commands accept an immutable ID or unique display name; passwordless open and desktop launch require the immutable ID. The menu dispatches the same commands, with explicit confirmation for destructive choices. Exit 0 means the command completed (a diagnostic report can contain failures); 2 means invalid command syntax; 3 means refusal or managed failure. An interactive shell can return its own exit status.
+Management commands accept an immutable ID or unique display name. Passwordless open and desktop launch also accept names from valid local shortcuts. When a shortcut is missing or stale, use the immutable ID. The launcher checks that ID against protected configuration. For example, `agy-box-cli open '日本語'` resolves the local shortcut for that name. In the menu, use `#2` for row 2 or `name:2` for the box named 2 when the choice is ambiguous.
+
+Exit 0 means the command completed. A completed `doctor` report can contain failed checks. `setup-status --check` and the installer doctor return 3 for incomplete readiness. Exit 2 means invalid syntax and exit 3 means managed failure or refusal. Interactive shells can return their own exit status. `list --json` returns the selection keys `id`, `name`, `color`, `relay`, `provisioning`, `creation_pending`, and `runtime`. Use the text list and doctor for network and exit evidence.
 
 `list` separates runtime (STOPPED, STARTING, RUNNING, ERROR), connectivity (OFFLINE or UNVERIFIED for historical/unknown evidence), last observed public IPv4, verification/observation epoch timestamps, enabled path and provisioning state. Only a fresh bounded check in the current command can report ONLINE. `doctor` checks the actual application UID, namespace and private mounts for an already enabled path; it does not start a stopped box or re-enable a blocked path. It checks host guard, gateway, relay/proxy, resolver, observed exit, desktop Mullvad route, identity, workspace, display, credential service, GitHub provisioning and offline AGY version/metadata. PRESENT_UNVERIFIED and provisioned state are not proofs of a current graphical session or real account login. A detected incorrect/colliding exit blocks affected paths; explicitly correct the issue and reopen. Follow the layer-specific ACTION column; no automatic administrative repair is performed. Inspect local fixed-field management events with `sudo journalctl -t agy-box-cli`. Never publish raw native logs, provider configuration, tokens, authorization URLs or private data.
 
@@ -95,18 +97,23 @@ The per-box Git configuration uses the authorized account's author details (admi
 ### Conversation transfer and recovery
 
 Stop both boxes explicitly (`sudo agy-box-cli stop BOX`) before copying.
-Run `sudo agy-box-cli copy SRC DST ID` with the complete conversation UUID.
-The destination must already have initialized AGY. Use `--overwrite` only
-after authorizing replacement of the selected root and identifiable children.
-Review reported unresolved dependency IDs; repeat with `--allow-incomplete`
-only if you accept incomplete portability. The manager never launches AGY
-during transfer, copies its global index, or rewrites conversation IDs.
+Choose Copy from the menu, pick a stopped source and select a recent history.
+Complete copies without collisions start immediately. If old artifacts will
+be replaced, the CLI shows the collision list and asks once. An incomplete
+copy requires acknowledging the actual missing dependencies. The destination
+must already have initialized AGY.
+
+Scripts can review the scope using `sudo agy-box-cli copy SRC DST UUID --plan`.
+Use `--overwrite` for reviewed collisions and `--allow-incomplete` for
+reviewed omissions. The manager copies the selected artifacts and leaves the
+vendor index to AGY.
 Resume normally from the reported source workspace using `agy -r ID`.
 
 An interrupted transfer excludes both boxes from launch, configuration and
 shared AGY maintenance. Run `sudo agy-box-cli copy --recover`. Before the
 durable commit it restores the prior artifact set; after commit it retains the
-new data and completes bookkeeping. Do not manually remove a pending marker or
+new data and completes bookkeeping. A committed overwrite reports its matching
+private backup directory in both normal output and recovery. Do not manually remove a pending marker or
 stage. If recovery refuses, keep both boxes stopped and preserve the state.
 
 An authorized overwrite retains the complete old selected artifact set in

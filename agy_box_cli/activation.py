@@ -349,7 +349,14 @@ def stop_box(box_id):
         gateway.Network(load_tunnel()).stop()
 
 
-def status(box, *, fresh=None):
+def verified_gateway():
+    owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+    if owner is not None:
+        gateway._verify_gateway(owner)
+    return owner
+
+
+def status(box, *, fresh=None, check_gateway=verified_gateway):
     """Report current enforcement separately from the last exit observation."""
     if not box.relay_endpoint:
         return ("STOPPED", "UNVERIFIED", "-", "-", "-", "no", "UNASSIGNED")
@@ -361,10 +368,9 @@ def status(box, *, fresh=None):
     detail = "STOPPED" if record is None else (old.detail if old else "CHECK_FAILED")
     if record is not None:
         try:
-            owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+            owner = check_gateway()
             if owner is None or record.endpoint != box.relay_endpoint or not record.ready:
                 raise StateError("Invalid owned network runtime")
-            gateway._verify_gateway(owner)
             gate.verify(record)
             enabled = record.gate_mode == "online"
             failure = _failed_layer(record, owner) if enabled else None

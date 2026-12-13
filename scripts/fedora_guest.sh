@@ -9,9 +9,10 @@ test "$(id -u)" != 0
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
-(cd "$candidate" && sha256sum -c agy-box-cli.rpm.sha256)
+(cd "$candidate" && sha256sum -c agy-box-cli.rpm.sha256 install.sh.sha256)
 rpm_digest=$(sha256sum "$candidate/agy-box-cli.rpm" | cut -d ' ' -f1)
-[[ $rpm_digest =~ ^[0-9a-f]{64}$ ]]
+installer_digest=$(sha256sum "$candidate/install.sh" | cut -d ' ' -f1)
+[[ $rpm_digest =~ ^[0-9a-f]{64}$ && $installer_digest =~ ^[0-9a-f]{64}$ ]]
 baseline_sha=d113ba01aded22fadbf253f8e8c74f193064546c
 expected_baseline=c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905
 if [[ $suite == setup-upgrade ]]; then
@@ -48,7 +49,7 @@ cleanup() {
   fi
   if [[ -n $pid ]]; then
     kill "$pid" 2>/dev/null
-    for attempt in 1 2 3 4 5; do
+    for _ in 1 2 3 4 5; do
       kill -0 "$pid" 2>/dev/null || break
       sleep 1
     done
@@ -143,7 +144,6 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 # The exact installer is transported unchanged. The disposable setup test
 # supplies only synthetic qualification metadata; publication still waits
 # for all real full-matrix jobs to complete.
-(cd "$candidate" && sha256sum -c install.sh.sha256)
 if [[ $suite == setup || $suite == setup-upgrade* ]]; then
   ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci/bundle; ln /home/fedora/agy-box-cli-ci/candidate.rpm /home/fedora/agy-box-cli-ci/bundle/agy-box-cli.rpm'
   ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/install.sh' < "$candidate/install.sh"

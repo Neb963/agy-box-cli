@@ -29,6 +29,7 @@ DIGEST = "@RPM_SHA256@"
 RELEASE = "@RPM_RELEASE@"
 RUN = "@QUALIFICATION_RUN@"
 ATTEMPT = "@QUALIFICATION_ATTEMPT@"
+CI_EVIDENCE = "@CI_EVIDENCE@"
 ROOT = Path(__file__).resolve().parent
 LIMIT = 64 * 1024 * 1024
 WG_LIMIT = 65536
@@ -40,11 +41,12 @@ GOOGLE = "https://antigravity.google/cli/install.sh"
 REPOSITORY = "Neb963/agy-box-cli"
 GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup", "setup-upgrade", "setup-upgrade-current")
 SUITES = "F,L,U,V(" + ",".join(GUEST_SUITES) + ")"
-REQUIRED_JOBS = {
+CI_JOBS = {
     "Fast checks (F)", "Real Linux identities, ACLs and sudo (L)",
     "Real Linux network, DNS and PTY execution (L)", "Fedora 43 RPM build and installed checks (U)",
-    *(f"Fedora 43 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES),
 }
+BUILD_JOBS = {"Fast checks (F)", "Fedora 43 RPM build and installed checks (U)"}
+GUEST_JOBS = {f"Fedora 43 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES}
 ACCEPTANCE = "operator-acceptance-only"
 
 
@@ -110,28 +112,51 @@ def _qualification_json(url):
     return json.loads(data)
 
 
-def verify_qualification(record):
-    """Compare local bytes with an independent, successful GitHub-hosted gate."""
-    origin = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{RUN}/attempts/{ATTEMPT}"
-    digest = hashlib.sha256(("\n".join((record["status"], record["suites"],
-                                      record["rpm_sha256"], record["installer_sha256"])) + "\n").encode()).hexdigest()
+def ci_references(value):
+    refs = value.split(",")
+    if not 1 <= len(refs) <= 3 or len(set(refs)) != len(refs) or any(
+            not re.fullmatch(r"[1-9][0-9]{0,17}/[1-9][0-9]{0,5}", ref) for ref in refs):
+        raise Refused("Invalid installed-check evidence references")
+    return [ref.split("/") for ref in refs]
+
+
+def qualified_jobs(run_id, attempt, workflow, events):
+    origin = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}"
     try:
         run = _qualification_json(origin)
-        if (run["id"] != int(RUN) or run["run_attempt"] != int(ATTEMPT)
+        if (run["id"] != int(run_id) or run["run_attempt"] != int(attempt)
                 or run["head_sha"] != SOURCE or run["head_branch"] != "main"
                 or run["head_repository"]["full_name"].casefold() != REPOSITORY.casefold()
-                or run["path"] not in (".github/workflows/fedora.yml",
-                                       ".github/workflows/p17-desktop-checkpoint.yml")
-                or run["event"] not in ("push", "workflow_dispatch")
+                or run["path"] != workflow or run["event"] not in events
                 or run["status"] != "completed" or run["conclusion"] != "success"):
             raise Refused("GitHub did not confirm the pinned full qualification attempt")
         jobs = _qualification_json(origin + "/jobs?per_page=50")
-        passed = {job["name"].rsplit(" / ", 1)[-1] for job in jobs["jobs"]
-                  if job["head_sha"] == SOURCE and job["status"] == "completed" and job["conclusion"] == "success"}
-        if jobs["total_count"] != len(jobs["jobs"]) or not REQUIRED_JOBS | {"Acceptance evidence " + digest} <= passed:
-            raise Refused("GitHub qualification does not authenticate these exact distribution bytes")
+        if jobs["total_count"] != len(jobs["jobs"]):
+            raise Refused("Incomplete GitHub qualification job evidence")
+        return {job["name"] for job in jobs["jobs"] if job["head_sha"] == SOURCE
+                and job["status"] == "completed" and job["conclusion"] == "success"}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise Refused("Cannot authenticate qualification through GitHub. Verify connectivity and retry.") from None
+
+
+def acceptance_digest(record):
+    fields = ("status", "suites", "rpm_sha256", "installer_sha256", "ci_evidence")
+    return hashlib.sha256(("\n".join(record[key] for key in fields) + "\n").encode()).hexdigest()
+
+
+def verify_qualification(record):
+    """Verify native qualification, exact bundle bytes and separate CI evidence."""
+    guests = qualified_jobs(RUN, ATTEMPT, ".github/workflows/fedora.yml", {"workflow_dispatch"})
+    if not GUEST_JOBS | {"Acceptance evidence " + acceptance_digest(record)} <= guests:
+        raise Refused("GitHub qualification does not authenticate these exact distribution bytes")
+    checked = set()
+    for index, (run, attempt) in enumerate(ci_references(record["ci_evidence"])):
+        jobs = qualified_jobs(run, attempt, ".github/workflows/ci.yml", {"push", "workflow_dispatch"})
+        if index == 0 and not BUILD_JOBS <= jobs:
+            raise Refused("GitHub did not confirm the tested RPM build")
+        checked.update(jobs)
+    if not CI_JOBS <= checked:
+        raise Refused("Required installed checks did not pass on this source revision")
 
 
 def inspect_bundle():
@@ -142,6 +167,7 @@ def inspect_bundle():
             or not re.fullmatch(r"[0-9]+\." + SOURCE + r"\.fc43", RELEASE)
             or not re.fullmatch(r"[1-9][0-9]{0,17}", RUN) or not re.fullmatch(r"[1-9][0-9]{0,5}", ATTEMPT)):
         raise Refused("Use the official qualified distribution bundle, not a source checkout")
+    ci_references(CI_EVIDENCE)
     path = ROOT / "qualification.txt"
     if not path.is_file() or path.stat().st_size > 8192:
         raise Refused("Qualification record missing; obtain the complete approved bundle")
@@ -151,6 +177,7 @@ def inspect_bundle():
     record = dict(pairs)
     expected = {"source_commit": SOURCE, "rpm_sha256": DIGEST,
                 "qualification_run": RUN, "qualification_attempt": ATTEMPT,
+                "ci_evidence": CI_EVIDENCE,
                 "installer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     if (set(record) != {*expected, "suites", "status"}
             or any(record.get(key) != value for key, value in expected.items())

@@ -71,43 +71,66 @@ class InstallerTests(unittest.TestCase):
         digest = hashlib.sha256(data).hexdigest()
         suites = self.module["SUITES"]
         installer = hashlib.sha256(self.path.read_bytes()).hexdigest()
-        evidence = hashlib.sha256(f"operator-acceptance-only\n{suites}\n{digest}\n{installer}\n".encode()).hexdigest()
-        run = {"id": 12, "run_attempt": 1, "head_sha": source, "head_branch": "main",
-               "head_repository": {"full_name": "Neb963/agy-box-cli"},
-               "path": ".github/workflows/fedora.yml", "event": "workflow_dispatch",
-               "status": "completed", "conclusion": "success"}
-        names = sorted(self.module["REQUIRED_JOBS"] | {"Acceptance evidence " + evidence})
-        jobs = {"total_count": len(names), "jobs": [{"name": name, "head_sha": source,
-                "status": "completed", "conclusion": "success"} for name in names]}
+        ci_evidence = "13/2,14/1"
+        manifest = {"status": "operator-acceptance-only", "suites": suites, "rpm_sha256": digest,
+                    "installer_sha256": installer, "ci_evidence": ci_evidence}
+        evidence = self.module["acceptance_digest"](manifest)
+        responses = {}
+
+        def proof(run_id, attempt, workflow, event, names):
+            root = f"https://api.github.com/repos/Neb963/agy-box-cli/actions/runs/{run_id}/attempts/{attempt}"
+            run = {"id": run_id, "run_attempt": attempt, "head_sha": source, "head_branch": "main",
+                   "head_repository": {"full_name": "Neb963/agy-box-cli"},
+                   "path": ".github/workflows/" + workflow, "event": event,
+                   "status": "completed", "conclusion": "success"}
+            jobs = {"total_count": len(names), "jobs": [{"name": name, "head_sha": source,
+                    "status": "completed", "conclusion": "success"} for name in sorted(names)]}
+            responses[root] = run
+            responses[root + "/jobs?per_page=50"] = jobs
+            return run, jobs
+
+        guest, guest_jobs = proof(12, 1, "fedora.yml", "workflow_dispatch",
+                                  self.module["GUEST_JOBS"] | {"Acceptance evidence " + evidence})
+        build, build_jobs = proof(13, 2, "ci.yml", "push", self.module["BUILD_JOBS"])
+        linux, linux_jobs = proof(14, 1, "ci.yml", "workflow_dispatch",
+                                  self.module["CI_JOBS"] - self.module["BUILD_JOBS"])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch.dict(self.globals, ROOT=root, SOURCE=source, DIGEST=digest,
-                            RELEASE=release, RUN="12", ATTEMPT="1",
-                            _qualification_json=lambda url: jobs if "/jobs?" in url else run):
+                            RELEASE=release, RUN="12", ATTEMPT="1", CI_EVIDENCE=ci_evidence,
+                            _qualification_json=responses.__getitem__):
                 check = self.module["inspect_bundle"]
                 plan = self.module["candidate_action"]
                 refused = self.module["Refused"]
                 with self.assertRaises(refused):
                     check()
                 (root / "qualification.txt").write_text(
-                    f"source_commit={source}\nrpm_sha256={digest}\nqualification_run=12\n"
-                    f"qualification_attempt=1\nsuites={suites}\nstatus=operator-acceptance-only\n"
-                    f"installer_sha256={installer}\n")
+                    f"source_commit={source}\nqualification_run=12\n"
+                    "qualification_attempt=1\n" +
+                    "".join(f"{key}={value}\n" for key, value in manifest.items()))
                 (root / "agy-box-cli.rpm").write_bytes(data)
                 stream, provenance = check()
                 with stream:
                     self.assertEqual(stream.read(), data)
                 self.assertEqual(provenance, "operator-acceptance-only")
-                with patch.dict(run, head_branch="foreign"):
-                    with self.assertRaises(refused):
-                        check()
-                with patch.dict(jobs["jobs"][0], conclusion="skipped"):
-                    with self.assertRaises(refused):
+                for payload, changes in (
+                    (guest, {"head_branch": "foreign"}),
+                    (build, {"run_attempt": 1}),
+                    (build, {"event": "pull_request"}),
+                    (build_jobs, {"total_count": 50}),
+                    (linux, {"path": ".github/workflows/unrelated.yml"}),
+                    (linux, {"head_sha": "b" * 40}),
+                    (guest_jobs["jobs"][0], {"conclusion": "skipped"}),
+                    (build_jobs["jobs"][0], {"conclusion": "skipped"}),
+                    (linux_jobs["jobs"][0], {"conclusion": "skipped"}),
+                ):
+                    with self.subTest(changes=changes), patch.dict(payload, changes), self.assertRaises(refused):
                         check()
                 record = root / "qualification.txt"
                 approved = record.read_text()
                 for changed in (approved.replace(suites, "F,L,U,V(setup)"),
-                                approved.replace("operator-acceptance-only", "released")):
+                                approved.replace("operator-acceptance-only", "released"),
+                                approved.replace(ci_evidence, "13/1,14/1")):
                     record.write_text(changed)
                     with self.assertRaises(refused):
                         check()

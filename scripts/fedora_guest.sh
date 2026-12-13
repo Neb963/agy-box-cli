@@ -64,44 +64,14 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 cd "$tmp"
-image=Fedora-Cloud-Base-Generic-43-1.6.x86_64.qcow2
-checks=Fedora-Cloud-43-1.6-x86_64-CHECKSUM
-digest=846574c8a97cd2d8dc1f231062d73107cc85cbbbda56335e264a46e3a6c8ab2f
-fingerprint=C6E7F081CF80E13146676E88829B606631645531
-# These pins were exercised by the legacy repo's successful 2026-12-02
-# Fedora run 46919224302. Verify the signed official checksum AND this digest.
-curl_secure() {
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --connect-timeout 15 --max-time 300 --retry 1 "$@"
-}
-start=$SECONDS
-for origin in \
-  https://download.fedoraproject.org/pub/fedora/linux/releases/43/Cloud/x86_64/images \
-  https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/43/Cloud/x86_64/images; do
-  if curl_secure "$origin/$checks" -o "$checks" &&
-     curl_secure "$origin/$image" -o "$image"; then
-    break
-  fi
-  rm -f -- "$checks" "$image"
-done
-test -s "$checks" && test -s "$image"
-echo "guest_image_download_seconds=$((SECONDS-start))"
-start=$SECONDS
-curl_secure https://fedoraproject.org/fedora.gpg -o fedora.gpg
+# shellcheck source=scripts/fedora_image.sh
+source "$repo/scripts/fedora_image.sh"
+image_dir=${AGY_FEDORA_IMAGE_CACHE:-$tmp/fedora-inputs}
+prepare_fedora_image "$image_dir"
+image=$(realpath "$image_dir/$fedora_image")
 mkdir -m 0700 gnupg
-gpg --batch --homedir "$tmp/gnupg" --import fedora.gpg >/dev/null 2>&1
-gpg --batch --homedir "$tmp/gnupg" --export "$fingerprint" > fedora43.gpg
-test -s fedora43.gpg
-gpg --batch --homedir "$tmp/gnupg" --show-keys --with-colons fedora43.gpg |
-  grep -F "$fingerprint" >/dev/null
-gpgv --keyring "$tmp/fedora43.gpg" --output verified-checksums "$checks"
-# sha256sum accepts both GNU and Fedora's BSD checksum syntax.
-sha256sum --check --ignore-missing verified-checksums
-printf '%s  %s\n' "$digest" "$image" | sha256sum --check
-echo "Fedora image=$image sha256=$digest signing_key=$fingerprint"
-echo "guest_image_verification_seconds=$((SECONDS-start))"
 chmod 0444 "$image"
-qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 18G
+qemu-img create -f qcow2 -F qcow2 -b "$image" overlay.qcow2 18G
 memory=3072
 [[ $suite != desktop && $suite != setup && $suite != setup-upgrade* ]] || memory=6144
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
@@ -174,13 +144,10 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 # supplies only synthetic qualification metadata; publication still waits
 # for all real full-matrix jobs to complete.
 (cd "$candidate" && sha256sum -c install.sh.sha256)
-installer_digest=$(sha256sum "$candidate/install.sh" | cut -d ' ' -f1)
 if [[ $suite == setup || $suite == setup-upgrade* ]]; then
   ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci/bundle; ln /home/fedora/agy-box-cli-ci/candidate.rpm /home/fedora/agy-box-cli-ci/bundle/agy-box-cli.rpm'
   ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/install.sh' < "$candidate/install.sh"
-  printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade,setup-upgrade-current)\nstatus=operator-acceptance-only\n' \
-    "$GITHUB_SHA" "$rpm_digest" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$installer_digest" |
-    ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/qualification.txt'
+  ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/qualification.txt' < "$candidate/qualification.txt"
 fi
 ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"

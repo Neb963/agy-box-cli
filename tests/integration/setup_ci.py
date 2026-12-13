@@ -211,19 +211,33 @@ def setup_wg():
 def qualification_fixture(bundle, directory):
     """Serve controlled GitHub evidence over actual TLS in the disposable guest."""
     record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
-    origin = ("/repos/Neb963/agy-box-cli/actions/runs/" + record["qualification_run"]
-              + "/attempts/" + record["qualification_attempt"])
-    digest = hashlib.sha256(("\n".join(record[key] for key in
-        ("status", "suites", "rpm_sha256", "installer_sha256")) + "\n").encode()).hexdigest()
-    run = {"id": int(record["qualification_run"]), "run_attempt": int(record["qualification_attempt"]),
-           "head_sha": record["source_commit"], "head_branch": "main",
-           "head_repository": {"full_name": "Neb963/agy-box-cli"},
-           "path": ".github/workflows/fedora.yml", "event": "workflow_dispatch",
-           "status": "completed", "conclusion": "success"}
-    required = runpy.run_path(str(bundle / "install.sh"))["REQUIRED_JOBS"]
-    names = sorted(required | {"Acceptance evidence " + digest})
-    jobs = {"total_count": len(names), "jobs": [{"name": name, "head_sha": record["source_commit"],
-            "status": "completed", "conclusion": "success"} for name in names]}
+    installer = runpy.run_path(str(bundle / "install.sh"))
+    evidence = installer["acceptance_digest"](record)
+    responses = {}
+
+    def proof(run, attempt, workflow, names):
+        origin = f"/repos/Neb963/agy-box-cli/actions/runs/{run}/attempts/{attempt}"
+        responses[origin] = {
+            "id": int(run), "run_attempt": int(attempt), "head_sha": record["source_commit"],
+            "head_branch": "main", "head_repository": {"full_name": "Neb963/agy-box-cli"},
+            "path": ".github/workflows/" + workflow, "event": "workflow_dispatch",
+            "status": "completed", "conclusion": "success",
+        }
+        responses[origin + "/jobs?per_page=50"] = {
+            "total_count": len(names),
+            "jobs": [{"name": name, "head_sha": record["source_commit"], "status": "completed",
+                      "conclusion": "success"} for name in sorted(names)],
+        }
+
+    proof(record["qualification_run"], record["qualification_attempt"], "fedora.yml",
+          installer["GUEST_JOBS"] | {"Acceptance evidence " + evidence})
+    refs = installer["ci_references"](record["ci_evidence"])
+    for index, (run, attempt) in enumerate(refs):
+        if len(refs) == 1:
+            names = installer["CI_JOBS"]
+        else:
+            names = installer["BUILD_JOBS"] if index == 0 else installer["CI_JOBS"] - installer["BUILD_JOBS"]
+        proof(run, attempt, "ci.yml", names)
     server = None
     anchor = Path("/etc/pki/ca-trust/source/anchors/agy-setup-ci.crt")
     hosts = Path("/etc/hosts")
@@ -254,10 +268,8 @@ def qualification_fixture(bundle, directory):
             def log_message(self, *_):
                 pass
             def do_GET(self):
-                if self.path == origin + "/jobs?per_page=50":
-                    body = json.dumps(jobs).encode()
-                elif self.path == origin:
-                    body = json.dumps(run).encode()
+                if self.path in responses:
+                    body = json.dumps(responses[self.path]).encode()
                 elif self.path == "/user" and self.headers.get("Authorization", "").encode() in (
                     b"token " + token, b"Bearer " + token, b"bearer " + token
                 ):

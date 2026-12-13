@@ -386,6 +386,9 @@ def legacy_shell_fixture(receipt):
     first = shells["Session"](box, cfg, expect="OFFLINE")
     try:
         unit, = shells["shell_units"](box)
+        bash_pid = int(execution._info(unit)["MainPID"])
+        check(os.path.samefile(Path("/proc") / str(bash_pid) / "exe", "/usr/bin/bash"),
+              "Historical managed PTY did not run the installed Bash")
         policy_args = ("/usr/bin/systemctl", "show", unit,
                        "--property=TimeoutStopFailureMode,TimeoutStopUSec")
         observed = command(*policy_args).splitlines()

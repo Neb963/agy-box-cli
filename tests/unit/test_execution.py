@@ -112,6 +112,19 @@ class ExecutionTests(unittest.TestCase):
                 execution._wait_stopped(self.box, timeout=0)
             pause.assert_not_called()
 
+    def test_stop_result_does_not_attribute_other_kills_to_systemd_escalation(self):
+        workload = [("shell.service", {"ActiveState": "deactivating"})]
+        result = {"TimeoutStopFailureMode": "terminate", "FinalKillSignal": "9",
+                  "ExecMainCode": "2", "ExecMainStatus": "9"}
+        for native_result, quality in (("timeout", "FORCED"), ("oom-kill", "UNKNOWN"), ("signal", "UNKNOWN")):
+            with self.subTest(native_result=native_result):
+                self.assertEqual(execution._stop_quality(
+                    workload, {"shell.service": dict(result, Result=native_result)}, recovering=True), quality)
+        already_failed = [("shell.service", {"ActiveState": "failed"})]
+        self.assertEqual(execution._stop_quality(
+            already_failed, {"shell.service": dict(result, Result="timeout")}, recovering=False), "UNKNOWN")
+        self.assertEqual(execution._stop_quality(workload, {}, recovering=True), "UNKNOWN")
+
     def test_native_exit_state_parsing(self):
         from pathlib import Path
         import tempfile

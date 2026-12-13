@@ -529,6 +529,8 @@ The Linux scale job ran 20 samples per case. The three measurements in each cell
 
 **Desktop EXEC-03 coverage:** Take real peer provider PIDs, compositor PID and socket identity before Stop, and compare them afterward. Read back the live peer clipboard and native libsecret data and recheck its assigned network exit. Inspect PID 1 metadata for completed browser workloads. This extends the existing panel, cookie and reboot assertions.
 
+**Verified Linux EXEC-03 checkpoint:** Source `12e028aef5f85e434eda93f98c80e12ef208c011` passed ordinary F/L/U. Installed Linux observed normal idle termination, terminal resizing and job control, six-second foreground credential cleanup, a frozen slice, deliberate timeout and bounded SIGKILL for the suspended nested workload, and Stop recovery using the original correlation. The next revision adds direct Copy exclusion, the peer desktop checks and stricter attribution of unrelated SIGKILL. [Ordinary CI](https://github.com/Neb963/agy-box-cli/actions/runs/49138749591) · [Native Linux evidence](https://github.com/Neb963/agy-box-cli/actions/runs/49138749591/job/151158608831)
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

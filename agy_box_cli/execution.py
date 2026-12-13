@@ -63,9 +63,9 @@ def require_admission(box_id, action):
     from .transfer import excluded as transfer_excluded
     require_available(box_id)
     if transfer_excluded(box_id):
-        raise StateError("Conversation transfer incomplete; run copy --recover before " + action)
+        raise StateError("Conversation transfer incomplete. Run copy --recover before " + action)
     if any(_intent(box_id, kind) is not None for kind in ("start", "stop", "auth", "inspect")):
-        raise StateError("Interrupted execution operation; run stop before " + action)
+        raise StateError("Interrupted execution operation. Run stop before " + action)
 
 
 def _log(operation, box, result, nonce, *, stop_details=""):
@@ -98,7 +98,7 @@ def _remaining(deadline, maximum=10):
         return maximum
     seconds = deadline - time.monotonic()
     if seconds <= 0:
-        raise StateError("Execution shutdown deadline elapsed; run stop to resume")
+        raise StateError("Execution shutdown deadline elapsed. Run stop to resume.")
     return min(maximum, seconds)
 
 
@@ -671,7 +671,7 @@ def _wait_stopped(box, timeout=5):
     deadline = time.monotonic() + timeout
     remaining = units(box, deadline)
     if any(_active(info) for _, info in remaining):
-        raise StateError("Box execution services are still active; run stop to resume")
+        raise StateError("Box execution services are still active. Run stop to resume.")
     _verify_stop_processes(box, remaining, deadline, quiescent={unit for unit, _ in remaining})
     return remaining
 
@@ -765,14 +765,17 @@ def _stop_quality(workloads, results, recovering):
     if not workloads:
         return "UNKNOWN" if recovering else "NO_WORKLOAD"
     qualities = set()
-    for unit, _ in workloads:
+    for unit, before in workloads:
         info = results.get(unit, {})
         code, status = info.get("ExecMainCode"), info.get("ExecMainStatus")
         if code in ("2", "3") and status == "6":
             qualities.add("ABORTED")
-        elif ((code, status) == ("2", "9") or
-              (info.get("Result") == "timeout" and info.get("TimeoutStopFailureMode") == "terminate"
-               and info.get("FinalKillSignal") in ("9", "SIGKILL"))):
+        elif (_active(before) and info.get("Result") == "timeout"
+              and info.get("TimeoutStopFailureMode") == "terminate"
+              and info.get("FinalKillSignal") in ("9", "SIGKILL")):
+            # The main process may already have exited while descendants
+            # still required escalation. A standalone SIGKILL can also be
+            # external or an OOM kill; it does not prove a systemd timeout.
             qualities.add("FORCED")
         elif info.get("Result") == "success" and (code, status) in (("1", "0"), ("2", "15")):
             qualities.add("GRACEFUL")

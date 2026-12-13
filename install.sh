@@ -306,14 +306,15 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
                             raise StateError("Unexpected legacy workload Stop policy")
             if owned:
                 run_tool(Tool.SYSTEMCTL, ("daemon-reload",), timeout=15)
+            expected_policy = {b"TimeoutStopFailureMode=terminate", b"KillMode=control-group", b"KillSignal=15",
+                               b"SendSIGHUP=no", b"SendSIGKILL=yes", b"FinalKillSignal=9"}
             for unit in owned:
                 info = execution._info(unit)
                 if execution._owned(box, unit, info):
-                    observed = run_tool(Tool.SYSTEMCTL, ("show", "--property=LoadState,TimeoutStopFailureMode,FinalKillSignal",
-                                                           unit), allow_missing_unit=True).splitlines()
-                    if not (b"LoadState=not-found" in observed or
-                            (b"TimeoutStopFailureMode=terminate" in observed and
-                             (b"FinalKillSignal=9" in observed or b"FinalKillSignal=SIGKILL" in observed))):
+                    observed = set(run_tool(Tool.SYSTEMCTL, ("show", unit,
+                        "--property=LoadState,TimeoutStopFailureMode,KillMode,KillSignal,FinalKillSignal,"
+                        "SendSIGHUP,SendSIGKILL"), allow_missing_unit=True).splitlines())
+                    if b"LoadState=not-found" not in observed and not expected_policy <= observed:
                         raise StateError("Cannot verify legacy workload Stop policy")
             execution.stop_locked(box)
             lifecycle._stopped(box)

@@ -361,9 +361,10 @@ def uninstall():
         require_no_pending()
         if transfer_pending() is not None:
             raise StateError("Recover conversation transfer before package removal")
-        if management._read(STATE_DIR, management.INIT_PENDING, InitRequest, optional=True) is not None:
-            raise StateError("Complete initialization before package removal")
         config = management._read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
+        repair = management._read(STATE_DIR, management.INIT_PENDING, InitRequest, optional=True)
+        if repair is not None and not management.repair_on_existing(repair, config):
+            raise StateError("Complete initialization before package removal")
         active, creating = management._all_records()
         retired = records()
         if set(creating) - set(active):
@@ -408,6 +409,8 @@ def uninstall():
         if host_guard.running_systemd():
             host_guard.remove()
         if config is not None:
+            if repair is not None:
+                management._remove(STATE_DIR, management.INIT_PENDING)
             management._write(STATE_DIR, UNINSTALL, Uninstall("complete"))
         print("Owned runtimes and launch authorization removed; homes, identities and configuration retained.", flush=True)
 
@@ -430,7 +433,11 @@ def reinstall_locked(config):
     for box in active.values():
         _verify_active(box, config)
         _stopped(box)
-        verify_workdir(config, box.workdir)
+        try:
+            verify_workdir(config, box.workdir, box=box)
+        except (StateError, ValueError, OSError):
+            print(f"Box {box.name} [{box.id}] needs an accessible project directory. "
+                  f"Run config {box.id} --workdir PATH before opening it.", flush=True)
     if host_guard.running_systemd():
         host_guard.refresh()
     for box in active.values():

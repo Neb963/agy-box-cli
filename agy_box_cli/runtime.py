@@ -158,14 +158,14 @@ def prepare(box):
             os.close(root)
 
 
-def mount_properties(box, *, rootless=False):
+def mount_properties(box, *, rootless=False, offline=False):
     base = path(box)
     # Whole prepopulated /run bind, never a partial mask of a host IPC socket.
     # Both supported distro symlink targets already exist in the private tree.
     binds = [base + "/run:/run", base + "/tmp:/tmp",
              base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"]
     readonly = [base + "/nsswitch.conf:/etc/nsswitch.conf"]
-    if os.path.isdir(display.path(box.id)):
+    if not offline and os.path.isdir(display.path(box.id)):
         readonly.append(display.path(box.id) + ":" + display.MOUNT)
     target = os.path.realpath("/etc/resolv.conf")
     if target not in ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf"):
@@ -173,8 +173,17 @@ def mount_properties(box, *, rootless=False):
             # Other distro resolv.conf symlinks must be handled explicitly.
             raise StateError("Unsupported host resolver configuration symlink")
         readonly.append(base + "/run/systemd/resolve/stub-resolv.conf:/etc/resolv.conf")
-    return ("--property=BindPaths=" + " ".join(binds),
-            "--property=BindReadOnlyPaths=" + " ".join(readonly),
+    mounts = ("--property=BindPaths=" + " ".join(binds),
+              "--property=BindReadOnlyPaths=" + " ".join(readonly))
+    if offline:
+        # A separate network namespace cannot hide pathname sockets.
+        # A reader needs no writable runtime shared with active workloads.
+        mounts = ("--property=TemporaryFileSystem=/run:mode=0755 /tmp:mode=1777 "
+                  "/var/tmp:mode=1777 /dev/shm:mode=1777 "
+                  f"/run/user/{box.uid}:mode=0700,uid={box.uid},gid={box.gid}",
+                  "--property=BindReadOnlyPaths=" + " ".join(
+                      [*readonly, base + "/run/systemd/resolve:/run/systemd/resolve"]))
+    return (*mounts,
             "--property=InaccessiblePaths=-/var/lib/sss/pipes -/var/spool -/var/lib/docker "
             "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd "
             "-/usr/libexec/agy-box-cli/host-clipboard",

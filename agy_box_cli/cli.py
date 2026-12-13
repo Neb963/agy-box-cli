@@ -52,6 +52,8 @@ def parser():
     ):
         command = commands.add_parser(name, help=description)
         command.add_argument("box", metavar="BOX")
+        if name == "conversations":
+            command.add_argument("--json", action="store_true", help="Validated conversation selection data")
         if name == "config":
             for option in ("name", "color", "relay", "workdir"):
                 command.add_argument("--" + option)
@@ -71,6 +73,7 @@ def parser():
     copy.add_argument("--allow-incomplete", action="store_true",
                       help="Explicitly acknowledge reported unresolved dependencies")
     copy.add_argument("--recover", action="store_true", help="Recover the interrupted transfer")
+    copy.add_argument("--plan", action="store_true", help="Inspect unresolved dependencies and collisions without export")
     auth = commands.add_parser("auth", help="Manage GitHub credential provisioning")
     refresh = auth.add_subparsers(dest="action", required=True).add_parser("refresh")
     refresh.add_argument("box", metavar="BOX")
@@ -103,7 +106,7 @@ def main(argv=None):
 def dispatch(cli, args):
     if args.command == "copy":
         if args.recover:
-            if any((args.src, args.dst, args.id, args.overwrite, args.allow_incomplete)):
+            if any((args.src, args.dst, args.id, args.overwrite, args.allow_incomplete, args.plan)):
                 cli.error("copy --recover accepts no other arguments")
         elif not all((args.src, args.dst, args.id)):
             cli.error("copy requires SRC DST ID or --recover")
@@ -156,11 +159,42 @@ def dispatch(cli, args):
             import json
             from . import transfer
             if args.recover:
-                committed = transfer.recover()
-                print("Committed transfer retained." if committed else "Interrupted transfer rolled back.")
+                print(transfer.recovery_message(transfer.recover()))
             else:
+                def show_plan(plan):
+                    target = plan["destination_name"]
+                    print(f"Destination {target} [{plan['destination']}]")
+                    print("Selected IDs " + ", ".join(plan["ids"]))
+                    if plan["unresolved"]:
+                        print("Unresolved dependencies " + ", ".join(plan["unresolved"]))
+                    if plan["collisions"]:
+                        print("Existing artifacts will be backed up before replacement.")
+                        for artifact in plan["collisions"]:
+                            print("  " + artifact)
+
+                def review(plan):
+                    show_plan(plan)
+                    if plan["unresolved"]:
+                        prompt = ("Copy with these omissions and back up and replace the listed artifacts?"
+                                  if plan["collisions"] else "Copy with the listed omissions?")
+                    else:
+                        prompt = "Overwrite?"
+                    while True:
+                        answer = input(prompt + " [y/N]: ").strip().lower()
+                        if answer in ("", "n", "no", "y", "yes"):
+                            return answer in ("y", "yes")
+                        print("Enter y or n.")
+
                 result = transfer.copy(args.src, args.dst, args.id,
-                                       overwrite=args.overwrite, allow_incomplete=args.allow_incomplete)
+                                       overwrite=args.overwrite, allow_incomplete=args.allow_incomplete,
+                                       review=review if sys.stdin.isatty() and sys.stdout.isatty() else None,
+                                       plan_only=args.plan)
+                if args.plan:
+                    show_plan(result)
+                    return 0
+                if result is None:
+                    print("Copy canceled.")
+                    return 0
                 print("Copied IDs: " + ", ".join(result["ids"]))
                 print("Source workspace: " + (json.dumps(result["workspace"], ensure_ascii=True)
                       if result["workspace"] is not None else "unknown"))
@@ -252,6 +286,9 @@ def dispatch(cli, args):
             if args.command == "conversations":
                 import json
                 data = management.conversations(args.box)
+                if args.json:
+                    print(json.dumps(data, ensure_ascii=True))
+                    return 0
                 if not data["initialized"]:
                     print("Uninitialized AGY state; no conversations.")
                     return 0
@@ -274,7 +311,7 @@ def dispatch(cli, args):
                 print("HOST_COMPONENT\tSTATE\tACTION")
                 for row in host_checks():
                     print("\t".join(row))
-                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIALS\tDETAIL\tACTION")
+                print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIAL_PROVIDER\tCOLLECTION\tDETAIL\tACTION")
                 for box, status in management.diagnose(args.box, extra=True):
                     print("\t".join((box.id, box.relay, *status, action(status))))
                 return 0

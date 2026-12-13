@@ -311,7 +311,7 @@ def launch_locked(box, config, term):
         raise StateError("Interrupted execution operation; run stop or copy --recover before opening")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
-    verify_workdir(config, box.workdir)
+    verify_workdir(config, box.workdir, box=box)
     if not box.relay_endpoint:
         raise StateError("Select a published relay explicitly before network activation")
     verify_installed()
@@ -414,7 +414,7 @@ def github_locked(box, config, data, *, action="provision"):
         raise StateError("Interrupted execution operation; run stop or copy --recover before GitHub refresh")
     if check_box_identity(box, config.project_gid) != box:
         raise StateError("Box identity differs from canonical configuration")
-    verify_workdir(config, box.workdir)
+    verify_workdir(config, box.workdir, box=box)
     if not box.relay_endpoint:
         raise StateError("Import WireGuard and select a relay before GitHub provisioning")
     host_guard.refresh()
@@ -528,12 +528,15 @@ def diagnostic_probe_locked(box, record):
         raise
 
 
-def inspection_arguments(box, intent, *, diagnostic=False):
+def inspection_arguments(box, intent, *, diagnostic=False, credential_pids=None):
     """Fixed offline read-only service. Never activate a stopped runtime."""
     environment = clean_environment(box)
     # No credential service or display activation required for listing.
     for key in ("DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "WAYLAND_DISPLAY"):
         environment.pop(key, None)
+    target = ("agy_box_cli.conversations", *(("diagnose",) if diagnostic else ()))
+    if credential_pids is not None:
+        target = ("agy_box_cli.credentials", "observe", *(str(pid) for pid in credential_pids))
     return (Tool.SYSTEMD_RUN.value, "--quiet", "--pipe", "--wait", "--collect",
             "--unit=" + unit_name(intent, "inspect"),
             "--description=" + description(intent, "inspect"),
@@ -549,13 +552,12 @@ def inspection_arguments(box, intent, *, diagnostic=False):
             "--property=LimitCORE=0", "--property=LimitFSIZE=16777216",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-inspect "
             + intent.id + " " + intent.nonce,
-            *runtime.mount_properties(box),
+            *runtime.mount_properties(box, offline=credential_pids is None),
             "/usr/bin/env", "-i", *(f"{key}={value}" for key, value in environment.items()),
-            "/usr/bin/python3", "-I", "-m", "agy_box_cli.conversations",
-            *(("diagnose",) if diagnostic else ()))
+            "/usr/bin/python3", "-I", "-m", *target)
 
 
-def inspect_locked(box, config, *, diagnostic=False):
+def inspect_locked(box, config, *, diagnostic=False, credential_pids=None):
     """Read-only worker under the global lock, tracked until acknowledged exit."""
     import json
     from .agy_binary import require_clear
@@ -578,7 +580,7 @@ def inspect_locked(box, config, *, diagnostic=False):
     _save(intent, "inspect")
     try:
         runtime.prepare(box)
-        args = inspection_arguments(box, intent, diagnostic=diagnostic)
+        args = inspection_arguments(box, intent, diagnostic=diagnostic, credential_pids=credential_pids)
         result = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 close_fds=True, timeout=60,
@@ -594,6 +596,9 @@ def inspect_locked(box, config, *, diagnostic=False):
         # A diagnostic failure must not create a spurious recovery exclusion.
         if diagnostic:
             _clear(box.id, "inspect")
+        if credential_pids is not None:
+            collection = result.stdout.decode("ascii", errors="replace").strip()
+            return collection if result.returncode == 0 and collection in credentials.METADATA_STATES else "UNAVAILABLE"
         if result.returncode == 3 and result.stdout.startswith(b"REFUSED\t"):
             reason = result.stdout[8:].decode("ascii", errors="replace").removesuffix("\n")
             if refusal_reason(reason):

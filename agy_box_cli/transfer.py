@@ -7,6 +7,7 @@ filesystem/SQLite/archive operations run under the corresponding box UID.
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import selectors
 import subprocess
@@ -25,11 +26,12 @@ from .transfer_worker import MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_va
 
 MARKER = "conversation-transfer.json"
 PHASES = ("started", "prepared", "committed", "rolledback")
-ACTIONS = ("plan", "export", "stage", "publish", "rollback", "discard", "finish")
+ACTIONS = ("plan", "preflight", "export", "stage", "publish", "rollback", "discard", "finish")
 TIMEOUT = 600
 # Only exact, nonsecret worker diagnostics may cross the privileged boundary.
 REASONS = {
     "AGY conversation store is not initialized",
+    "Destination AGY conversation directory was not initialized",
     "Requested source conversation does not exist",
     "Unsafe private home",
     "Unsafe transfer ownership, type, link or mount",
@@ -80,7 +82,7 @@ def validate_marker(value):
         validate_box_id(worker["nonce"])
         action = worker["action"]
         phase = value["phase"]
-        allowed = {"started": ("plan", "export", "stage", "discard"),
+        allowed = {"started": ("plan", "preflight", "export", "stage", "discard"),
                    "prepared": ("publish", "rollback"),
                    "committed": ("finish",), "rolledback": ("discard",)}[phase]
         if action not in allowed or worker["box"] != value["src" if action in ("plan", "export") else "dst"]:
@@ -120,8 +122,11 @@ def clear():
 
 
 def validate_plan(plan, identifier):
-    if not isinstance(plan, dict) or set(plan) != {"ids", "workspace", "unresolved"}:
+    if not isinstance(plan, dict) or set(plan) != {"ids", "workspace", "unresolved", "generation", "size"}:
         raise StateError("Invalid source transfer plan")
+    if (not _valid_generation(plan["generation"]) or type(plan["size"]) is not int
+            or not 0 <= plan["size"] <= MAX_BYTES):
+        raise StateError("Invalid source transfer generation")
     ids = ids_valid(plan["ids"])
     if ids[0] != identifier:
         raise StateError("Source transfer plan root mismatch")
@@ -138,10 +143,27 @@ def validate_plan(plan, identifier):
         if not isinstance(entry, str) or ":" not in entry:
             raise StateError("Invalid unresolved dependency")
         kind, identifier = entry.split(":", 1)
-        if kind not in ("lineage", "cycle", "database", "brain"):
+        if kind not in ("lineage", "workspace", "cycle", "database", "brain"):
             raise StateError("Invalid unresolved dependency kind")
         validate_id(identifier)
     return plan
+
+
+def _valid_generation(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def _destination_plan(dst, marker, ids):
+    result = run_worker(dst, marker, "preflight", ids)
+    if not isinstance(result, dict) or set(result) != {"old", "generation", "available"}:
+        raise StateError("Invalid destination preflight response")
+    flags = result["old"]
+    if (not isinstance(flags, list) or len(flags) != len(components(ids))
+            or any(type(flag) is not bool for flag in flags)
+            or not _valid_generation(result["generation"])
+            or type(result["available"]) is not int or result["available"] < 0):
+        raise StateError("Invalid destination transfer generation")
+    return result
 
 
 def check_worker(box_id, nonce, action):
@@ -187,7 +209,8 @@ def arguments(box, marker, action, payload):
             "--property=LimitCORE=0", "--property=UMask=0077",
             "--property=LimitFSIZE=" + str(MAX_BYTES + 1024 * 1024 * 1024),
             "--property=ProtectHome=read-only",
-            *((("--property=ReadWritePaths=" + box.home),) if action not in ("plan", "export") else ()),
+            *((("--property=ReadWritePaths=" + box.home),)
+              if action not in ("plan", "preflight", "export") else ()),
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.transfer check-worker "
             + box.id + " " + intent.nonce + " " + action,
             *runtime.mount_properties(box),
@@ -384,7 +407,17 @@ def recover_locked(config, marker):
         run_worker(dst, marker, "discard")
     clear()
     execution._log("copy", dst, "COMMITTED" if phase == "committed" else "ROLLED_BACK", marker["nonce"])
-    return phase == "committed"
+    return {"destination": dst.id, "committed": phase == "committed",
+            "backup": (stage_name(marker["nonce"])
+                       if phase == "committed" and any(marker["manifest"]["old"]) else None)}
+
+
+def recovery_message(receipt):
+    disposition = "Committed transfer retained" if receipt["committed"] else "Interrupted transfer rolled back"
+    message = f"{disposition} for {receipt['destination']}."
+    if receipt["backup"]:
+        message += "\nPrivate overwrite backup: ~/.gemini/antigravity-cli/" + receipt["backup"]
+    return message
 
 
 def recover():
@@ -397,7 +430,23 @@ def recover():
         return recover_locked(config, marker)
 
 
-def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=False):
+def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=False, review=None, plan_only=False):
+    result = _copy_attempt(src_ref, dst_ref, identifier, overwrite=overwrite,
+                           allow_incomplete=allow_incomplete, review=review is not None,
+                           plan_only=plan_only)
+    if plan_only or "scope" not in result:
+        return result
+    # No durable transfer or global lock remains while the operator reads.
+    if review is None or not review(result):
+        return None
+    return _copy_attempt(result["source"], result["destination"], identifier,
+                         overwrite=overwrite or bool(result["collisions"]),
+                         allow_incomplete=allow_incomplete or bool(result["unresolved"]),
+                         reviewed=result["scope"])
+
+
+def _copy_attempt(src_ref, dst_ref, identifier, *, overwrite, allow_incomplete,
+                  review=False, plan_only=False, reviewed=None):
     management._root()
     validate_id(identifier)
     with mutation_lock():
@@ -423,9 +472,27 @@ def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=Fals
         save(marker)
         try:
             plan = validate_plan(run_worker(src, marker, "plan", identifier), identifier)
+            destination = _destination_plan(dst, marker, plan["ids"])
+            collisions = ["/".join(path) for present, (path, _) in
+                          zip(destination["old"], components(plan["ids"])) if present]
+            space = os.statvfs(STATE_DIR)
+            if plan["size"] > min(destination["available"], space.f_bavail * space.f_frsize):
+                raise StateError("Insufficient space for the selected transfer before export")
+            scope = (src, dst, plan, destination["generation"])
+            if reviewed is not None and scope != reviewed:
+                raise StateError("Transfer scope changed. Review the current plan again.")
+            if plan_only or review and (collisions and not overwrite
+                                        or plan["unresolved"] and not allow_incomplete):
+                clear()
+                return {"source": src.id, "destination": dst.id, "destination_name": dst.name,
+                        "ids": plan["ids"], "workspace": plan["workspace"],
+                        "unresolved": plan["unresolved"], "collisions": collisions, "scope": scope}
             if plan["unresolved"] and not allow_incomplete:
                 raise StateError("Unresolved dependencies: " + ", ".join(plan["unresolved"])
                                  + "; review and use --allow-incomplete to acknowledge")
+            if collisions and not overwrite:
+                raise StateError("Destination collision: " + ", ".join(collisions)
+                                 + ". Review the plan before using --overwrite.")
             # Root transports opaque bytes only; anonymous spool cannot
             # survive coordinator death or be opened by either box identity.
             with tempfile.TemporaryFile(dir=STATE_DIR) as archive:
@@ -433,7 +500,8 @@ def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=Fals
                 archive.seek(0)
                 manifest = validate_manifest(run_worker(dst, marker, "stage",
                     {"ids": plan["ids"], "overwrite": overwrite}, input_file=archive))
-            if manifest["ids"] != plan["ids"] or (any(manifest["old"]) and not overwrite):
+            if (manifest["ids"] != plan["ids"] or manifest["old"] != destination["old"]
+                    or _destination_plan(dst, marker, plan["ids"])["generation"] != destination["generation"]):
                 raise StateError("Destination stage manifest differs from authorized transfer")
             # The root-owned prepared marker contains every old/new pathname
             # (derived from ID + fixed slot order), including absent entries.
@@ -454,12 +522,12 @@ def copy(src_ref, dst_ref, identifier, *, overwrite=False, allow_incomplete=Fals
             if current is None:
                 raise
             try:
-                committed = recover_locked(config, current)
+                receipt = recover_locked(config, current)
             except BaseException:
                 execution._log("copy", dst, "RECOVERY_REQUIRED", marker["nonce"])
                 raise StateError("Conversation transfer interrupted; run copy --recover before using either box") from None
-            if committed:
-                raise StateError("Conversation transfer committed and recovered; inspect destination before retrying") from None
+            if receipt["committed"]:
+                raise StateError(recovery_message(receipt) + "\nInspect the destination before retrying.") from None
             if isinstance(error, (StateError, KeyboardInterrupt, OSError)):
                 raise error
             raise StateError("Conversation transfer refused; prior state restored") from None

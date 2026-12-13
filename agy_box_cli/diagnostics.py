@@ -103,7 +103,7 @@ ACTIONS = {
 
 
 def action(status):
-    state, _, _, _, _, enabled, desktop, version, metadata, github, credentials, detail = status
+    state, _, _, _, _, enabled, desktop, version, metadata, github, provider, collection, detail = status
     notes = []
     hint = ACTIONS.get(detail)
     if hint and hint != "-":
@@ -116,8 +116,10 @@ def action(status):
         notes.append("Verify shared AGY executable and its native --version result")
     if metadata == "ERROR":
         notes.append("Inspect shared AGY version and run conversations BOX for redacted metadata errors")
-    if credentials == "UNAVAILABLE" and state not in ("STOPPED",):
-        notes.append("Inspect private Secret Service; stop and reopen; use native unlock prompt")
+    if (provider == "UNAVAILABLE" and state != "STOPPED") or collection == "UNAVAILABLE":
+        notes.append("Inspect private Secret Service and stop and reopen the box")
+    if collection in ("LOCKED", "UNINITIALIZED"):
+        notes.append("Open the box desktop and run agy for the native collection prompt")
     if github in ("UNPROVISIONED", "INCOMPLETE", "UNAVAILABLE"):
         notes.append("Retry auth refresh BOX after network and private provider are ready")
     return "; ".join(notes) or "-"

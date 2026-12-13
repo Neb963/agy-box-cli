@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import pwd
 import stat
 
 from .config import validate_workspace_path, validate_workdir
@@ -70,7 +71,15 @@ def _operator_bits(entries, info, operator):
         return entries["user:"]
     if f"user:{operator.pw_uid}" in entries:
         return _effective(entries, f"user:{operator.pw_uid}")
-    return _group_bits(entries, info, operator.pw_gid)
+    groups = set(os.getgrouplist(operator.pw_name, operator.pw_gid))
+    matched = info.st_gid in groups
+    bits = _effective(entries, "group:") if matched else 0
+    for gid in groups:
+        key = f"group:{gid}"
+        if key in entries:
+            matched = True
+            bits |= _effective(entries, key)
+    return bits if matched else entries["other:"]
 
 
 def _ancestor_traversable(fd, operator, project_gid):
@@ -81,7 +90,7 @@ def _ancestor_traversable(fd, operator, project_gid):
 
 
 @contextmanager
-def _project_parent(path, operator, project_gid=None):
+def _project_parent(path, operator, project_gid=None, *, box_user=None):
     validate_project_root(path, operator)
     parts = path.split("/")[1:]
     fd = os.open("/", _FLAGS)
@@ -96,6 +105,8 @@ def _project_parent(path, operator, project_gid=None):
                 raise StateError("Workspace ancestor is not root/operator-controlled")
             if not _ancestor_traversable(fd, operator, project_gid):
                 raise StateError("Workspace ancestor blocks box traversal; choose an accessible dedicated directory")
+            if box_user is not None and not _operator_bits(_acl(fd), info, box_user) & 1:
+                raise StateError("Workspace ancestor blocks the assigned box account")
         yield fd, parts[-1]
     finally:
         os.close(fd)
@@ -112,6 +123,8 @@ def preflight_workspace(request, operator, project_gid=None):
                 raise StateError("Workspace root must be owned by root or the designated operator")
             if not request.approved:
                 raise StateError("Existing workspace permission changes require --approve-workspace")
+            if request.repair_existing:
+                _repair_tree(fd)
             return True
         finally:
             os.close(fd)
@@ -154,8 +167,7 @@ def _merged_acl(entries, info, operator_uid, project_gid, directory):
     return result
 
 
-def _apply(fd, operator_uid, project_gid):
-    info = os.fstat(fd)
+def _validate_repair_entry(info):
     directory = stat.S_ISDIR(info.st_mode)
     if not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
         raise StateError("Workspace repair refuses special or multiply linked files")
@@ -163,6 +175,12 @@ def _apply(fd, operator_uid, project_gid):
         not directory and info.st_mode & stat.S_ISGID
     ):
         raise StateError("Workspace repair refuses set-ID or sticky entries")
+    return directory
+
+
+def _apply(fd, operator_uid, project_gid):
+    info = os.fstat(fd)
+    directory = _validate_repair_entry(info)
     acl = _merged_acl(_acl(fd), info, operator_uid, project_gid, directory)
     if directory:
         if info.st_gid != project_gid:
@@ -187,9 +205,10 @@ def _mount_id(fd):
     raise StateError("Cannot verify workspace mount boundary")
 
 
-def _repair_tree(root, operator_uid, project_gid):
+def _repair_tree(root, *, operator_uid=None, project_gid=None):
     """One explicitly approved tree only; links are not traversed or modified."""
     mount = _mount_id(root)
+    _validate_repair_entry(os.fstat(root))
     def visit(directory):
         for name in sorted(os.listdir(directory)):
             entry = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
@@ -199,8 +218,7 @@ def _repair_tree(root, operator_uid, project_gid):
                     continue
                 if _mount_id(entry) != mount:
                     raise StateError("Workspace repair refuses nested mount points")
-                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-                    raise StateError("Workspace repair refuses special files")
+                _validate_repair_entry(info)
                 flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
                 if stat.S_ISDIR(info.st_mode):
                     flags |= os.O_DIRECTORY
@@ -211,7 +229,8 @@ def _repair_tree(root, operator_uid, project_gid):
                         raise StateError("Workspace entry changed during repair")
                     if stat.S_ISDIR(info.st_mode):
                         visit(child)
-                    _apply(child, operator_uid, project_gid)
+                    if operator_uid is not None:
+                        _apply(child, operator_uid, project_gid)
                 finally:
                     os.close(child)
             finally:
@@ -235,20 +254,22 @@ def configure_workspace(request, operator, project_gid, *, resumed=False):
             if os.fstat(fd).st_uid not in (0, operator.pw_uid):
                 raise StateError("Workspace root must be owned by root or the designated operator")
             if request.repair_existing:
-                _repair_tree(fd, operator.pw_uid, project_gid)
+                _repair_tree(fd)
+                _repair_tree(fd, operator_uid=operator.pw_uid, project_gid=project_gid)
             _apply(fd, operator.pw_uid, project_gid)
         finally:
             os.close(fd)
 
 
-def verify_workdir(config, path):
+def verify_workdir(config, path, *, box=None):
     from .identity import operator_account
 
     root = config.workspace_root
     validate_workdir(root, path)
     operator = operator_account(config.operator, config.operator_uid)
+    box_user = pwd.getpwuid(box.uid) if box is not None else None
     relative = [] if path == root else path[len(root) + 1:].split("/")
-    with _project_parent(root, operator, config.project_gid) as (parent, name):
+    with _project_parent(root, operator, config.project_gid, box_user=box_user) as (parent, name):
         fd = os.open(name, _FLAGS, dir_fd=parent)
         try:
             mount = _mount_id(fd)
@@ -259,6 +280,8 @@ def verify_workdir(config, path):
                 if (_group_bits(entries, info, config.project_gid) & needed != needed
                         or _operator_bits(entries, info, operator) & needed != needed):
                     raise StateError("Working directory is not accessible to the operator and boxes; approve scoped repair")
+                if box_user is not None and _operator_bits(entries, info, box_user) & needed != needed:
+                    raise StateError("Working directory denies access to the assigned box account")
                 if _mount_id(fd) != mount:
                     raise StateError("Working directory crosses a nested mount")
                 if index < len(relative):

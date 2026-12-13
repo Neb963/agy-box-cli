@@ -96,8 +96,15 @@ def _verify_authorization(config):
             raise StateError("Launcher authorization differs from canonical operator")
 
 
-def ensure_initialized():
-    if _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True) is not None:
+def repair_on_existing(pending, existing):
+    return (existing is not None and pending.approved and
+            (pending.operator, pending.operator_uid, pending.workspace_root) ==
+            (existing.operator, existing.operator_uid, existing.workspace_root))
+
+
+def ensure_initialized(*, for_stop=False):
+    pending = _read(STATE_DIR, INIT_PENDING, InitRequest, optional=True)
+    if pending is not None and not (for_stop and repair_on_existing(pending, load_config())):
         raise StateError("Initialization incomplete; repeat the approved init command")
     from .lifecycle import require_installed
     require_installed()
@@ -396,7 +403,7 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         updated = replace(box, **changes)
         if relay is not None:
             updated = _assign(updated, require_tunnel=bool(box.relay_endpoint))
-        verify_workdir(config, updated.workdir)
+        verify_workdir(config, updated.workdir, box=updated)
         _unique(updated, records, pending)
         changed_relay = (box.relay, box.relay_hostname, box.relay_endpoint) != (
             updated.relay, updated.relay_hostname, updated.relay_endpoint)
@@ -448,7 +455,7 @@ def _identity_status(box, config):
     except (OSError, ValueError, RuntimeError):
         return "IDENTITY_ERROR"
     try:
-        verify_workdir(config, box.workdir)
+        verify_workdir(config, box.workdir, box=box)
     except (OSError, ValueError, RuntimeError):
         return "WORKSPACE_ERROR"
     return "OK"
@@ -543,27 +550,36 @@ def diagnose(reference=None, *, extra=False):
                 detail = ("REPEAT_DELETE_" + entry.decision.upper() if entry.phase != "done"
                           else ("RETAINED" if entry.decision == "retain" else "PURGED") + "_IDS_RESERVED")
                 state = "ERROR" if entry.phase != "done" else "STOPPED"
-                extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
+                extensions = ("NOT_APPLICABLE",) * 3 if extra else ()
                 result.append((entry.box, (state, *observed[1:-1], *extensions,
-                                            "-", "UNAVAILABLE", detail)))
+                                            "-", "UNAVAILABLE",
+                                            *(("NOT_CHECKED",) if extra else ()), detail)))
                 continue
             if box_id not in records:
                 extensions = ("NOT_APPLICABLE", "NOT_APPLICABLE", "NOT_APPLICABLE") if extra else ()
                 result.append((pending[box_id], ("ERROR", "UNVERIFIED", "-", "-", "-", "no",
-                                                *extensions, "UNPROVISIONED", "STOPPED", "CREATE_PENDING")))
+                                                *extensions, "UNPROVISIONED", "STOPPED",
+                                                *(("NOT_CHECKED",) if extra else ()), "CREATE_PENDING")))
                 continue
             box = records[box_id]
             observed = _network_status(box, fresh=fresh.get(box_id))
             problem = problems.get(box_id)
+            collection = "NOT_CHECKED"
+            credential_state = "UNAVAILABLE"
+            unsafe_runtime = observed[-1] in ("RESOLVER_DOMAIN", "RESOLVER_START", "ENFORCEMENT")
             try:
-                credential_state = credentials.status(box, execution.units(box)) if execution.host_guard.running_systemd() else "STOPPED"
+                owned = execution.units(box) if execution.host_guard.running_systemd() else []
+                credential_state = credentials.status(box, owned)
+                if extra and credential_state == "READY" and not problem and not unsafe_runtime:
+                    collection = execution.inspect_locked(box, config, diagnostic=True,
+                                                          credential_pids=credentials._pids(box, owned))
             except (StateError, OSError, RuntimeError, ValueError):
-                credential_state = "UNAVAILABLE"
+                if credential_state == "READY":
+                    collection = "UNAVAILABLE"
             # Do not start a new metadata worker against a known invalid
             # resolver runtime (including an old live RPM's mount sources).
             # Its prepare() must reject stale or unexpected private config.
             # Preserve the actual network failure and require stop/reopen.
-            unsafe_runtime = observed[-1] in ("RESOLVER_DOMAIN", "RESOLVER_START", "ENFORCEMENT")
             extensions = box_checks(box, config, blocked=bool(problem) or unsafe_runtime) if extra else ()
             if extra and not problem and execution.excluded(box_id):
                 problem = "RECOVERY_PENDING"
@@ -574,14 +590,14 @@ def diagnose(reference=None, *, extra=False):
             if problem == "GITHUB_INCOMPLETE" and observed[-1] not in ("STOPPED", "VERIFIED"):
                 detail = observed[-1]
             result.append((box, (state, *observed[1:-1], *extensions, github_status(box.id),
-                                 credential_state, detail)))
+                                 credential_state, *((collection,) if extra else ()), detail)))
         return result
 
 
 def stop(reference):
     _root()
     with mutation_lock():
-        config = ensure_initialized()
+        config = ensure_initialized(for_stop=True)
         records, pending = _all_records()
         box_id = _resolve(reference, records, pending)
         from .lifecycle import require_available

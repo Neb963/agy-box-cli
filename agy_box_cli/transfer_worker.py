@@ -9,6 +9,7 @@ from decimal import Decimal
 import json
 import os
 from pathlib import Path
+import hashlib
 import sqlite3
 import stat
 import sys
@@ -365,16 +366,17 @@ def source_plan(tree, identifier):
                 index = None
         links = metadata.dependency_links(index)
         meta = index.get(identifier) if index is not None else None
-        workspace = meta[1] if meta else None
-        if workspace is None:
-            with tempfile.TemporaryDirectory(dir=scratch) as raw:
-                staged, _ = stage_raw(tree, path, Path(raw), Budget())
-                workspace = metadata.conversation_workspace(staged, identifier)
+        with tempfile.TemporaryDirectory(dir=scratch) as raw:
+            staged, _ = stage_raw(tree, path, Path(raw), Budget())
+            workspace, conflict = metadata.reconcile_workspace(
+                meta[1] if meta else None, metadata.conversation_workspace(staged, identifier))
         # Traverse only observed lineage, and explicitly report absent rows,
         # missing children and absent associated brain directories.
         ids = [identifier]
-        if meta is None:
+        if meta is None or conflict:
             unresolved.append("lineage:" + identifier)
+        if conflict:
+            unresolved.append("workspace:" + identifier)
         seen = {identifier}
         queue = list(links.get(identifier, ()))
         while queue:
@@ -397,7 +399,35 @@ def source_plan(tree, identifier):
             # Validate optional source artifact and sidecar types even when
             # their contents are not required.
             tree.exists(("annotations", item + ".pbtxt"), False)
-    return {"ids": ids, "workspace": workspace, "unresolved": sorted(set(unresolved))}
+    paths = [*components(ids), *((("conversation_summaries.db" + ext,), False)
+                                for ext in ("", "-wal", "-shm", "-journal"))]
+    _, generation, size = fingerprints(tree, paths)
+    return {"ids": ids, "workspace": workspace, "unresolved": sorted(set(unresolved)),
+            "generation": generation, "size": size}
+
+
+def fingerprints(tree, paths):
+    """Validate selected entries and describe their generation without reading bodies."""
+    digest = hashlib.sha256()
+    budget = Budget()
+    present = []
+    for path, directory in paths:
+        exists = tree.exists(path, directory)
+        present.append(exists)
+        if exists:
+            for name, is_dir, _, info in tree.walk(path, directory):
+                budget.add(0 if is_dir else info.st_size)
+                digest.update(json.dumps((name, info.st_ino, info.st_dev, info.st_mode, info.st_size,
+                                          info.st_mtime_ns, info.st_ctime_ns)).encode("ascii") + b"\n")
+    return present, digest.hexdigest(), budget.bytes
+
+
+def destination_plan(tree, ids):
+    if not tree.exists(("conversations",), True):
+        fail("Destination AGY conversation directory was not initialized")
+    old, generation, _ = fingerprints(tree, components(ids))
+    space = os.fstatvfs(tree.fd)
+    return {"old": old, "generation": generation, "available": space.f_bavail * space.f_frsize}
 
 
 def tar_entry(archive, path, directory, fd, info, budget):
@@ -635,6 +665,8 @@ def worker(action, nonce, payload, home, stdin, stdout):
     with app_tree(home, optional=action == "discard") as tree:
         if action == "plan":
             result = source_plan(tree, payload)
+        elif action == "preflight":
+            result = destination_plan(tree, payload)
         elif action == "export":
             export(tree, payload, stdout)
             return

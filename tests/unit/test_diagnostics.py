@@ -27,7 +27,7 @@ class DiagnosticTests(unittest.TestCase):
     def test_safety_action_and_redacted_correlated_journal(self):
         box = "0123456789abcdef"
         row = ("ERROR", "UNVERIFIED", "-", "-", "-", "no", "STALE", "UNKNOWN",
-               "ERROR", "INCOMPLETE", "UNAVAILABLE", "WRONG_EXIT")
+               "ERROR", "INCOMPLETE", "UNAVAILABLE", "NOT_CHECKED", "WRONG_EXIT")
         self.assertIn("SAFETY: external path blocked", diagnostics.action(row))
         with patch.object(audit.os, "geteuid", return_value=0), patch.object(audit.syslog, "syslog") as log:
             with self.assertRaises(StateError):

@@ -244,6 +244,13 @@ def conversation_workspace(path, identifier):
         return None
 
 
+def reconcile_workspace(indexed, native):
+    """Keep provenance uncertainty when the picker and selected history differ."""
+    if indexed is not None and native is not None and set(indexed) != set(native):
+        return None, True
+    return native if native is not None else indexed, False
+
+
 def dependency_links(index):
     links = {}
     for child, (_, _, parent) in (index or {}).items():
@@ -327,14 +334,13 @@ def inspect(home):
     output_size = 0
     for row in rows:
         meta = index.get(row.id) if index is not None else None
-        paths = meta[1] if meta else None
-        if paths is None:
-            paths = conversation_workspace(store / (row.id + ".db"), row.id)
+        paths, conflict = reconcile_workspace(
+            meta[1] if meta else None, conversation_workspace(store / (row.id + ".db"), row.id))
         title = row.title if row.title not in ("", "(untitled)") else (
             meta[0] if meta and meta[0] else None)
         result.append({"id": row.id, "title": title, "workspace": paths,
                        "modified": row.modified, "status": row.status, "size": row.size,
-                       "children": dependencies(index, row.id, ids, links)})
+                       "children": None if conflict else dependencies(index, row.id, ids, links)})
         output_size += len(json.dumps(result[-1], ensure_ascii=True))
         if output_size > MAX_OUTPUT:
             raise StateError("Conversation listing exceeds safe output bound")

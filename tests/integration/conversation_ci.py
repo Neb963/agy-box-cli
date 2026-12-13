@@ -136,13 +136,23 @@ def exercise(cfg, a, b, *, service=False, session_factory=None):
         try:
             if service:
                 probe = directory / "probe"
-                probe.write_text("""#!/usr/bin/python3 -I
+                probe_text = """#!/usr/bin/python3 -I
 import os, socket, sys
 from pathlib import Path
 if os.geteuid() == 0 or sys.argv[1:] != ['conversations','list','--limit','0']:
     sys.exit(41)
 if Path('/run/systemd/private').exists():
     sys.exit(42)
+for endpoint in (Path(os.environ['XDG_RUNTIME_DIR']) / 'bus',
+                 Path(os.environ['XDG_RUNTIME_DIR']) / 'keyring' / 'control',
+                 Path('/run/agy-box-display/wayland-agy')):
+    with socket.socket(socket.AF_UNIX) as connection:
+        try:
+            connection.connect(str(endpoint))
+        except OSError:
+            pass
+        else:
+            sys.exit(46)
 if 'nameserver 127.0.0.1' not in Path('/etc/resolv.conf').read_text():
     sys.exit(43)
 if os.access(Path.home()/'.gemini', os.W_OK):
@@ -156,7 +166,8 @@ else:
 print('Saved conversations: 1 (total 1 B)')
 print('ID SIZE MODIFIED STATUS TITLE')
 print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
-""")
+"""
+                probe.write_text(probe_text)
                 probe.chmod(0o755)
                 os.replace(probe, SHARED)
                 check("probe" in cli(a), "Actual inspection isolation probe failed")
@@ -229,6 +240,15 @@ print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
                 try:
                     check(first in cli(a) and execution.lifecycle(a) == "RUNNING",
                           "Listing disturbed an already-running box")
+                    active_binary = directory / "active-agy"
+                    os.replace(SHARED, active_binary)
+                    try:
+                        probe.write_text(probe_text)
+                        probe.chmod(0o755)
+                        os.replace(probe, SHARED)
+                        check("probe" in cli(a), "Offline reader reached the active private provider or display")
+                    finally:
+                        os.replace(active_binary, SHARED)
                     session.run("assert True")
                     check(snapshot(root) == before, "Active-runtime listing changed AGY bytes")
                     # Generate real native 1.5.24 histories through the same

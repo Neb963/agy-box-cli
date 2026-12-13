@@ -253,7 +253,7 @@ assert Path('/proc/self/status').read_text().split('NoNewPrivs:')[1].splitlines(
 assert os.environ['HOME'] == {box.home!r} and os.environ['USER'] == {box.account!r}
 assert os.environ['XDG_RUNTIME_DIR'] == '/run/user/{box.uid}'
 assert os.environ['AGY_CLI_DISABLE_AUTO_UPDATE'] == 'true'
-assert os.environ['PATH'].startswith('/usr/local/bin:')
+assert os.environ['PATH'].startswith('/usr/libexec/agy-box-cli/bin:/usr/local/bin:')
 assert not any(k in os.environ for k in ('HTTP_PROXY','SSH_AUTH_SOCK','DISPLAY','GITHUB_TOKEN'))
 assert os.environ['DBUS_SESSION_BUS_ADDRESS'] == 'unix:path=/run/user/{box.uid}/bus'
 assert os.environ['GNOME_KEYRING_CONTROL'] == '/run/user/{box.uid}/keyring'
@@ -547,7 +547,8 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
               "List misrepresented active runtime or historical exit")
         checked = next(row.split("\t") for row in report("doctor", a.id) if row.startswith(a.id + "\t"))
         check(checked[2:5] == ["RUNNING", "ONLINE", "45.67.89.11"] and checked[7] == "yes"
-              and checked[10] == "UNINITIALIZED", "Doctor misreported current application path or AGY metadata")
+              and checked[10] == "UNINITIALIZED" and checked[12:14] == ["READY", "UNINITIALIZED"],
+              "Doctor misreported current path, provider, collection or AGY metadata")
         check(len(execution.units(a)) == 4 and not execution.excluded(a.id),
               "Doctor left owned workers or an exclusion marker")
         print("PASS: installed list and doctor distinguish current and historical exit, read-only AGY metadata, no residual worker", flush=True)

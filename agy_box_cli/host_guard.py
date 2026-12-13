@@ -4,11 +4,10 @@ import hashlib
 import json
 import os
 import pwd
-import re
 import stat
 
-from .config import MAX_ID, RUNTIME_DIR, positive_id
-from .identity import read_subids
+from .config import CONFIG_DIR, CONFIG_NAME, RUNTIME_DIR, SUBID_COUNT, Box, Config, positive_id
+from .identity import check_box_identity
 from .native import Tool, run_tool
 from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file
 
@@ -16,7 +15,6 @@ TABLE = "agy_box_host"
 OWNER = "agy-box-cli managed initial-host UID guard"
 DIGEST = "host-guard.sha256"
 SYSTEM_UNITS = "/etc/systemd/system"
-ACCOUNT = re.compile(r"agy-box-[0-9a-f]{16}")
 
 
 def running_systemd():
@@ -25,23 +23,31 @@ def running_systemd():
 
 def ranges():
     """Cover reserved accounts even while stopped, retained or partly created."""
-    users = pwd.getpwall()
-    accounts = [user for user in users if ACCOUNT.fullmatch(user.pw_name)]
-    for user in accounts:
-        positive_id(user.pw_uid)
-        if sum(other.pw_uid == user.pw_uid for other in users) != 1:
-            raise StateError("Nonunique box UID in host egress guard")
-    owners = {value for user in accounts for value in (user.pw_name, str(user.pw_uid))}
-    intervals = [(user.pw_uid, user.pw_uid) for user in accounts]
-    rows = read_subids("/etc/subuid")
-    for index, (owner, start, count) in enumerate(rows):
-        if owner in owners or ACCOUNT.fullmatch(owner):
-            end = start + count - 1
-            if (end > MAX_ID or any(start <= user.pw_uid <= end for user in users)
-                    or any(start < other + size and other <= end for i, (_, other, size) in enumerate(rows)
-                           if i != index)):
-                raise StateError("Unsafe subordinate UID guard interval")
-            intervals.append((start, end))
+    from . import management
+
+    active, creating, retired = management.inventory()
+    reserved = {**creating, **active, **{key: item.box for key, item in retired.items()}}
+    if not reserved:
+        return [], ()
+    config = management._read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
+    if config is None:
+        raise StateError("Cannot verify reserved guard identities without the canonical installation")
+    accounts, intervals = [], []
+    for request in reserved.values():
+        try:
+            account = pwd.getpwnam(request.account)
+        except KeyError:
+            if not isinstance(request, Box):
+                continue  # The creation has not yet allocated a native user.
+            raise StateError(f"Missing native reservation for box {request.id}") from None
+        verified = check_box_identity(request, config.project_gid, require_home=False)
+        if isinstance(request, Box) and verified != request:
+            raise StateError(f"Native reservation changed for box {request.id}")
+        if account.pw_uid != verified.uid:
+            raise StateError(f"Native account changed for box {request.id}")
+        accounts.append(account)
+        intervals.extend(((verified.uid, verified.uid),
+                          (verified.subuid, verified.subuid + SUBID_COUNT - 1)))
     return accounts, merge(intervals)
 
 

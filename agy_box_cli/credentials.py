@@ -568,6 +568,12 @@ def main():
             print(*_metadata_worker(), flush=True)
         elif len(sys.argv) == 2 and sys.argv[1] == "status":
             print(collection_status())
+        elif len(sys.argv) == 4 and sys.argv[1] == "observe":
+            provider = int(sys.argv[2]), int(sys.argv[3])
+            verify_local(*provider)
+            collection = collection_status()
+            verify_local(*provider)
+            print(collection)
         else:
             raise StateError("Invalid internal credential operation")
     except (StateError, OSError, ValueError) as error:

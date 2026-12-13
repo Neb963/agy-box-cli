@@ -98,7 +98,7 @@ class TransferTests(unittest.TestCase):
 
     def test_source_plan_explicit_unresolved(self):
         plan = {"ids": [A, C], "workspace": ["/srv/projects/alpha"],
-                "unresolved": ["database:" + C]}
+                "unresolved": ["database:" + C], "generation": "0" * 64, "size": 20}
         self.assertEqual(transfer.validate_plan(plan, A), plan)
         for key, value in (("ids", [C]), ("workspace", ["relative"]),
                            ("unresolved", ["unknown:" + C]), ("unresolved", ["brain:../etc"])):

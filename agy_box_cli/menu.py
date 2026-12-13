@@ -71,8 +71,9 @@ def local_reference(name):
     return matches[0]
 
 
-def pick_box(read=input, *, local=False, pending=False, optional=False, label="Box"):
-    rows = (local_rows() if local and os.geteuid() != 0 else box_rows())
+def pick_box(read=input, *, local=False, pending=False, optional=False, label="Box", rows=None):
+    if rows is None:
+        rows = local_rows() if local and os.geteuid() != 0 else box_rows()
     if pending:
         rows = [row for row in rows if row.get("creation_pending")]
     if not rows and not optional:
@@ -107,6 +108,57 @@ def pick_box(read=input, *, local=False, pending=False, optional=False, label="B
 
 def _option(flag, value):
     return [flag + "=" + value] if value.startswith("-") else [flag, value]
+
+
+def conversation_rows(box_id):
+    from .conversations import validate_result
+    command = ["/usr/bin/agy-box-cli", "conversations", "--json", validate_box_id(box_id)]
+    if os.geteuid() != 0:
+        command = ["/usr/bin/sudo", "--", *command]
+    try:
+        result = subprocess.run(command, capture_output=False, stdout=subprocess.PIPE,
+                                text=True, timeout=75, check=False)
+        if result.returncode:
+            raise StateError("Conversation selection failed. Check the message above and retry.")
+        data = validate_result(json.loads(result.stdout))
+    except subprocess.TimeoutExpired:
+        raise StateError("Conversation selection timed out. Retry the action.") from None
+    except (ValueError, TypeError):
+        raise StateError("Invalid conversation selection data. Retry the action.") from None
+    if not data["conversations"]:
+        raise StateError("No conversations in the selected box.")
+    rows = sorted(data["conversations"], key=lambda row: row["id"])
+    return sorted(rows, key=lambda row: row["modified"], reverse=True)
+
+
+def pick_conversation(box_id, read):
+    rows = conversation_rows(box_id)
+    by_id = {row["id"] for row in rows}
+    filtered = rows
+    start = 0
+    while True:
+        for index, row in enumerate(filtered[start:start + 20], start + 1):
+            title = json.dumps(row["title"] or "(untitled)", ensure_ascii=True)
+            print(f" {index:3}  {row['modified']}  {row['id']}  {title}")
+        if not filtered:
+            print("No matching histories.")
+        value = read("History number or UUID (n/p page, f filter, q cancel): ").strip()
+        if value == "q":
+            raise StateError("Copy canceled.")
+        if value == "f":
+            query = read("Filter by title or UUID (blank: all): ").strip().casefold()
+            filtered = [row for row in rows if query in row["id"] or query in (row["title"] or "").casefold()]
+            start = 0
+        elif value == "n" and start + 20 < len(filtered):
+            start += 20
+        elif value == "p" and start:
+            start -= 20
+        elif value in by_id:
+            return value
+        elif value.isdecimal() and len(value) <= 64 and 1 <= int(value) <= len(filtered):
+            return filtered[int(value) - 1]["id"]
+        else:
+            print("Choose a listed history or enter its full UUID.")
 
 
 def pick_relay(read=input, *, optional=False, current=None, rows=None):
@@ -199,13 +251,15 @@ def arguments(choice, read=input):
     if choice == "6":
         return ["conversations", pick_box(read)]
     if choice == "7":
-        args = ["copy", pick_box(read, label="Stopped source box"), pick_box(read, label="Stopped destination box"),
-                ask("Full conversation UUID")]
-        if yes("Authorize replacing colliding selected artifacts"):
-            args.append("--overwrite")
-        if yes("Acknowledge unresolved dependencies if reported"):
-            args.append("--allow-incomplete")
-        return args
+        rows = [row for row in box_rows() if row.get("runtime") == "STOPPED"
+                and not row.get("creation_pending") and row["provisioning"] in ("READY", "IDENTITY_READY")]
+        if len(rows) < 2:
+            raise StateError("Copy requires two fully created, stopped boxes. Stop the affected runtimes first.")
+        source = pick_box(read, label="Stopped source box", rows=rows)
+        identifier = pick_conversation(source, read)
+        destination = pick_box(read, label="Stopped destination box",
+                               rows=[row for row in rows if row["id"] != source])
+        return ["copy", source, destination, identifier]
     if choice == "8":
         return ["auth", "refresh", pick_box(read)]
     if choice == "9":

@@ -245,8 +245,8 @@ def direct_suite(cfg, a, b, *, homes=None):
         src = make_source(cfg, a, ah)
         before_src = snapshot(src)
         plan = call_worker(cfg, a, "plan", A, home=ah)
-        check(plan == {"ids": [A, C], "workspace": ["/srv/projects/alpha"],
-                       "unresolved": ["database:"+E]}, "Source plan or dependency report incorrect")
+        check(plan["ids"] == [A, C] and plan["workspace"] == ["/srv/projects/alpha"]
+              and plan["unresolved"] == ["database:"+E], "Source plan or dependency report incorrect")
         archive = call_worker(cfg, a, "export", plan["ids"], home=ah)
         check(snapshot(src) == before_src, "Source export modified original DB/WAL or metadata")
         call_worker(cfg, b, "stage", {"ids": plan["ids"], "overwrite": False},
@@ -254,6 +254,9 @@ def direct_suite(cfg, a, b, *, homes=None):
         check(not (Path(bh)/".gemini").exists(), "Transfer initialized destination")
         dst = make_destination(cfg, b, bh)
         before_dst = snapshot(dst)
+        preflight = call_worker(cfg, b, "preflight", plan["ids"], home=bh)
+        check(preflight["old"][7] and not preflight["old"][4],
+              "Preflight did not inspect the child-only stale sidecar")
         call_worker(cfg, b, "stage", {"ids": plan["ids"], "overwrite": False},
                     archive, home=bh, expected=3, contains="Destination collision")
         check(snapshot(dst) == before_dst, "Collision changed destination")
@@ -449,9 +452,11 @@ def service_suite(cfg, a, b, session_factory):
                       and (stage/"new"/"4").exists(), "Worker was not interrupted mid-publication")
             elif point == "before":
                 verify_copied(cfg, b, dst, src, before_dst)
-            cli("copy", "--recover", contains="retained" if point == "after" else "rolled back")
+            receipt = cli("copy", "--recover", contains="retained" if point == "after" else "rolled back")
             no_pending(a, b)
             if point == "after":
+                check(worker.stage_name(marker["nonce"]) in receipt and b.id in receipt,
+                      "Committed recovery lost the matching private backup locator")
                 verify_copied(cfg, b, dst, src, before_dst)
                 verify_backup(dst, marker["nonce"], marker["manifest"], before_dst)
             else:

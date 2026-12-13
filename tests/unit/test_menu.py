@@ -15,7 +15,7 @@ class MenuTests(unittest.TestCase):
             with self.subTest(name=name), patch.object(menu, "box_rows", return_value=rows), \
                  patch.object(menu, "local_rows", return_value=rows), \
                  patch.object(menu.os, "geteuid", return_value=1000):
-                for action in ("3", "4", "6", "7", "8", "9", "10", "11", "13", "15"):
+                for action in ("3", "4", "6", "8", "9", "10", "11", "13", "15"):
                     with self.assertRaisesRegex(ValueError, "Ambiguous selection"):
                         menu.arguments(action, lambda _: name)
                 self.assertEqual(menu.pick_box(lambda _: "#1"), first["id"])
@@ -71,8 +71,8 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(action("4", ["Test", "", "", "", "n"]), ["config", rows[0]["id"]])
             self.assertEqual(action("15", ["1", "n"]), ["create", "--resume", rows[0]["id"]])
             self.assertEqual(action("11", [""]), ["doctor"])
-            self.assertEqual(action("7", ["1", "1", "uuid", "no", "no"]),
-                             ["copy", rows[0]["id"], rows[0]["id"], "uuid"])
+            with self.assertRaises(menu.StateError):
+                action("7", [])
             with self.assertRaises(ValueError):
                 action("4", ["Test", "", "", "", "yes", "", "2", "no"])
             with self.assertRaises(ValueError):
@@ -91,3 +91,20 @@ class MenuTests(unittest.TestCase):
             menu.dispatch(["config", "Name with spaces", "--name", "Other"])
             run.assert_called_with(["/usr/bin/sudo", "--", "/usr/bin/agy-box-cli", "config",
                                     "Name with spaces", "--name", "Other"], check=False)
+
+    def test_copy_uses_one_inventory_and_a_recent_history(self):
+        source = "0123456789abcdef"
+        destination = "fedcba9876543210"
+        older = "11111111-1111-1111-1111-111111111111"
+        recent = "22222222-2222-2222-2222-222222222222"
+        rows = [dict(id=box, name=name, runtime="STOPPED", provisioning="READY", creation_pending=False)
+                for box, name in ((source, "Source"), (destination, "Destination"))]
+        histories = [{"id": recent, "title": "New", "modified": "2026-12-10 10:00"},
+                     {"id": older, "title": "Old", "modified": "2026-12-09 10:00"}]
+        with patch.object(menu, "box_rows", return_value=rows) as inventory, \
+             patch.object(menu, "conversation_rows", return_value=histories) as conversations:
+            choices = iter(("1", "1", "1"))
+            self.assertEqual(menu.arguments("7", lambda _: next(choices)),
+                             ["copy", source, destination, recent])
+        inventory.assert_called_once_with()
+        conversations.assert_called_once_with(source)

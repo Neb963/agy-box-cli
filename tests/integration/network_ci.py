@@ -381,17 +381,25 @@ func main() {
     }
 }
 """
-    with tempfile.TemporaryDirectory(prefix="agy-go-dns-") as directory:
+    with (tempfile.TemporaryDirectory(prefix="agy-go-dns-") as directory,
+          tempfile.TemporaryDirectory(prefix="agy-go-dns-", dir="/usr/local/bin") as executable_dir):
         root = Path(directory)
-        root.chmod(0o755)
         program = root / "probe.go"
         program.write_text(source)
         binary = root / "probe"
         cmd("/usr/bin/env", "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOENV=off",
             "GO111MODULE=off", "GOPROXY=off", "GOCACHE=" + str(root / "cache"),
             "/usr/bin/go", "build", "-o", str(binary), str(program), timeout=120)
+        # A transient service must not execute a user_tmp_t file. Install the
+        # disposable probe with the stock label for this executable location.
+        install_dir = Path(executable_dir)
+        install_dir.chmod(0o755)
+        installed = install_dir / "probe"
+        cmd("/usr/bin/install", "-m", "0755", str(binary), str(installed))
+        cmd("/usr/sbin/restorecon", "-RF", str(install_dir))
+        cmd("/usr/sbin/matchpathcon", "-V", str(installed))
         for record, account in (first, second):
-            workload(record, account, str(binary))
+            workload(record, account, str(installed))
 
 
 def p04(directory, a_user, b_user):

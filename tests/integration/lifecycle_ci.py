@@ -684,7 +684,19 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
     credential["pam_fixture"]()
     sessions = []
     boxes = ()
+    compatibility_link = None
     try:
+        # The exact P16 RPM only understands the legacy CA paths. In an
+        # isolated guest, let it use the same distributor trust bundle to
+        # prepare live historical state. Remove the alias before upgrading.
+        legacy = Path("/etc/pki/tls/certs/ca-bundle.crt")
+        if not (legacy.is_file() or Path("/etc/ssl/certs/ca-certificates.crt").is_file()):
+            bundle = Path("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem")
+            check(bundle.is_file() and not os.path.lexists(legacy),
+                  "Cannot scope the historical CA compatibility fixture")
+            legacy.symlink_to(bundle)
+            compatibility_link = legacy
+            print("Historical RPM uses the stock trust bundle through a temporary compatibility link", flush=True)
         prepare_upgrade_state(fixture, Session, credential, github)
         cfg = management.ensure_initialized()
         active, pending = management._all_records()
@@ -724,6 +736,10 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         # exact historical manager RPM and all native live workload checks.
         print("Live upgrade credential library before:", command(RPM, "-q", "libsecret.x86_64").stdout,
               flush=True)
+        if compatibility_link is not None:
+            compatibility_link.unlink()
+            compatibility_link = None
+            print("Historical CA compatibility link removed before native upgrade", flush=True)
         command("/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", "--setopt=timeout=30",
                 "upgrade", str(rpm_path), timeout=600)
         print("Live upgrade credential library after:",
@@ -790,6 +806,8 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
         print("PASS: fresh candidate launches after upgrade, actual isolated network and private credential "
               "reopen, clean owned stop and preserved data", flush=True)
     finally:
+        if compatibility_link is not None:
+            compatibility_link.unlink()
         for box in boxes:
             if management.load_box(box.id, optional=True) is not None:
                 management.stop(box.id)

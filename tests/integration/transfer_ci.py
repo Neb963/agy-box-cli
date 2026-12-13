@@ -5,6 +5,7 @@ workers; the Linux execution suite additionally runs the public command
 through real systemd services, exclusion and process interruption.
 """
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -597,11 +598,70 @@ def btrfs_suite(cfg, a, b):
             subprocess.run(["/usr/bin/umount", str(mount)], check=True, timeout=30)
 
 
+def exhausted_filesystem(cfg, a, b):
+    with tempfile.TemporaryDirectory(prefix="agy-transfer-space-ci-") as temporary:
+        mount = Path(temporary)
+        subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=8m,mode=0711",
+                        "tmpfs", str(mount)], check=True, timeout=20)
+        try:
+            homes = (mount / "source", mount / "destination")
+            for home, box in zip(homes, (a, b)):
+                home.mkdir(mode=0o700)
+                os.chown(home, box.uid, box.gid)
+            src = make_source(cfg, a, homes[0])
+            dst = make_destination(cfg, b, homes[1])
+            before_src, before_dst = snapshot(src), snapshot(dst)
+            ids = call_worker(cfg, a, "plan", A, home=homes[0])["ids"]
+            archive = call_worker(cfg, a, "export", ids, home=homes[0])
+            stage = {"ids": ids, "overwrite": True}
+
+            with (mount / "fill").open("w+b", buffering=0) as fill, (mount / "spool").open("wb") as spool:
+                space = os.fstatvfs(fill.fileno())
+                os.posix_fallocate(fill.fileno(), 0, space.f_bavail * space.f_frsize)
+                try:
+                    os.pwrite(fill.fileno(), b"x", space.f_bavail * space.f_frsize)
+                except OSError as error:
+                    check(error.errno == errno.ENOSPC, "Fixture filesystem did not return ENOSPC")
+                else:
+                    raise AssertionError("Fixture filesystem still had room to allocate")
+                env = execution.clean_environment(a)
+                env["HOME"] = str(homes[0])
+                export = subprocess.run([sys.executable, "-I", "-m", "agy_box_cli.transfer_worker",
+                                         "export", NONCE, json.dumps(ids)], cwd="/", env=env,
+                                        user=a.uid, group=a.gid, extra_groups=[cfg.project_gid],
+                                        stdin=subprocess.DEVNULL, stdout=spool, stderr=subprocess.PIPE, timeout=25)
+                check(export.returncode == 3 and worker.CAPACITY_ERROR.encode() in export.stderr,
+                      "Installed export did not report filesystem exhaustion")
+                call_worker(cfg, b, "stage", stage, archive, home=homes[1],
+                            expected=3, contains=worker.CAPACITY_ERROR)
+                for _ in range(2):
+                    call_worker(cfg, b, "discard", None, home=homes[1])
+                check(snapshot(dst) == before_dst, "Exhausted stage or discard changed destination")
+
+                fill.truncate(0)
+                manifest = call_worker(cfg, b, "stage", stage, archive, home=homes[1])
+                space = os.fstatvfs(fill.fileno())
+                os.posix_fallocate(fill.fileno(), 0, space.f_bavail * space.f_frsize)
+                # With the destination parents present, publication moves data
+                # into its precreated slots and preserves backups at capacity.
+                call_worker(cfg, b, "publish", manifest, home=homes[1])
+                for _ in range(2):
+                    call_worker(cfg, b, "finish", manifest, home=homes[1])
+                verify_backup(dst, NONCE, manifest, before_dst)
+                verify_copied(cfg, b, dst, src, before_dst, home=homes[1])
+                check(snapshot(src) == before_src, "Capacity failure changed source artifacts")
+            print("PASS: ENOSPC during native export and stage; repeat discard and backup finish at capacity preserve data",
+                  flush=True)
+        finally:
+            subprocess.run(["/usr/bin/umount", str(mount)], check=True, timeout=20)
+
+
 def exercise(cfg, a, b, *, service=False, session_factory=None):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
     if service:
         check(session_factory is not None, "Missing real runtime fixture")
         service_suite(cfg, a, b, session_factory)
         btrfs_suite(cfg, a, b)
+        exhausted_filesystem(cfg, a, b)
     else:
         direct_suite(cfg, a, b)

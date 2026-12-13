@@ -1,6 +1,8 @@
 """NET-01/02: real host-born WireGuard, nftables, native redsocks and two exits."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from statistics import median
 from unittest.mock import patch
 import ipaddress
 import json
@@ -503,6 +505,85 @@ def p04(directory, a_user, b_user):
     print("PASS: missing shared policy detected, both paths blocked, explicit retry restores enforcement", flush=True)
 
 
+def scaling(account):
+    """Measure the real listing paths with synthetic inventory and native owned links."""
+    relay = "se-got-wg-001"
+    boxes = [Box(f"{0xd000 + index:016x}", f"Scale {index}", "#123456", relay, "/srv/projects",
+                 account.pw_uid, account.pw_gid, 200000, 200000,
+                 relay_hostname=socks_hostname(relay), relay_endpoint=f"10.64.20.{index + 1}")
+             for index in range(32)]
+    held = []
+
+    @contextmanager
+    def measured_lock():
+        with mutation_lock():
+            start = time.perf_counter()
+            try:
+                yield
+            finally:
+                held.append(1000 * (time.perf_counter() - start))
+
+    def report(count, state):
+        inventory = {box.id: box for box in boxes[:count]}
+        for mode in ("selection", "network"):
+            samples = []
+            commands = []
+            held.clear()
+            with patch.object(management, "ensure_initialized"), \
+                    patch.object(management, "_identity_status", return_value="OK"), \
+                    patch.object(management, "inventory", return_value=(inventory, {}, {})) as read, \
+                    patch.object(management, "mutation_lock", measured_lock), \
+                    patch.object(gateway, "_verify_gateway", wraps=gateway._verify_gateway) as shared, \
+                    patch.object(gate, "verify", wraps=gate.verify) as local, \
+                    patch.object(subprocess, "Popen", wraps=subprocess.Popen) as native:
+                for _ in range(20):
+                    start = time.perf_counter()
+                    rows = management.list_boxes(**{mode: True})
+                    samples.append(1000 * (time.perf_counter() - start))
+                    commands.append(native.call_count)
+                    native.reset_mock()
+                    check(len(rows) == count, "Incorrect scaling inventory")
+                    if mode == "network":
+                        check(all(observed[0] != "ERROR" for _, _, observed in rows),
+                              "Healthy fixture unexpectedly failed enforcement")
+                probes = 20 if state == "gate-ready" and mode == "network" else 0
+                check(read.call_count == len(held) == 20 and shared.call_count == probes
+                      and local.call_count == count * probes,
+                      "Listing repeated the inventory or shared gate, or skipped owned-link checks")
+            print(f"PERF: {state} {mode} boxes={count} native_calls={min(commands)}..{max(commands)} "
+                  f"p50_ms={median(samples):.1f} p95_ms={sorted(samples)[18]:.1f} "
+                  f"lock_p50_ms={median(held):.1f} lock_p95_ms={sorted(held)[18]:.1f}", flush=True)
+
+    counts = (1, 8, 32)
+    with gateway.network_transaction() as network:
+        network.stop()
+    for count in counts:
+        report(count, "stopped")
+    last = 0
+    try:
+        for count in counts:
+            with gateway.network_transaction() as network:
+                for box in boxes[last:count]:
+                    record = network.start_box(box.id, box.relay_endpoint)
+                    check(record.ready and record.gate_mode == "offline", "Scale fixture opened an external path")
+            report(count, "gate-ready")
+            last = count
+        ipcmd("-n", gateway.GATEWAY, "link", "set", "dev", record.link.interface, "alias", "agy-ci-drift")
+        try:
+            with patch.object(management, "ensure_initialized"), \
+                    patch.object(management, "_identity_status", return_value="OK"), \
+                    patch.object(management, "inventory", return_value=({box.id: box for box in boxes}, {}, {})):
+                check(all(observed[0] == "ERROR" and observed[5] == "no"
+                          for _, _, observed in management.list_boxes(network=True)),
+                      "A cached gateway result hid the changed ownership alias")
+        finally:
+            ipcmd("-n", gateway.GATEWAY, "link", "set", "dev", record.link.interface, "alias", record.alias)
+    finally:
+        with gateway.network_transaction() as network:
+            network.stop()
+    print("PASS: real owned network scale, one shared check per List, drift visible on the next snapshot", flush=True)
+
+
 def main():
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
     for name in (PEER, gateway.GATEWAY):
@@ -657,6 +738,8 @@ def main():
                   "Unencrypted application/relay traffic reached host outer link")
             print("PASS: independent inner and outer packet captures show SOCKS-only tunnel traffic and encrypted-only host transport", flush=True)
             p04(directory, a_user, b_user)
+            if os.environ.get("AGY_BOX_SCALE_CI") == "1":
+                scaling(a_user)
             # Actual public execution path consumes the same verified fixture.
             runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["exercise"](directory, sys.modules[__name__])
         finally:

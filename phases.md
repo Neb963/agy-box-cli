@@ -391,25 +391,25 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 
 | Order | Finding | Correction and required evidence | State |
 |---|---|---|---|
-| 1 | UX-01 | Implemented; local fast regression passed. First push CI was canceled by the later Stop commit. |
+| 1 | UX-01 | Use immutable identity after contextual row or exact name selection. Test numeric names and stale lists. | Implemented; local fast regression and the F job of 49068571210 passed. |
 | 1 | NET-01 | Resume verified owned teardown after the gate disappears. Inject each cleanup interruption; twice retry public Stop, retain the peer and refuse foreign resources. | Implemented; native namespace-deletion interruption and repeat Stop added under installed L/V execution. Run pending. |
 | 1 | LIF-02 | Block admission and egress, stop workloads before private provider and bus, then remove remaining resources. Exercise native termination-time persistence, failures, detached work, reap and retry. | Implemented; native SIGTERM-time libsecret write and reopen persistence added under installed L/V credentials. Run pending. |
-| 2 | AUTH-02 | Managed shell entry point and per-box native prompt implemented. Desktop/reboot fixture invokes it before Chromium; run and real-account differential pending. |
+| 2 | AUTH-02 | Gate standard AGY on the private persistent native provider; prompt under a bounded per-box lock only as needed. | Implemented. Desktop/reboot fixture invokes it before Chromium; exact run and real-account differential pending. |
 | 2 | AUTH-01 | Report provider processes and nonsecret collection state separately. Verify absent, locked, unlocked, unavailable and replaced provider without prompt or secret access. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
-| 2 | UX-04 | Fixed timeout, native failure, absent text and oversize distinctions. Local regression passed; target application paste remains pending. |
-| 2 | DSP-01 | Added fixed system protocol and last-result checks. Exact target interaction and accessibility still unclassified. |
+| 2 | UX-04 | Report fixed timeout, native failure, absent text and oversize distinctions. | Local regression passed; target application paste remains pending. |
+| 2 | DSP-01 | Verify fixed system protocol, last result, and explicit transfers in both directions. | Implemented; exact target interaction and accessibility still unclassified. |
 | 3 | IPC-01 | Remove unnecessary active credential/display pathname IPC from offline inspection. Verify real native connection refusal and unchanged listing, provider and workload state. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
-| 3 | DAT-01 | Conflicting workspace and prior overwrite receipt are reported as uncertain without modifying vendor indexes. Installed conflicting-picker regression added; second native resumption remains pending. |
+| 3 | DAT-01 | Report conflicting workspace and prior overwrite receipt as uncertain without modifying vendor indexes. | Installed conflicting-picker regression added; second native resumption remains pending. |
 | 3 | DAT-02 | Preflight stopped identities, initialized destination, capacity, unresolved scope and all artifact collisions before export. Test zero routine prompts, one scoped overwrite, exceptional incomplete consent, changed scope and zero rejected export starts. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
 | 3 | DAT-03 | Return destination/disposition/backup receipt on normal and committed recovery paths. Verify precise manifest after multiple overwrites and no rollback locator. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
 | 3 | UX-08 | Select recent checked histories by row or UUID, with filtering/paging, deterministic ties and escaped labels. Test empty/stale/invalid input and disallow same or ineligible destination. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
-| 3 | PERF-01 | One menu inventory and cached shared gateway check per List. Native scaling measurements pending. |
-| 4 | SET-01 | Added native ACL preflight and interrupted optional repair/Stop recovery regressions. Execution pending in updated CI. |
-| 4 | LIF-01 | Added lost-child retained reinstall and checked relocated project correction to the rebooted RPM lifecycle suite. Enforcing result pending. |
+| 3 | PERF-01 | Use one menu inventory and one shared gateway check per List. | Implemented. Native scaling measurements pending. |
+| 4 | SET-01 | Preflight native ACL repair and permit Stop after interrupted optional repair. | Installed regression added; exact candidate pending. |
+| 4 | LIF-01 | Retained reinstall tolerates a lost child directory and supports verified workspace relocation. | Rebooted RPM lifecycle regression added; enforcing result pending. |
 | 4 | OWN-01 | Match guard coverage to protected active, creating and retired reservations; refuse uncertain ownership. Check matching foreign account policy and masks stay unchanged. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
-| 4 | OPS-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
-| 4 | PKG-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
-| 4 | QA-01 | Three original ZIP and RPM digests verified through GitHub. Mandatory historical and release-5 upgrade inputs and digest-pinned HTTPS fallback implemented. Durable owner storage and escrow-only runs pending. |
+| 4 | OPS-01 | Exclude new workloads and concurrent mutation across verified Stop and RPM replacement. | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
+| 4 | PKG-01 | Independently corroborate exact candidate bytes, source, full job set and acceptance class through GitHub. | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
+| 4 | QA-01 | Preserve three original historical ZIP/RPM pairs and verify exact pins for Actions or HTTPS fallback. | Original digests verified through GitHub. Durable owner storage and escrow-only runs pending. |
 | 5 | OPS-03 | Do not label skipped probes fresh. Preserve historical times and verify pending versus actual same-second checked results. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | OPS-04 | Include incomplete retirement after active-record removal; show saved decision and recovery and fail readiness until completion. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | OPS-05 | Compare consistent inventory versions across external checks. Exercise concurrent add, removal and same-ID update. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
@@ -417,20 +417,20 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | 5 | CFG-01 | Keep canonical labels and provide checked republish after each component write failure. Preserve foreign files and fixed IDs. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | NET-02 | Skip identical resolved assignment; show saved assignment and real activation verdict on change. Verify no runtime transition for equality and visible offline/wrong-exit outcomes. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 6 | SET-02 | Reject canonical TTY truncation before import. Native PTY tests cover 4,095/4,096 line and 64 KiB aggregate boundaries, cancellation and terminal restoration. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
-| 6 | SET-03 | Added real assigned-UID owner and named-user denial regressions. Execution pending in updated CI. |
-| 6 | SET-04 | Approved receipt and bounded offline unprivileged version verification implemented. Native setup and migration tests pending. |
+| 6 | SET-03 | Check actual assigned-UID owner and named-user access before advertising a writable workspace. | Real assigned-UID regressions added; exact candidate pending. |
+| 6 | SET-04 | Verify protected approved digest and bounded offline unprivileged version. | Implemented. Native setup and migration tests pending. |
 | 6 | GIT-01 | Preserve existing Git config aliases while appending exact approved entries idempotently. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 6 | GIT-03 | Validate source/account before changing destination status. Test source failure, mismatch, interrupted publication and retry. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 6 | GIT-04 | Distinguish fixed provider, sign-in, identity and author failures. Only offer login for an applicable result; assert no secret output. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
-| 6 | GIT-02 | Preserve the documented private home on retain, including encrypted credentials. Purge removes it locally. Public native regression pending. |
-| 7 | Fixed action and bounded native lock retry. Source/API preflight is outside the lock and revalidated before mutation. Local conflict test passed; native tail measurements pending. |
-| 7 | UX-02 | Implemented; local fast regression passed. First push CI was canceled. |
-| 7 | UX-03 | Blank keeps saved DNS and explicit default resets it. Initialization prints effective upstream. Installed coverage pending. |
-| 7 | UX-05 | Name/ID behavior, JSON selection keys and diagnostic exits documented. Installed verification pending. |
-| 7 | UX-06 | Implemented; local parser regression passed. First push CI was canceled. |
-| 7 | UX-07 | Implemented; local prompt regression passed. First push CI was canceled; installed PTY scenario pending. |
-| 8 | QA-02 | Loss-checked setup, ordinary qualifying operation, and reboot windows implemented. Relevant fixed categories require disposition. Local classifier passed; enforcing results pending. |
-| 8 | INV-01 | Original cause remains unclassified. Installed synthetic test includes creation failure, retry on the same ID and a fresh independent Create. Workstation differential pending. |
+| 6 | GIT-02 | Retain preserves the private home and encrypted credentials. Purge removes them locally. | Public native regression pending. |
+| 7 | OPS-06 | Bound lock retries and name the busy action; preflight upstream API outside the lock and revalidate before publishing. | Local conflict test passed; native tail measurements pending. |
+| 7 | UX-02 | Catch picker failure and return to the menu without mutation. | Local fast regression passed. |
+| 7 | UX-03 | Blank keeps saved DNS and explicit default resets it. Initialization prints effective upstream. | Installed coverage pending. |
+| 7 | UX-05 | Document name/ID behavior, JSON selection keys and diagnostic exits. | Installed verification pending. |
+| 7 | UX-06 | Preserve valid leading-hyphen names in action arguments. | Local parser regression passed. |
+| 7 | UX-07 | Keep invalid installer actions in the prompt and recognize affirmative and negative responses. | Local prompt regression passed; installed PTY scenario pending. |
+| 8 | QA-02 | Require loss-checked setup, qualifying operation and reboot windows and fixed denial dispositions. | Local classifier passed; enforcing results pending. |
+| 8 | INV-01 | Exercise creation failure, retry on the same ID and a fresh independent Create. | Original workstation cause remains unclassified; target differential pending. |
 
 
 **Intermediate native CI:** [49066369481](https://github.com/Neb963/agy-box-cli/actions/runs/49066369481) on `581584437904544b23ecd1fb85ef43ec01034ba5` and [49066641047](https://github.com/Neb963/agy-box-cli/actions/runs/49066641047) on `bd14690fffec8fce21034b0d7af57df53506f9a7` passed F, L identity and U. L execution stopped at the former PATH assertion after entering the first box. The corresponding [guest workflow](https://github.com/Neb963/agy-box-cli/actions/runs/49066369476) skipped V after the L failure. The harness now installs and checks the managed AGY entry point.
@@ -449,7 +449,9 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 
 **Fedora doctor timeout:** Enforcing [coexistence](https://github.com/Neb963/agy-box-cli/actions/runs/49068168308/job/150936982582), [updated policy](https://github.com/Neb963/agy-box-cli/actions/runs/49068168308/job/150936982585), and [lifecycle](https://github.com/Neb963/agy-box-cli/actions/runs/49068168308/job/150936982590) passed real networking and PTY launch, then stopped at the 100-second doctor budget. [CI 49068571210](https://github.com/Neb963/agy-box-cli/actions/runs/49068571210) passed F, both L jobs and U on `18e04d7ddda2dbb3b520b4d6053063c0ffd74159`. The specific Fedora timeout stage was not captured. The next code uses the established resolver and NSS bind, fresh offline user IPC and temp mounts, bounded native startup, and fixed stage diagnostics. Do not infer this failure was due to the workstation Create symptom or policy.
 
-After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with both historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
+**Native measurement and exhaustion fixtures:** Linux measures 20 samples of selection and full List with 1, 8 and 32 stopped or gate-ready records. Ready fixtures use real isolated Linux namespaces, aliases and kernel policy with offline gates and synthetic identity inventory. The suite counts subprocesses, one shared check per snapshot and one local check per ready gate, reports p50/p95 including lock time, and changes an actual owned alias between snapshots. An isolated 8 MiB tmpfs fixture tests real ENOSPC in native export and stage, repeated discard, and backup publication/finalization after space reaches zero. The worker surfaces a fixed capacity error. Execution evidence and measurement values are pending.
+
+After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ## Phase closure
 

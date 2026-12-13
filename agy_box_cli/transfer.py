@@ -22,7 +22,7 @@ from .conversations import validate_id
 from .identity import check_box_identity
 from .native import NativeError, Tool, run_tool
 from .state import StateError, atomic_write, mutation_lock, open_trusted_directory, read_private_file, remove_private_file
-from .transfer_worker import MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_valid, stage_name, validate_manifest
+from .transfer_worker import CAPACITY_ERROR, MAX_BYTES, MAX_CONTROL, MAX_IDS, components, ids_valid, stage_name, validate_manifest
 
 MARKER = "conversation-transfer.json"
 PHASES = ("started", "prepared", "committed", "rolledback")
@@ -30,6 +30,7 @@ ACTIONS = ("plan", "preflight", "export", "stage", "publish", "rollback", "disca
 TIMEOUT = 600
 # Only exact, nonsecret worker diagnostics may cross the privileged boundary.
 REASONS = {
+    CAPACITY_ERROR,
     "AGY conversation store is not initialized",
     "Destination AGY conversation directory was not initialized",
     "Requested source conversation does not exist",

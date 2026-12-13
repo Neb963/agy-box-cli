@@ -502,7 +502,7 @@ def _gateway_check_for_snapshot():
     def check():
         try:
             return verified_gateway()
-        except (StateError, ConfigError, NativeError, OSError):
+        except (StateError, NativeError, OSError, ValueError):
             return None
     return check
 

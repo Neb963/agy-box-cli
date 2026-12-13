@@ -49,4 +49,5 @@ sudo install -D -m 0755 bin/chromium /usr/libexec/agy-box-cli/bin/chromium
 sudo install -D -m 0755 bin/agy /usr/libexec/agy-box-cli/bin/agy
 sudo ln -s chromium /usr/libexec/agy-box-cli/bin/chromium-browser
 sudo install -d -m 0700 /etc/agy-box-cli /etc/agy-box-cli/boxes /run/agy-box-cli /var/lib/agy-box-cli
-sudo env AGY_BOX_CI=1 AGY_BOX_DEVTOOLS_CI=1 AGY_BOX_LIFECYCLE_CI=1 /usr/bin/python3 -I tests/integration/network_ci.py
+sudo env AGY_BOX_CI=1 AGY_BOX_DEVTOOLS_CI=1 AGY_BOX_LIFECYCLE_CI=1 AGY_BOX_SCALE_CI=1 \
+  /usr/bin/python3 -I tests/integration/network_ci.py

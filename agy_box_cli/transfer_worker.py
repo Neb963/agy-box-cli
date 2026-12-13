@@ -6,6 +6,7 @@ same mount as the final paths. Root never opens native databases or archives.
 """
 from contextlib import contextmanager, closing
 from decimal import Decimal
+import errno
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,7 @@ PARENTS = ("conversations", "brain", "annotations")
 SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal")
 SQLITE_HEADER = b"SQLite format 3\x00"
 STAGE_PREFIX = ".agy-box-cli-transfer-"
+CAPACITY_ERROR = "Insufficient private transfer filesystem capacity"
 
 
 def fail(message):
@@ -737,8 +739,11 @@ def main():
     except StateError as error:
         # Fixed messages only; no native paths, contents or SQLite errors.
         print(str(error), file=sys.stderr)
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, tarfile.TarError, ArithmeticError):
-        print("Private transfer filesystem, archive or SQLite operation refused", file=sys.stderr)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, tarfile.TarError, ArithmeticError) as error:
+        exhausted = (getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
+                     or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL)
+        print(CAPACITY_ERROR if exhausted else "Private transfer filesystem, archive or SQLite operation refused",
+              file=sys.stderr)
     return 3
 
 

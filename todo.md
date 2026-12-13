@@ -5,6 +5,7 @@
 **Active phase:** P17 — Reconciled audit corrections, exact qualification and operator acceptance. Preserve the existing box and all data. The release-5 qualification below is historical evidence.
 
 - [ ] EXEC-03 uses the managed Bash init, scoped native escalation and one bounded Stop convergence window. Verify idle and delayed foreground Stop, forced nested Stop, unchanged peer and real recovery. The live release-5 installer suite now reproduces legacy ABRT, exercises the authorized Update with a fresh live PTY, and verifies retained credentials and reopens.
+- [ ] Stock Fedora 44 reproduced PID 1 sending SIGABRT to exact release-5 Bash. Use bytes in the synthetic PAM callback before reattempting live Update and retained-credential verification.
 - [ ] Linux execution verified idle and delayed credential-aware Stop, terminal signals, the frozen slice, forced nested-pipeline Stop and correlated recovery. Confirm on enforcing Fedora. Distinguish workload Stop timeout from unrelated SIGKILL and missing native results.
 - [ ] Enforcing desktop must verify the live second box's clipboard bytes, credentials, display identity and assigned exit across Stop of the first box. Verify public Copy identifies an interrupted Stop and keeps exclusion.
 - [ ] Selector and prompt fixes, interrupted Stop recovery and ordered workload shutdown implemented. Local F 115 passed; monitor installed regressions.

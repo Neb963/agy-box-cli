@@ -427,7 +427,7 @@ def legacy_shell_fixture(receipt):
         live = shells["Session"](box, cfg, expect="OFFLINE")
         try:
             live.run(credential["code"]("""
-password = hashlib.sha256(b'p17 disposable update').hexdigest()
+password = hashlib.sha256(b'p17 disposable update').hexdigest().encode('ascii')
 unlock(password)
 store()
 lookup()
@@ -487,7 +487,7 @@ def verify_live_upgrade(box_id, old_unit, before):
         opened = shells["Session"](box, cfg, expect="OFFLINE")
         try:
             opened.run(credential["code"]("""
-password = hashlib.sha256(b'p17 disposable update').hexdigest()
+password = hashlib.sha256(b'p17 disposable update').hexdigest().encode('ascii')
 unlock(password)
 lookup()
 assert_encrypted()

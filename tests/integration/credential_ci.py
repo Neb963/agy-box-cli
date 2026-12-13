@@ -258,21 +258,55 @@ for path in ('/run/user/{a.uid}/bus',
           "Opening tabs or native unlock replaced a shared provider")
     print("PASS: actual independent private D-Bus/GNOME Keyring identities, shared tabs, restricted activation names and prompt hook, native encrypted collection and distinct synthetic secrets", flush=True)
 
-    # A detached application uses the existing native provider on SIGTERM.
-    # Only a synthetic receipt is visible to the root test coordinator.
+    # A detached application uses libsecret directly on SIGTERM. A new
+    # helper process would race systemd's required control-group termination.
+    # Only fixed outcome codes are visible to the root test coordinator.
     shutdown = code("""
+import ctypes as t
 import signal
+import time
+secret = t.CDLL('libsecret-1.so.0')
+secret.secret_schema_new.argtypes = [t.c_char_p, t.c_int]
+secret.secret_schema_new.restype = t.c_void_p
+secret.secret_password_lookup_sync.argtypes = [t.c_void_p, t.c_void_p, t.c_void_p]
+secret.secret_password_lookup_sync.restype = t.c_void_p
+secret.secret_password_store_sync.argtypes = [t.c_void_p, t.c_char_p, t.c_char_p, t.c_char_p, t.c_void_p, t.c_void_p]
+secret.secret_password_store_sync.restype = t.c_int
+secret.secret_password_free.argtypes = [t.c_void_p]
+secret.secret_password_free.restype = None
+# STRING attributes (0), matched by attributes independently of the schema
+# name (SECRET_SCHEMA_DONT_MATCH_NAME) like the native secret-tool fixture.
+schema = secret.secret_schema_new(b'org.agybox.CITest', 1 << 1, b'application', 0, b'purpose', 0, None)
+assert schema
+attributes = (b'application', b'agy-box-cli-ci', b'purpose')
+stage = Path.home() / '.agy-ci-shutdown-complete'
+
+def known_value():
+    result = secret.secret_password_lookup_sync(schema, None, None, *attributes, b'p07', None)
+    if not result:
+        return False
+    try:
+        return t.string_at(result) == value
+    finally:
+        secret.secret_password_free(result)
+
 def finish(*_):
-    lookup()
-    result = native([Tool.SECRET_TOOL.value, 'store', '--label=agy-ci shutdown fixture',
-                     'application', 'agy-box-cli-ci', 'purpose', 'shutdown'], b'synthetic-shutdown')
-    assert result.returncode == 0, 'Provider was unavailable during workload shutdown'
-    (Path.home() / '.agy-ci-shutdown-complete').touch()
+    stage.write_text('TERM')
+    if not known_value():
+        stage.write_text('LOOKUP_FAILED')
+        raise SystemExit(3)
+    stage.write_text('LOOKUP_OK')
+    if not secret.secret_password_store_sync(schema, None, b'agy-ci shutdown fixture',
+            b'synthetic-shutdown', None, None, *attributes, b'shutdown', None):
+        stage.write_text('STORE_FAILED')
+        raise SystemExit(3)
+    stage.write_text('COMPLETE')
     raise SystemExit(0)
+assert known_value(), 'Native in-process fixture could not read the initial secret'
 signal.signal(signal.SIGTERM, finish)
 (Path(os.environ['XDG_RUNTIME_DIR']) / 'shutdown-ready').touch()
 while True:
-    signal.pause()
+    time.sleep(0.05)
 """)
     first.run(code(f"""
 import time
@@ -287,9 +321,12 @@ assert ready.exists(), 'Shutdown fixture did not start'
 """))
     management.stop(a.id)
     receipt = Path(a.home) / ".agy-ci-shutdown-complete"
-    check(receipt.is_file() and receipt.stat().st_uid == a.uid,
-          "Workload could not finish native credential access before provider teardown")
+    stage = receipt.read_text() if receipt.is_file() and receipt.stat().st_uid == a.uid else "NO_RECEIPT"
+    if stage not in ("TERM", "LOOKUP_FAILED", "LOOKUP_OK", "STORE_FAILED", "COMPLETE", "NO_RECEIPT"):
+        stage = "INVALID_RECEIPT"
+    check(stage == "COMPLETE", "Workload could not finish native credential access before provider teardown: " + stage)
     receipt.unlink()
+    print("PASS: existing native workload uses libsecret during Stop before its provider exits", flush=True)
     check(not Path(runtime.path(a)).exists() and all(not Path(f"/proc/{pid}").exists() for pid in a_pids),
           "Credential processes or sockets survived stop")
     check(actual_pids(b) == b_pids, "Stopping A changed B's credential processes")

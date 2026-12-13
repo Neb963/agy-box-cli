@@ -131,7 +131,7 @@ def lookup():
                              ' exit=' + str(result.returncode) + ' result=' + outcome +
                              ' collection=' + c.collection_status())
 
-def assert_encrypted():
+def assert_encrypted(*, agy_initialized=False):
     directory = Path(os.environ['XDG_DATA_HOME']) / 'keyrings'
     files = list(directory.glob('*.keyring'))
     assert files, 'No persistent native keyring file'
@@ -140,7 +140,7 @@ def assert_encrypted():
         raw = f.read_bytes()
         assert value not in raw and password not in raw, 'Plaintext fixture in keyring'
     assert any(f.read_bytes().startswith(b'GnomeKeyring\\n\\r\\x00\\n') for f in files), 'Native binary keyring format missing'
-    assert not (Path.home() / '.gemini').exists(), 'Manager created AGY state'
+    assert (Path.home() / '.gemini').exists() == agy_initialized, 'Unexpected AGY state in private home'
 """
 
 INITIALIZE = """

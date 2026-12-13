@@ -529,11 +529,11 @@ def verify_live_upgrade(box_id, old_unit, before, legacy):
     for _ in range(2):
         opened = shells["Session"](box, cfg, expect="OFFLINE")
         try:
-            opened.run(credential["code"]("""
+            opened.run(credential["code"](f"""
 password = hashlib.sha256(b'p17 disposable update').hexdigest().encode('ascii')
 unlock(password)
 lookup()
-assert_encrypted()
+assert_encrypted(agy_initialized={not legacy})
 assert (Path.home() / '.p17-retained-live').read_text() == 'private saved workload'
 """))
             names = shells["shell_units"](box)

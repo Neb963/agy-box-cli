@@ -19,7 +19,7 @@ import tempfile
 from unittest.mock import patch
 
 from agy_box_cli import execution, management, transfer, transfer_worker as worker
-from agy_box_cli.state import mutation_lock
+from agy_box_cli.state import StateError, mutation_lock
 
 A = "11111111-1111-4111-8111-111111111111"
 B = "22222222-2222-4222-8222-222222222222"
@@ -431,6 +431,41 @@ def service_suite(cfg, a, b, session_factory):
         before_dst = snapshot(dst)
         shown = cli("copy", a.id, b.id, A, "--plan")
         check("database:" + E in shown and C + ".db-journal" in shown, "Review missed a refused artifact")
+        no_pending(a, b)
+        starts = []
+        native_worker = transfer.run_worker
+
+        def count_export(box, marker, action, *args, **kwargs):
+            if action == "export":
+                starts.append(box.id)
+            return native_worker(box, marker, action, *args, **kwargs)
+
+        def decline(plan):
+            with mutation_lock(timeout=0):
+                check(transfer.pending() is None, "Copy retained its intent while awaiting consent")
+                check(plan["destination"] == b.id and "database:" + E in plan["unresolved"]
+                      and "conversations/" + C + ".db-journal" in plan["collisions"],
+                      "Review omitted destination, dependency or child collision")
+            return False
+
+        def change_reviewed_file(plan):
+            decline(plan)
+            sidecar = dst / "conversations" / (C + ".db-journal")
+            info = sidecar.stat()
+            os.utime(sidecar, ns=(info.st_atime_ns, info.st_mtime_ns))  # Change ctime only.
+            return True
+
+        with patch.object(transfer, "run_worker", side_effect=count_export):
+            check(transfer.copy(a.id, b.id, A, review=decline) is None,
+                  "Declining review should cancel Copy")
+            try:
+                transfer.copy(a.id, b.id, A, review=change_reviewed_file)
+            except StateError as error:
+                check("scope changed" in str(error), "Unexpected changed-review refusal")
+            else:
+                raise AssertionError("Changed scope reused stale consent")
+        check(not starts, "Declined or stale plan started an export worker")
+        check(snapshot(dst) == before_dst, "Refused review changed selected artifacts")
         no_pending(a, b)
         refused(a, b, contains="Unresolved dependencies: database:"+E)
         refused(a, b, "--allow-incomplete", contains="Destination collision")

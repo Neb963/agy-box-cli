@@ -748,10 +748,14 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
                   "Upgrade replaced live namespace or service")
             session.run(github["CLIENT"] + "\nverify(1)", timeout=35)
             output = cli("doctor", box.id).stdout
-            row = next(line.split("\t") for line in output.splitlines() if line.startswith(box.id + "\t"))
-            print("Live upgrade doctor:", row[2], row[3], row[7], row[13], flush=True)
-            check(row[2:5] == ["RUNNING", "OFFLINE", exits[box.id]] and row[7] == "no"
-                  and row[13] == "RESOLVER_DOMAIN" and not execution.excluded(box.id),
+            lines = output.splitlines()
+            header = next(line.split("\t") for line in lines if line.startswith("ID\tRELAY\t"))
+            values = next(line.split("\t") for line in lines if line.startswith(box.id + "\t"))
+            row = dict(zip(header, values, strict=True))
+            print("Live upgrade doctor:", row["RUNTIME"], row["NETWORK"], row["ENABLED"], row["DETAIL"], flush=True)
+            check((row["RUNTIME"], row["NETWORK"], row["LAST_EXIT"]) == ("RUNNING", "OFFLINE", exits[box.id])
+                  and row["ENABLED"] == "no" and row["DETAIL"] == "RESOLVER_DOMAIN"
+                  and not execution.excluded(box.id),
                   "Candidate doctor failed to close the old incorrectly confined resolver path")
         print("PASS: actual P16-to-candidate RPM upgrade, live services and detached workloads, "
               "old resolver paths closed by doctor, protected state/ownership, authorization, legacy and numeric reservations unchanged",

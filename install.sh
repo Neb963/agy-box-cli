@@ -105,12 +105,13 @@ class Refused(RuntimeError):
     pass
 
 
-def command(args, *, capture=False, data=None, stdin=None, timeout=600, allowed=(0,), operation="native command"):
+def command(args, *, capture=False, data=None, stdin=None, timeout=600, allowed=(0,),
+            operation="native command", pass_fds=()):
     try:
         result = subprocess.run(args, input=data, stdin=stdin,
                                 stdout=subprocess.PIPE if capture else None,
                                 stderr=subprocess.DEVNULL if capture else None,
-                                timeout=timeout, check=False)
+                                timeout=timeout, check=False, pass_fds=pass_fds)
     except subprocess.TimeoutExpired:
         raise Refused("Native operation timed out (" + operation + "); repeat Installation doctor") from None
     except OSError:
@@ -249,7 +250,7 @@ def inspect_bundle(host_fedora):
         if hashlib.file_digest(stream, "sha256").hexdigest() != DIGEST:
             raise Refused("RPM checksum does not match the pinned qualification")
         meta = command([RPM, "-qp", "--qf", "%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}",
-                        str(ROOT / "agy-box-cli.rpm")], capture=True, operation="qualified RPM identity")
+                        f"/proc/self/fd/{fd}"], capture=True, operation="qualified RPM identity", pass_fds=(fd,))
         if meta.stdout != f"agy-box-cli|0.1.0|{RELEASE}|x86_64".encode("ascii"):
             raise Refused("Qualified RPM package identity mismatch")
         verify_qualification(record)
@@ -778,8 +779,9 @@ def main():
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode,
                      str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
         else:
-            state = setup_state()
-            repair = state.get("package_maintenance") or not verify_package()
+            intact = verify_package()
+            state = setup_state() if intact else {}
+            repair = not intact or maintenance_pending(state)
             reinstall = action == "install" and state.get("initialized") and state.get("agy") == "valid"
             label = ("Resume or repair the installed package using these exact qualified bytes?"
                      if repair else "Reinstall this exact package and retain all box data?")

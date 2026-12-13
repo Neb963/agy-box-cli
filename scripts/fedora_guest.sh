@@ -221,7 +221,7 @@ fi
 guest_suite 2400 agy-ci-suite "$GITHUB_SHA" "$rpm_digest" "$suite" "$baseline_sha" "$baseline_digest" "$installer_digest" "$FEDORA_TARGET" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
-test "$ID" = fedora && test "$VERSION_ID" = "$7"
+[[ $ID == fedora && $VERSION_ID == "$7" ]]
 test "$(uname -m)" = x86_64
 test "$(getenforce)" = Enforcing
 printf 'Fedora=%s kernel=%s SELinux=%s\n' "$VERSION_ID" "$(uname -r)" "$(getenforce)"
@@ -381,7 +381,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
   guest_suite 900 agy-ci-reboot "$GITHUB_SHA" "$rpm_digest" "$suite" "$FEDORA_TARGET" <<'REBOOT'
 set -euo pipefail
 . /etc/os-release
-test "$ID" = fedora && test "$VERSION_ID" = "$4"
+[[ $ID == fedora && $VERSION_ID == "$4" ]]
 test "$(getenforce)" = Enforcing
 audit_report() {
   rc=$?

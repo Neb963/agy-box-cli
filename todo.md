@@ -10,12 +10,14 @@
 - [ ] Complete both full enforcing qualifications on the final implementation revision and authenticate both published bundles.
 - [ ] Record separate native evidence and remaining workstation checks for all 21 SPEC §11 rows.
 
+**Engineering checkpoint:** [Ordinary CI 49174263515](https://github.com/Neb963/agy-box-cli/actions/runs/49174263515) on `6a99e46f447e65d46766b83497ea02866ae33425` covers the first dual-target build. The follow-up hardens exact-file RPM header verification and checks retained native identity, conversation and profile files, launchers, authorization, VPN configuration and shared workspace in Fedora 44 upgrades.
+
 - [x] Reconcile all 40 audit findings plus EXEC-03 and the 21 SPEC §11 verification rows in phases.md. [Qualification evidence](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489)
 - [x] Verify managed native Stop, delayed credential access, scoped escalation, interrupted convergence and isolation of a surviving peer. [Coexistence](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609394) · [Desktop](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609343) · [Lifecycle](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609336)
 - [x] Reproduce release-5 Bash SIGABRT and verify the actual retained live installer Update, encrypted credential preservation and two graceful reopens. [Legacy installer update](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609401)
 - [x] Pass ordinary F/L/U, all eight enforcing Fedora 44 suites and the acceptance gate on one exact source and RPM. [Ordinary CI](https://github.com/Neb963/agy-box-cli/actions/runs/49159396386) · [Native qualification](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489)
 - [x] Authenticate the exact acceptance-only ZIP and all companion files through GitHub. [Authenticated bundle](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/artifacts/16698048772)
-- [ ] Configure the three owner-managed durable HTTPS baseline locations in repository variables and run the hosted escrow-only proof. The actual fallback passed locally with all three original archives.
+- [ ] Owner-managed artifact storage: configure durable HTTPS locations for all four historical baselines and verify hosted fallback. The prior local proof covered the three original archives.
 - [ ] Record the remaining SPEC §11 workstation, provider and account acceptance and the owner license and release decision.
 
 **Qualified Fedora 44 checkpoint** `260f27a88a6cace3ece1cb33f3b65708650e13f5`. RPM SHA-256 `595b02a4d6538800ef02e57b0247aa74be65a8aa0eaed5594aceb95480e416d2`. The acceptance artifact expires `2027-03-13T20:42:15Z`. [Acceptance-only bundle](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/artifacts/16698048772)

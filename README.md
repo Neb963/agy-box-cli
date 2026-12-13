@@ -8,7 +8,7 @@ AGY Box CLI supports Fedora 43 and Fedora 44 x86_64 with KDE Plasma Wayland and 
 
 Development is tracked in [phases.md](phases.md). Use only the exact qualified acceptance or owner-approved release bundle, never an intermediate CI RPM or raw source checkout. P17 acceptance and the software license decision are still pending.
 
-Download and extract the complete approved bundle into a private directory. In your ordinary Fedora KDE Wayland administrator session, run:
+Download the complete approved bundle for the Fedora version reported by `cat /etc/fedora-release` and extract it into a private directory. In your ordinary Fedora KDE Wayland administrator session, run:
 
 ```bash
 bash ./install.sh
@@ -19,6 +19,8 @@ Choose **Install**. The script verifies the pinned RPM and qualification provena
 When installation doctor reports ready, run `agy-box-cli` and choose Create. Enter a box name, choose a named/numbered color (or accept the default), filter the available exits by location or relay ID, and select a relay. Existing box names and numbers are selectable; no hex color or immutable ID transcription is required. Native keyring prompts remain explicit; incomplete boxes cannot launch. A failed exit is reported independently from credential provisioning and can be corrected explicitly using Resume create.
 
 Run the same installer again for **Update**, **Uninstall (retain all data)**, or **Installation doctor**. Updating requires approval before stopping work; retained configuration, identities, workspace, credentials and private homes are not purged. Repeat Install to resume an interrupted setup or restore a retained installation. The direct script actions are `install`, `update`, `uninstall`, and `doctor`.
+
+On Fedora 43, choose **Update** with the Fedora 43 bundle to keep using your existing installation. After upgrading Fedora itself to version 44, choose **Update** with the Fedora 44 bundle. The RPM transition keeps existing boxes and their data, including when both RPMs come from the same source revision.
 
 For advanced recovery, direct CLI commands remain available. Existing workspace permission changes require `--approve-workspace`; `--repair-existing` explicitly approves recursive repair within that tree only. To change the authenticated DNS upstream or WireGuard entry, stop managed runtimes first. Do not copy secret configuration into logs or issue reports.
 

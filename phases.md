@@ -613,7 +613,7 @@ P17 remains active. Fedora 43 and Fedora 44 x86_64 are both application targets.
 
 Both targets now build release 8 from the same commit, with separate RPMs, image caches, native job identities and authenticated artifacts. The Fedora 44 gate also requires a retained update from the exact release-7 Fedora 44 artifact and a native DNF transition from the same-source Fedora 43 package in an enforcing Fedora 44 guest. The latter exercises the package state found after an OS upgrade. Complete OS upgrade testing remains separate.
 
-Local system Python passed 140 fast tests. Hosted installed and enforcing checks remain open for this increment.
+Local system Python passed 140 fast tests. [Ordinary CI 49174263515](https://github.com/Neb963/agy-box-cli/actions/runs/49174263515) builds the first dual-target checkpoint at `6a99e46f447e65d46766b83497ea02866ae33425`. The Fedora 44 upgrade fixture also fingerprints protected synthetic histories and profile configuration, native launchers and authorization, VPN configuration and the shared workspace. Native encrypted credentials are unlocked after the transaction. Fedora 43 and Fedora 44 desktop tests independently exercise actual Chromium cookie decryption and reboot persistence.
 
 ## Phase closure
 

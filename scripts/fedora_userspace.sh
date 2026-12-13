@@ -43,7 +43,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
   --env "SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$GITHUB_SHA")" \
   "$base" /bin/bash -euc '
     . /etc/os-release
-    test "$ID" = fedora && test "$VERSION_ID" = "$FEDORA_TARGET"
+    [[ $ID == fedora && $VERSION_ID == "$FEDORA_TARGET" ]]
     test "$(uname -m)" = x86_64
     test ! -S /var/run/docker.sock
     if [[ $VERSION_ID == 43 ]]; then

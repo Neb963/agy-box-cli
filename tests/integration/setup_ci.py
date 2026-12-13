@@ -436,6 +436,15 @@ lookup()
 assert_encrypted()
 (Path.home() / '.p17-retained-live').write_text('private saved workload')
 """))
+            if not legacy:
+                conversations = (fixtures / "conversation_fixture.py").read_text().partition(
+                    'if __name__ == "__main__":')[0]
+                live.run(conversations + """
+create(Path.home())
+profile = Path.home() / ".config/chromium/Default"
+profile.mkdir(parents=True, mode=0o700, exist_ok=True)
+(profile / "Preferences").write_text(json.dumps({"profile": {"name": "retained synthetic profile"}}))
+""")
             unit, = shells["shell_units"](box)
             staged = receipt.with_suffix(".pending")
             staged.write_text(box.id + "\n" + unit + "\n")
@@ -466,6 +475,30 @@ def live_upgrade_shell(legacy):
             except subprocess.TimeoutExpired:
                 fixture.terminate()
                 fixture.wait(timeout=10)
+
+
+def upgrade_snapshot(box_id):
+    """Fingerprint synthetic data and numeric ownership across the native replacement."""
+    from agy_box_cli import desktop, identity, management
+    cfg = management.ensure_initialized()
+    box = management.load_box(box_id)
+    check(identity.check_box_identity(box, cfg.project_gid) == box,
+          "Retained box UID, GID, subordinate ranges or home ownership changed")
+    operator = Path(pwd.getpwnam(cfg.operator).pw_dir)
+    home = Path(box.home)
+    conversations = home / ".gemini" / "antigravity-cli"
+    files = sorted(conversations.rglob("*.db"))
+    check(len(files) == 5, "Synthetic conversation fixture missing after package maintenance")
+    files.extend([home / ".config/chromium/Default/Preferences", home / ".p17-retained-live",
+                  Path("/etc/agy-box-cli/config.toml"), Path("/etc/agy-box-cli/wireguard.conf"),
+                  Path("/etc/sudoers.d/agy-box-cli"), Path(cfg.workspace_root) / "existing.txt"])
+    files.extend(operator / ".local/share" / path for path in desktop.render(box.id, box.name, box.color))
+    fingerprints = {}
+    for path in files:
+        info = path.stat()
+        fingerprints[path] = (hashlib.sha256(path.read_bytes()).digest(),
+                              info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
+    return box, fingerprints
 
 
 def verify_live_upgrade(box_id, old_unit, before, legacy):
@@ -632,7 +665,7 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             check(command("/usr/bin/rpm", "--eval",
                           '%{lua:print(rpm.vercmp("' + previous_evr + '","' + target_evr + '"))}').strip() == b"-1",
                   "Native RPM did not order the matching Fedora 44 build after Fedora 43")
-            print("PASS: native RPM ordering of the same-source Fedora 43 and Fedora 44 drafts", flush=True)
+            print("PASS: native RPM ordering of the same-source Fedora 43 and Fedora 44 packages", flush=True)
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
         record_interruption()
@@ -648,6 +681,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
                 before = Path("/etc/agy-box-cli/boxes", box_id + ".toml").read_bytes()
                 if legacy:
                     required += (b"Legacy interactive shells can require forced termination during Update.",)
+                else:
+                    retained = upgrade_snapshot(box_id)
             # Exercise the durable old-RPM checkpoint after establishing the
             # live workload. Historical cases observe a newly acquired lock.
             if suite == "migration":
@@ -665,6 +700,10 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
                     check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
                 if live is not None:
                     verify_live_upgrade(box_id, old_unit, before, legacy)
+                    if not legacy:
+                        check(upgrade_snapshot(box_id) == retained, "Native Update changed protected state")
+                        print("PASS: Update retained numeric identity, histories, profile, launchers, "
+                              "native authorization, VPN configuration and shared workspace", flush=True)
             finally:
                 if observer is not None and observer.poll() is None:
                     observer.terminate()

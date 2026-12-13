@@ -5,12 +5,14 @@ guest. Only the test operator may use KWin's fake-input protocol, through a
 test-only desktop permission; production permission checks remain enabled.
 """
 import base64
+from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
 import pwd
 import re
 import runpy
+import shutil
 import signal
 import socket
 import stat
@@ -695,6 +697,7 @@ assert not os.access("/usr/libexec/agy-box-cli/host-clipboard", os.X_OK)
 
 SERVER = r"""
 import http.server, os
+from http.cookies import SimpleCookie
 from pathlib import Path
 root = Path(os.environ["XDG_RUNTIME_DIR"])
 value = os.environ["USER"]
@@ -707,6 +710,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/read":
             (root/"received-cookie").write_text(self.headers.get("Cookie",""))
             self.send_response(200)
+        elif self.path == "/confirm-cookie":
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get("agy_ci")
+            (root/("cookie-accepted" if cookie and cookie.value == value else "cookie-refused")).touch()
+            self.send_response(200)
+            self.end_headers()
+            return
         elif self.path in ("/exit-observed", "/exit-failed"):
             (root/self.path[1:]).touch()
             self.send_response(200)
@@ -721,8 +730,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
         self.send_header("Content-Type","text/html")
         self.end_headers()
+        confirm = "fetch('/confirm-cookie',{cache:'no-store'});" if self.path == "/set" else ""
         self.wfile.write(("<title>AGY native preview</title>"+value+
-                          "<script>fetch('/webdriver-'+navigator.webdriver);"
+                          "<script>"+confirm+"fetch('/webdriver-'+navigator.webdriver);"
                           "fetch('https://ipv4.am.i.mullvad.net/json',{mode:'no-cors'})"
                           ".then(()=>fetch('/exit-observed')).catch(()=>fetch('/exit-failed'))</script>").encode())
         if self.path == "/set": (root/"preview-set").touch()
@@ -836,6 +846,12 @@ def finish_browser(box, password, who, page):
         if page == "read":
             check(COOKIE + "=" + box.account in runtime_file(box, marker).read_text(),
                   "Chromium did not decrypt and return its persisted cookie")
+        else:
+            accepted = runtime_file(box, "cookie-accepted")
+            refused = runtime_file(box, "cookie-refused")
+            wait_for(lambda: accepted.exists() or refused.exists(),
+                     "Chromium did not acknowledge the preview cookie", 15)
+            check(accepted.exists() and not refused.exists(), "Chromium did not return the issued preview cookie")
     except BaseException:
         browser_diagnostics(box, log)
         raise
@@ -855,24 +871,56 @@ def verify_browser_exit(box, directory, source, before):
     print("PASS: native Chromium authenticated HTTPS through its assigned synthetic exit", flush=True)
 
 
-def check_cookie_storage(box):
+def cookie_files(database):
+    states = {}
+    for suffix in ("", "-wal", "-journal"):
+        try:
+            info = Path(str(database) + suffix).stat()
+        except FileNotFoundError:
+            continue
+        states[suffix] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return states
+
+
+def read_cookie_snapshot(database):
+    """Keep the live fixture out of the browser's SQLite locking protocol."""
+    initial = cookie_files(database)
+    if "" not in initial or initial.get("-journal", (0, 0))[1]:
+        return "missing-or-writing", []
+    with tempfile.TemporaryDirectory(prefix="agy-cookie-check-") as directory:
+        snapshot = Path(directory) / "Cookies"
+        try:
+            for suffix in ("", "-wal"):
+                if suffix in initial:
+                    shutil.copyfile(str(database) + suffix, str(snapshot) + suffix)
+        except FileNotFoundError:
+            return "changed", []
+        if initial != cookie_files(database):
+            return "changed", []
+        try:
+            with closing(sqlite3.connect(snapshot)) as db:
+                data = db.execute("SELECT value,encrypted_value FROM cookies WHERE name=?",
+                                  (COOKIE,)).fetchall()
+        except sqlite3.DatabaseError as error:
+            if str(error) not in ("no such table: cookies", "database disk image is malformed",
+                                  "file is not a database"):
+                raise
+            return "unreadable", []
+        return ("found" if data else "absent"), data
+
+
+def check_cookie_storage(box, diagnostics=None):
     profile = Path(box.home) / ".config/chromium"
-    candidates = [profile / "Default/Network/Cookies", profile / "Default/Cookies"]
-    database = next((p for p in candidates if p.exists()), None)
-    if database is None:
-        return False
-    try:
-        with sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True, timeout=1) as db:
-            row = db.execute("SELECT value,encrypted_value FROM cookies WHERE name=?", (COOKIE,)).fetchone()
-    except sqlite3.OperationalError as error:
-        if str(error) not in ("database is locked", "no such table: cookies"):
-            raise
-        return False
-    if row is None:
-        return False
-    check(not row[0] and row[1] and box.account.encode() not in row[1],
-          "Synthetic cookie not encrypted at rest")
-    return True
+    found = False
+    for relative in ("Default/Network/Cookies", "Default/Cookies"):
+        state, rows = read_cookie_snapshot(profile / relative)
+        if diagnostics is not None:
+            diagnostics[relative] = state
+        for value, encrypted in rows:
+            check(not value and encrypted and box.account.encode() not in encrypted,
+                  "Synthetic cookie not encrypted at rest")
+            found = True
+    return found
 
 
 def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
@@ -934,8 +982,16 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         print("PASS: concurrent native browsers on identical private loopback port; no host forwarding", flush=True)
         # Allow Chromium's own asynchronous cookie store to commit naturally;
         # do not change its database or force persistence with a debug API.
-        for box in (a, b):
-            wait_for(lambda: check_cookie_storage(box), "Native encrypted cookie never committed", 45)
+        for index, box in enumerate((a, b), 1):
+            observed = {}
+            try:
+                wait_for(lambda: check_cookie_storage(box, observed), "Native encrypted cookie never committed", 45)
+            except BaseException:
+                print("Synthetic browser cookie observation", index, observed, flush=True)
+                browser_diagnostics(box, runtime_file(box, "browser-ci.log"))
+                raise
+        print("PASS: both native browsers returned the issued cookie and committed encrypted data before Stop",
+              flush=True)
         stop_observed(a)
         stop_observed(b)
         reaping_regression(a)

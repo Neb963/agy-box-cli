@@ -107,27 +107,15 @@ ssh_guest() {
 }
 
 guest_suite() {
-  local limit=$1 unit=$2 script log args
+  local limit=$1 unit=$2 script args
   shift 2
   script=/run/$unit.sh
-  log=/run/$unit.log
   printf -v args ' %q' "$@"
-  # Transport the test script over SSH, then execute it independently.
-  # Stock policy can refuse D-Bus descriptor passing from sshd_session_t.
+  # Transport the script separately from execution. An inherited SSH input
+  # FIFO can be rejected when the stock D-Bus broker transfers service FDs.
+  # Keep the normal administrative SELinux context for native tools.
   ssh_guest 30 "sudo -n /usr/bin/bash -c 'umask 077; cat > \"\$1\"' -- '$script'"
-  ssh_guest "$limit" "
-    sudo -n /usr/bin/install -m 0600 /dev/null '$log' || exit 1
-    sudo -n /usr/bin/systemd-run --quiet --wait --collect --unit='$unit' \
-      --property=StandardInput=null --property=StandardOutput=append:'$log' \
-      --property=StandardError=inherit --property=RuntimeMaxSec=$((limit - 10)) \
-      /usr/bin/bash '$script'$args &
-    runner=\$!
-    sudo -n /usr/bin/tail --pid=\"\$runner\" -n +1 --follow=name '$log' &
-    reader=\$!
-    rc=0
-    wait \"\$runner\" || rc=\$?
-    wait \"\$reader\" || exit 1
-    exit \"\$rc\""
+  ssh_guest "$limit" "sudo -n /usr/bin/bash '$script'$args </dev/null"
 }
 
 if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then

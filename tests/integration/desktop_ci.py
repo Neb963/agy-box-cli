@@ -402,11 +402,14 @@ def native_konsole(cfg, box, user, who):
         terminate(proc)
 
 
-def verify_nested_permissions(session):
+def verify_nested_permissions(session, user, who):
     # Exercise actual native authorization as the box UID, not just the
     # compositor's socket ownership or an operator-side registry listing.
+    # The nested wayland backend needs a visible parent output for repaint.
+    x, y, width, height, _, _ = focus_panel(session.box, user, who)
+    send_input(who, f"move {int(x + width / 2)} {int(y + height / 2)}\n")
     session.run("""
-import subprocess, tempfile
+import os, re, subprocess, tempfile
 from pathlib import Path
 from agy_box_cli import display
 names = display.verify_local()
@@ -418,8 +421,18 @@ for name in ('weston_desktop_shell', 'zwp_input_method_v1'):
         'Privileged nested protocol was not denied: ' + name)
 if 'weston_capture_v1' in names:
     with tempfile.TemporaryDirectory() as directory:
-        result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
-                                capture_output=True, timeout=10)
+        env = dict(os.environ, XDG_PICTURES_DIR=directory, WAYLAND_DEBUG='client')
+        try:
+            result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
+                                    env=env, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired as error:
+            trace = error.stderr or b''
+            events = re.findall(rb'weston_capture_source_v1[@#][0-9]+[.]([a-z_]+)[(]', trace)
+            known = {b'format', b'formats_done', b'size', b'capture', b'failed', b'complete', b'retry'}
+            stages = {event.decode() for event in events if event in known}
+            if re.search(rb'weston_capture_v1[@#][0-9]+[.]create[(]', trace):
+                stages.add('create')
+            raise AssertionError('Native screenshooter timed out at capture stages ' + str(sorted(stages))) from None
         assert b'unauthorized' in result.stderr.lower(), 'Native capture authorization not denied'
         assert not list(Path(directory).iterdir()), 'Unauthorized screenshot was written'
 """)
@@ -949,7 +962,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sa = Session(a,cfg)
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
-        verify_nested_permissions(sa)
+        verify_nested_permissions(sa, user, who)
         native_clipboard(sa,a,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sa, a, "set", user.pw_uid, parent.name)
@@ -960,7 +973,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sb = Session(b,cfg)
         sessions.append(sb)
         check_shell(sb,cfg,fixture.EXIT_B,fixture.TARGET,fixture.PORT)
-        verify_nested_permissions(sb)
+        verify_nested_permissions(sb, user, who)
         native_clipboard(sb,b,who)
         cross_clipboard(a,b,sa,sb,user,who)
         # Cross-display cleanup restores A's windowed mode and focuses A.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Real Fedora 43 host qualification. No operator data, host sockets, or tokens.
+# Real Fedora 44 host qualification. No operator data, host sockets, or tokens.
 set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
@@ -189,7 +189,7 @@ fi
 ssh_guest 2400 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite' '$baseline_sha' '$baseline_digest' '$installer_digest'" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
-test "$ID" = fedora && test "$VERSION_ID" = 43
+test "$ID" = fedora && test "$VERSION_ID" = 44
 test "$(uname -m)" = x86_64
 test "$(getenforce)" = Enforcing
 printf 'Fedora=%s kernel=%s SELinux=%s\n' "$VERSION_ID" "$(uname -r)" "$(getenforce)"
@@ -225,7 +225,7 @@ if [[ $3 == setup || $3 == setup-upgrade* ]]; then
   else
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/setup_ci.py "$bundle"
   fi
-  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "6.$1.fc43"
+  test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "7.$1.fc44"
   rpm -q libsecret.x86_64 gnome-keyring
   rpm -V agy-box-cli
   printf '%s  %s\n' "$2" "$bundle/agy-box-cli.rpm" | sha256sum --check
@@ -236,11 +236,13 @@ if [[ $3 == setup || $3 == setup-upgrade* ]]; then
 fi
 initial_rpm=$rpm
 initial_sha=$1
-initial_release=6
+initial_release=7
+initial_dist=44
 if [[ $3 == upgrade ]]; then
   initial_rpm=/home/fedora/agy-box-cli-ci/baseline.rpm
   initial_sha=$4
   initial_release=2
+  initial_dist=43
   printf '%s  %s\n' "$5" "$initial_rpm" | sha256sum --check
 fi
 start=$SECONDS
@@ -248,7 +250,7 @@ timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install 
 echo "guest_package_install_seconds=$((SECONDS-start))"
 rpm -q agy-box-cli python3 systemd libsecret.x86_64 gnome-keyring
 start=$SECONDS
-AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$initial_sha" "$initial_release"
+AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/package_smoke.py "$initial_sha" "$initial_release" "$initial_dist"
 if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == desktop || $3 == devtools || $3 == lifecycle || $3 == upgrade ]]; then
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install tcpdump openssl util-linux cronie at btrfs-progs
   if [[ $3 == upgrade ]]; then
@@ -296,6 +298,8 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install audit
   if [[ $3 == network-updated ]]; then
     timeout 600 dnf -y --refresh --setopt=timeout=30 upgrade selinux-policy selinux-policy-targeted
+    timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install golang
+    export AGY_BOX_GO_DNS_CI=1
     export AGY_BOX_CONTENTION_CI=1
   fi
   audit_window
@@ -314,14 +318,14 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
     fi
   fi
 fi
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "6.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "7.$1.fc44"
 rpm -q libsecret.x86_64
 rpm -V agy-box-cli
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
 ls -Zd /etc/agy-box-cli /etc/agy-box-cli/boxes /var/lib/agy-box-cli /run/agy-box-cli
 test "$(getenforce)" = Enforcing
 echo "guest_package_tests_seconds=$((SECONDS-start))"
-echo "PASS: exact RPM installed and exercised on booted Fedora 43, SELinux Enforcing"
+echo "PASS: exact RPM installed and exercised on booted Fedora 44, SELinux Enforcing"
 GUEST
 if [[ $suite == desktop || $suite == lifecycle ]]; then
   before=$(ssh_guest 20 'cat /proc/sys/kernel/random/boot_id')
@@ -357,7 +361,7 @@ audit_report() {
 python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py --begin
 trap audit_report EXIT
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
-test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "6.$1.fc43"
+test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "7.$1.fc44"
 rpm -q libsecret.x86_64
 rpm -V agy-box-cli
 if [[ $3 == desktop ]]; then

@@ -73,7 +73,7 @@ jobs:
       - name: Prepare and verify immutable Fedora inputs
         run: bash scripts/fedora_image.sh "$RUNNER_TEMP/agy-fedora-image"
   package:
-    name: Fedora 43 boot, installed RPM and selected enforcing suite (V)
+    name: Fedora 44 boot, installed RPM and selected enforcing suite (V)
     needs: candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 65

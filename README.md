@@ -2,7 +2,7 @@
 
 A small, native Fedora CLI for managing persistent Antigravity CLI development identities: separate Linux users and private application state, one shared Mullvad WireGuard connection with distinct exit relays, native desktop launchers, a shared workspace, and explicit conversation transfer.
 
-The pinned regression target is Fedora 43 x86_64 with KDE Plasma Wayland and SELinux enforcing. Fedora 43 is archived. Production deployment awaits qualification on a supported Fedora release. [Specification](SPEC.md) · [Fedora lifecycle](https://bodhi.fedoraproject.org/releases/F43)
+The qualification target is Fedora 44 x86_64 with KDE Plasma Wayland and SELinux enforcing. The exact Fedora 43 packages are preserved as historical upgrade inputs. Production deployment awaits exact qualification and workstation acceptance. [Specification](SPEC.md) · [Fedora lifecycle](https://bodhi.fedoraproject.org/releases/F44)
 
 ## Status and installation
 

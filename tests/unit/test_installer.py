@@ -1,5 +1,7 @@
 """Bundle verification and action planning; actual TTY and DNF are guest-tested."""
 import hashlib
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import runpy
 import subprocess
@@ -64,9 +66,20 @@ class InstallerTests(unittest.TestCase):
                 test.assert_called_once()
                 self.assertEqual(test.call_args.kwargs["allowed"], (0, 3))
 
+    def test_doctor_reports_marker_after_fedora_43_manager_refuses_status(self):
+        test = unittest.mock.Mock(return_value=subprocess.CompletedProcess([], 3))
+        refused = self.module["Refused"]("Legacy status unavailable")
+        installed = "0.1.0|6." + "a" * 40 + ".fc43|x86_64"
+        with patch.dict(self.globals, preflight=unittest.mock.Mock(), verify_package=lambda: True,
+                        package=lambda: installed, setup_state=unittest.mock.Mock(side_effect=refused),
+                        command=test), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.module["doctor"](), 3)
+        self.assertIn("Package maintenance: PENDING", output.getvalue())
+        test.assert_called_once()
+
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40
-        release = "6." + source + ".fc43"
+        release = "7." + source + ".fc44"
         data = b"synthetic immutable artifact bytes"
         digest = hashlib.sha256(data).hexdigest()
         suites = self.module["SUITES"]
@@ -113,6 +126,9 @@ class InstallerTests(unittest.TestCase):
                 with stream:
                     self.assertEqual(stream.read(), data)
                 self.assertEqual(provenance, "operator-acceptance-only")
+                with patch.dict(self.globals, RELEASE=release.replace(".fc44", ".fc43")):
+                    with self.assertRaises(refused):
+                        check()
                 for payload, changes in (
                     (guest, {"head_branch": "foreign"}),
                     (build, {"run_attempt": 1}),
@@ -140,10 +156,10 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(plan("0.1.0|3." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|" + release + "|x86_64", "install"), "same")
                 self.assertEqual(plan("0.1.0|4." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
-                for installed in ("0.1.0|6." + "b"*40 + ".fc43|noarch",
-                                  "0.1.0|7." + "b"*40 + ".fc43|noarch",
-                                  "0.1.0|" + release + "|noarch",
-                                  "0.1.0|6." + "b"*40 + ".fc43|x86_64"):
+                self.assertEqual(plan("0.1.0|6." + "b"*40 + ".fc43|x86_64", "update"), "upgrade")
+                for installed in ("0.1.0|7." + "b"*40 + ".fc44|x86_64",
+                                  "0.1.0|8." + "b"*40 + ".fc44|x86_64",
+                                  "0.1.0|" + release + "|noarch"):
                     with self.assertRaises(refused):
                         plan(installed, "update")
                 (root / "agy-box-cli.rpm").write_bytes(data + b"changed")

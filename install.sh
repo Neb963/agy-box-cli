@@ -43,10 +43,10 @@ GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updat
 SUITES = "F,L,U,V(" + ",".join(GUEST_SUITES) + ")"
 CI_JOBS = {
     "Fast checks (F)", "Real Linux identities, ACLs and sudo (L)",
-    "Real Linux network, DNS and PTY execution (L)", "Fedora 43 RPM build and installed checks (U)",
+    "Real Linux network, DNS and PTY execution (L)", "Fedora 44 RPM build and installed checks (U)",
 }
-BUILD_JOBS = {"Fast checks (F)", "Fedora 43 RPM build and installed checks (U)"}
-GUEST_JOBS = {f"Fedora 43 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES}
+BUILD_JOBS = {"Fast checks (F)", "Fedora 44 RPM build and installed checks (U)"}
+GUEST_JOBS = {f"Fedora 44 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES}
 ACCEPTANCE = "operator-acceptance-only"
 
 
@@ -79,16 +79,16 @@ def package():
     if result.returncode == 1:
         return None
     value = result.stdout.decode("ascii").strip()
-    if not re.fullmatch(r"0\.1\.0\|[0-9]+\.[a-f0-9]{40}\.fc43\|(?:noarch|x86_64)", value):
+    if not re.fullmatch(r"0\.1\.0\|[0-9]+\.[a-f0-9]{40}\.fc(?:43|44)\|(?:noarch|x86_64)", value):
         raise Refused("Unexpected installed package identity; do not overwrite or downgrade it")
     return value
 
 
 def preflight():
     os_release = platform.freedesktop_os_release()
-    if (os_release.get("ID") != "fedora" or os_release.get("VERSION_ID") != "43"
+    if (os_release.get("ID") != "fedora" or os_release.get("VERSION_ID") != "44"
             or platform.machine() != "x86_64"):
-        raise Refused("This qualified installer targets Fedora 43 x86_64")
+        raise Refused("This qualified installer targets Fedora 44 x86_64")
     if os.getuid() == 0 or os.getuid() != os.geteuid():
         raise Refused("Run bash ./install.sh as your ordinary KDE administrator, not with sudo")
     if (not Path("/run/systemd/system").is_dir()
@@ -164,7 +164,7 @@ def inspect_bundle():
     # distributed script comes from the same trusted qualification artifact.
     if (not re.fullmatch(r"[a-f0-9]{40}", SOURCE)
             or not re.fullmatch(r"[a-f0-9]{64}", DIGEST)
-            or not re.fullmatch(r"[0-9]+\." + SOURCE + r"\.fc43", RELEASE)
+            or not re.fullmatch(r"[0-9]+\." + SOURCE + r"\.fc44", RELEASE)
             or not re.fullmatch(r"[1-9][0-9]{0,17}", RUN) or not re.fullmatch(r"[1-9][0-9]{0,5}", ATTEMPT)):
         raise Refused("Use the official qualified distribution bundle, not a source checkout")
     ci_references(CI_EVIDENCE)
@@ -220,7 +220,7 @@ TRANSACTION = '''
 import hashlib, os, re, stat, subprocess, sys, tempfile
 digest, release, mode, source_path = sys.argv[1:]
 if (os.geteuid() != 0 or not re.fullmatch(r"[a-f0-9]{64}", digest)
-        or not re.fullmatch(r"[0-9]+\\.[a-f0-9]{40}\\.fc43", release)
+        or not re.fullmatch(r"[0-9]+\\.[a-f0-9]{40}\\.fc44", release)
         or mode not in ("install", "upgrade", "reinstall")):
     raise SystemExit(3)
 os.umask(0o077)
@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
             print("Package appeared before install; repeat Install", file=sys.stderr)
             raise SystemExit(3)
     else:
-        if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc43\\|(?:noarch|x86_64)", current.stdout):
+        if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc(?:43|44)\\|(?:noarch|x86_64)", current.stdout):
             raise SystemExit(3)
         if mode == "upgrade" and int(current.stdout.split(b"|")[1].split(b".")[0]) >= int(release.split(".")[0]):
             raise SystemExit(3)
@@ -397,6 +397,10 @@ def doctor():
         state = setup_state(check=True)
         maintenance = maintenance_pending(state)
     except Refused:
+        # A previous build can refuse to parse the new release in a
+        # saved transaction marker before producing its normal JSON.
+        if current.split("|")[1].endswith(".fc43") and maintenance_pending({}):
+            print("Package maintenance: PENDING. Repeat Install or Update with the same qualified bundle.")
         print("Installation: INCOMPLETE or older package. Use Update with the approved bundle.")
         return 3
     if maintenance:

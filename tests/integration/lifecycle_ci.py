@@ -670,7 +670,7 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
           and len(candidate_digest) == 64 and digest(rpm_path) == candidate_digest,
           "Upgrade candidate identity or bytes mismatch")
     old_release = "2." + baseline_sha + ".fc43"
-    new_release = "6." + candidate_sha + ".fc43"
+    new_release = "7." + candidate_sha + ".fc44"
     check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == old_release,
           "Upgrade did not start with the actual P16 RPM")
     check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,

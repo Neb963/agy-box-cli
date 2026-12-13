@@ -482,7 +482,7 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
         with marker.open("xb") as stream:
             os.fchmod(stream.fileno(), 0o600)
-            stream.write(("6." + record["source_commit"] + ".fc43 " + record["rpm_sha256"] + "\n").encode("ascii"))
+            stream.write(("7." + record["source_commit"] + ".fc44 " + record["rpm_sha256"] + "\n").encode("ascii"))
         try:
             drive(bundle, ["doctor"], [], user, expected=3, hidden=(private,),
                   required=(b"Package maintenance: PENDING", b"NOT READY"))

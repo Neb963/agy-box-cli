@@ -10,7 +10,8 @@
 - [ ] Workspace and guard recovery, stopped package transaction, release-6 upgrade identity and independent GitHub qualification checks implemented. Local F 118 passed. Durable historical inputs and installed checks pending.
 - [ ] Readiness, status freshness, configuration retry, identical relay, WireGuard line limit and GitHub source/alias changes implemented. Local F 117 passed; installed and concurrency coverage pending.
 - [ ] Added approved AGY digest/version verification, bounded busy feedback, DNS reset, stable command documentation and a public retain/purge regression. Local F 118 passed.
-- [ ] Added setup/reboot audit windows and a third exact native upgrade from release 5. All three archived ZIP/RPM pairs verified through the GitHub connector. Durable owner escrow and full F/L/U/V results pending. Fedora 43 is archived. Release acceptance requires an owner-approved supported Fedora target.
+- [ ] Added setup/reboot audit windows and preserved all three exact native upgrades. The original ZIP/RPM pairs were reverified. A local HTTPS exercise used the workflow's escrow fallback to verify all three originals and refuse wrong archives, missing storage and HTTP. Durable owner storage and a hosted escrow-only exercise remain pending.
+- [ ] Qualify on supported Fedora 44 x86_64 KDE Wayland. Fedora 43 is archived. The new signed-image and userspace pins and RPM release 7 preserve Fedora 43 upgrade inputs. Ordinary CI, focused native checks, full exact qualification and workstation target selection remain pending.
 - [ ] Remaining SPEC §11 workstation/provider/account acceptance and owner license/release decision.
 
 **Historical upgrade baseline (not for further distribution):** release 4, `588d13413d43c22e6283cf1509636dbd733a0494`, [full 47522370844](https://github.com/Neb963/agy-box-cli/actions/runs/47522370844), RPM SHA-256 `e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e`, artifact 15934272704.

@@ -34,17 +34,18 @@ def main():
             "Only run in a disposable CI environment as root")
     require(sys.flags.isolated, "Use isolated Python for installed-package checks")
     commit = sys.argv[1]
-    release_number = sys.argv[2] if len(sys.argv) == 3 else "6"
-    require(len(sys.argv) in (2, 3) and release_number in ("1", "2", "3", "4", "5", "6"),
-            "Invalid expected RPM release number")
+    require(len(sys.argv) in (2, 4), "Expected commit and optional RPM release and Fedora version")
+    release_number, fedora = sys.argv[2:] or ("7", "44")
+    require((fedora == "43" and release_number in ("1", "2", "3", "4", "5", "6"))
+            or (fedora == "44" and release_number == "7"), "Invalid expected RPM release")
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit),
             "Invalid candidate commit")
     release = subprocess.check_output(
         ["/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli"], text=True
     )
-    require(release == f"{release_number}.{commit}.fc43", "Installed RPM does not match candidate commit")
+    require(release == f"{release_number}.{commit}.fc{fedora}", "Installed RPM does not match candidate commit")
     subprocess.run(["/usr/bin/rpm", "-V", "agy-box-cli"], check=True)
-    if release_number in ("4", "5", "6"):
+    if int(release_number) >= 4:
         requires = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
         require("libsecret(x86-64) >= 0.21.8.2" in requires, "Missing corrected native credential library dependency")
@@ -54,7 +55,7 @@ def main():
                 "Installed native libsecret predates the GnuTLS fix")
         print("Installed native libsecret:", version, flush=True)
         print("PASS: installed RPM requires and resolves the corrected Fedora libsecret", flush=True)
-    if release_number in ("5", "6"):
+    if int(release_number) >= 5:
         requires = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--requires", "agy-box-cli"], text=True).splitlines()
         require("python3-dbus" in requires, "Missing native D-Bus metadata binding")
@@ -106,9 +107,9 @@ def main():
             "Installed entry point lost interpreter isolation")
     require(not CONFIG.exists() and not CONFIG.is_symlink(),
             "Refusing to overwrite existing configuration")
-    if release_number == "6":
+    if int(release_number) >= 6:
         require(os.access("/usr/libexec/agy-box-cli/bin/agy", os.X_OK), "Managed AGY launcher missing")
-    if release_number in ("3", "4", "5", "6"):
+    if int(release_number) >= 3:
         # The installed CLI must handle pristine state without a config, and
         # refuse ordinary users before reading any protected setup data.
         result = subprocess.run([CLI, "setup-status"], capture_output=True, timeout=15)

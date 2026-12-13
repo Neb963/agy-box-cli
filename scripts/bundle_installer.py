@@ -18,7 +18,7 @@ def main():
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     text = source.read_text(encoding="utf-8")
     for key, value in {
-        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": "6." + commit + ".fc43",
+        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": "7." + commit + ".fc44",
         "QUALIFICATION_RUN": run, "QUALIFICATION_ATTEMPT": attempt,
         "CI_EVIDENCE": os.environ["AGY_CI_EVIDENCE"],
     }.items():

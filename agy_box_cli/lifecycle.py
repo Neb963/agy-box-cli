@@ -77,7 +77,7 @@ def package_maintenance():
             data = read_private_file(directory, PACKAGE_MAINTENANCE, 160)
         except FileNotFoundError:
             return None
-    if not re.fullmatch(rb"[0-9]+\.[a-f0-9]{40}\.fc43 [a-f0-9]{64}\n", data):
+    if not re.fullmatch(rb"[0-9]+\.[a-f0-9]{40}\.fc(?:43|44) [a-f0-9]{64}\n", data):
         raise StateError("Unknown package maintenance intent; inspect installation state")
     return data.decode("ascii").split()[0]
 

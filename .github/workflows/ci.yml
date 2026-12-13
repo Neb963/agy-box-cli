@@ -49,7 +49,7 @@ jobs:
           echo "Commit: $GITHUB_SHA"
           python3 -m scripts.fast_checks
   userspace:
-    name: Fedora 43 RPM build and installed checks (U)
+    name: Fedora 44 RPM build and installed checks (U)
     needs: [scope, fast]
     if: needs.scope.outputs.package == 'true'
     runs-on: ubuntu-24.04

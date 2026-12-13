@@ -9,9 +9,8 @@ mkdir -p "$output"
 test -z "$(ls -A "$output")"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-base=registry.fedoraproject.org/fedora@sha256:2599a9f8cf9ab948461c9606e1a2e630c159fddcfc8fba92dda6ad9ba1c47dd6
-# Pin is the exact Fedora 43 userspace image used in the legacy repository's
-# successful 2026-12-02 run 46919224302; the package and application are new.
+# The official Fedora 44 image index selects the native linux/amd64 image.
+base=registry.fedoraproject.org/fedora@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7
 git archive --format=tar.gz --prefix=agy-box-cli-0.1.0/ "$GITHUB_SHA" > "$tmp/source.tar.gz"
 echo "Fedora userspace commit=$GITHUB_SHA base=$base"
 start=$SECONDS
@@ -37,7 +36,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
   --env "SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$GITHUB_SHA")" \
   "$base" /bin/bash -euc '
     . /etc/os-release
-    test "$ID" = fedora && test "$VERSION_ID" = 43
+    test "$ID" = fedora && test "$VERSION_ID" = 44
     test "$(uname -m)" = x86_64
     test ! -S /var/run/docker.sock
     start=$SECONDS
@@ -52,7 +51,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     start=$SECONDS
     rpmbuild -bb --define "_topdir /tmp/rpmbuild" --define "commit $COMMIT_SHA" "$src/packaging/agy-box-cli.spec"
     echo "rpm_build_seconds=$((SECONDS-start))"
-    set -- /tmp/rpmbuild/RPMS/x86_64/agy-box-cli-0.1.0-6."$COMMIT_SHA".fc43.x86_64.rpm
+    set -- /tmp/rpmbuild/RPMS/x86_64/agy-box-cli-0.1.0-7."$COMMIT_SHA".fc44.x86_64.rpm
     test "$#" = 1 && test -f "$1"
     install -m 0644 "$1" /output/agy-box-cli.rpm
     (cd /output && sha256sum agy-box-cli.rpm > agy-box-cli.rpm.sha256)

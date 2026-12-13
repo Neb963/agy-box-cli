@@ -319,7 +319,7 @@ def contention(cfg, a, b, real_source):
                     with mutation_lock(timeout=5, operation="package maintenance"), open_trusted_directory(
                             STATE_DIR) as state:
                         check(lifecycle.package_maintenance() is None, "Unexpected maintenance fixture state")
-                        evidence = ("6." + "a" * 40 + ".fc43 " + "b" * 64 + "\n").encode()
+                        evidence = ("7." + "a" * 40 + ".fc44 " + "b" * 64 + "\n").encode()
                         atomic_write(state, lifecycle.PACKAGE_MAINTENANCE, evidence)
                         marker = True
                     expected = "Package maintenance pending"

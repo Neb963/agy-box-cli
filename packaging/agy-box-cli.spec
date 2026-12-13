@@ -1,7 +1,7 @@
 %{!?commit:%global commit local}
 Name:           agy-box-cli
 Version:        0.1.0
-Release:        6.%{commit}%{?dist}
+Release:        7.%{commit}%{?dist}
 Summary:        Native Antigravity CLI identity manager
 # Owner has not granted a software license. This is a development RPM only.
 License:        LicenseRef-NOASSERTION AND MIT
@@ -35,8 +35,7 @@ Requires:       python3-dbus
 Requires:       gnome-keyring
 Requires:       gcr3
 # libsecret 0.21.8 fixes the GnuTLS DH shared-secret width mismatch.
-# Fedora 43 publishes the corrected 0.21.8.2 build; unversioned dependency
-# leaves the vulnerable-to-intermittent-failure stock library installed.
+# Require at least Fedora's corrected 0.21.8.2 build during upgrades.
 Requires:       libsecret(x86-64) >= 0.21.8.2
 Requires:       libselinux-utils
 Requires:       selinux-policy-targeted

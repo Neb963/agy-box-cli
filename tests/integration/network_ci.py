@@ -350,13 +350,48 @@ for path in ('/run/dbus/system_bus_socket', '/run/systemd/resolve/io.systemd.Res
 """
 
 
-def workload(record, account, code):
+def workload(record, account, *argv):
     return cmd(Tool.SYSTEMD_RUN.value, "--quiet", "--wait", "--pipe", "--collect",
                "--uid=" + str(account.pw_uid), "--gid=" + str(account.pw_gid),
                "--property=NetworkNamespacePath=/run/netns/" + record.link.namespace,
                "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=",
-               *resolver.mount_properties(record), sys.executable, "-I", "-c", code,
+               *resolver.mount_properties(record), *argv,
                timeout=35)
+
+
+def go_dns(first, second):
+    # Compile a stock pure Go resolver client without network module fetching
+    # or cgo, so this test independently covers the resolver's native path.
+    source = """package main
+
+import (
+    "context"
+    "net"
+    "net/netip"
+    "os"
+    "time"
+)
+
+func main() {
+    ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+    defer cancel()
+    addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", "go-native.agy-ci.net.")
+    if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("93.184.216.34") {
+        os.Exit(1)
+    }
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="agy-go-dns-") as directory:
+        root = Path(directory)
+        root.chmod(0o755)
+        program = root / "probe.go"
+        program.write_text(source)
+        binary = root / "probe"
+        cmd("/usr/bin/env", "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOENV=off",
+            "GO111MODULE=off", "GOPROXY=off", "GOCACHE=" + str(root / "cache"),
+            "/usr/bin/go", "build", "-o", str(binary), str(program), timeout=120)
+        for record, account in (first, second):
+            workload(record, account, str(binary))
 
 
 def p04(directory, a_user, b_user):
@@ -394,17 +429,24 @@ def p04(directory, a_user, b_user):
                   "Listing incorrectly reports fresh online status")
     client(a, a_user, EXIT_A)
     client(b, b_user, EXIT_B)
-    workload(a, a_user, DNS_CLIENT)
-    workload(b, b_user, DNS_CLIENT)
+    workload(a, a_user, sys.executable, "-I", "-c", DNS_CLIENT)
+    workload(b, b_user, sys.executable, "-I", "-c", DNS_CLIENT)
+    test_go = os.environ.get("AGY_BOX_GO_DNS_CI") == "1"
+    if test_go:
+        go_dns((a, a_user), (b, b_user))
     dns_log = (directory / "dns-observed").read_text()
     print("Synthetic DoT observations:", dns_log.splitlines(), flush=True)
     for source in (EXIT_A, EXIT_B):
         check(source + " native-check.agy-ci.net 1" in dns_log, "DoT NSS lookup did not use assigned exit")
+        if test_go:
+            check(source + " go-native.agy-ci.net 1" in dns_log, "Go DNS lookup did not use its assigned DoT exit")
     https_log = (directory / "https-observed").read_text().splitlines()
     check(set(https_log) == {f"{EXIT_A} 45.67.89.11 se-got-wg-001",
                             f"{EXIT_B} 45.67.89.12 se-got-wg-002"},
           "Unexpected HTTPS observations")
     print("PASS: authenticated TLS resolver + HTTPS exit check, actual NSS and local UDP/TCP DNS via both exits", flush=True)
+    if test_go:
+        print("PASS: both native Go resolvers used their independently observed authenticated DoT exits", flush=True)
     # Reproduce the P17 slow authenticated DoT response on the actual path.
     marker = directory / "p17-dns-delay"
     marker.write_text("5.5")

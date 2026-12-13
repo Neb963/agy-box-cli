@@ -7,13 +7,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pty
+import re
 import runpy
+import select
 import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 from agy_box_cli import activation, execution, management, runtime
@@ -98,6 +102,62 @@ def cli(box, expected=0):
     return result.stdout
 
 
+def copy_from_menu(a, b, identifier, *, approval=None):
+    """Use installed menu action 7 and select the printed recent-history row."""
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen(["/usr/bin/agy-box-cli"], cwd="/", stdin=slave, stdout=slave, stderr=slave)
+    finally:
+        os.close(slave)
+    output = bytearray()
+    offset = 0
+
+    def wait_for(prompt):
+        nonlocal offset
+        deadline = time.monotonic() + 90
+        while (match := output.find(prompt, offset)) < 0:
+            remaining = deadline - time.monotonic()
+            check(remaining > 0 and select.select([master], [], [], remaining)[0],
+                  "Installed copy menu did not present " + prompt.decode())
+            output.extend(os.read(master, 8192))
+            check(len(output) <= 65536, "Installed copy menu output exceeded fixture bound")
+        previous = bytes(output[offset:match])
+        offset = match + len(prompt)
+        return previous
+
+    try:
+        wait_for(b"Select: ")
+        os.write(master, b"7\n")
+        wait_for(b"Stopped source box (number, name or ID): ")
+        os.write(master, (a.name + "\n").encode())
+        rows = wait_for(b"History number or UUID (n/p page, f filter, q cancel): ")
+        row = re.search(rb"(?m)^[ \t]*([0-9]+) +[^\r\n]* " + identifier.encode() + rb' "', rows)
+        check(row is not None, "Known native history not selectable by row")
+        os.write(master, row[1] + b"\n")
+        destinations = wait_for(b"Stopped destination box (number, name or ID): ")
+        check(a.name.encode() not in destinations and b.name.encode() in destinations,
+              "Installed menu did not hide the source as a destination")
+        os.write(master, (b.name + "\n").encode())
+        if approval is not None:
+            marker, response = approval
+            review = wait_for(marker + b" [y/N]: ")
+            check(identifier.encode() in review and b.id.encode() in review,
+                  "Consent was requested before showing the selected history and destination")
+            os.write(master, response + b"\n")
+        wait_for(b"Select: ")
+        os.write(master, b"0\n")
+        check(process.wait(timeout=10) == 0 and b"Command exited with status" not in output,
+              "Installed copy menu command failed")
+        check(output.count(b"[y/N]") == int(approval is not None),
+              "Installed copy menu asked for an unexpected number of confirmations")
+        return bytes(output)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        os.close(master)
+
+
 def exercise(cfg, a, b, *, service=False, session_factory=None):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable CI only")
     for box in (a, b):
@@ -123,6 +183,11 @@ def exercise(cfg, a, b, *, service=False, session_factory=None):
     check(mode_probe.returncode == 0, "Synthetic inherited-mode fixture failed")
     ids = runpy.run_path(str(FIXTURE))
     first, second, child, other = (ids[key] for key in ("A", "B", "C", "D"))
+    if service:
+        seeded = as_box(cfg, a, [sys.executable, "-I", "-c",
+            "from pathlib import Path; (Path.home()/'.gemini/antigravity-cli/brain'/" + repr(second) +
+            ").mkdir(parents=True, mode=0o700)"])
+        check(seeded.returncode == 0, "Complete conversation brain fixture could not be seeded")
     expected = {first, second, child, other}
     before = snapshot(root)
     with tempfile.TemporaryDirectory(dir=SHARED.parent) as temp:
@@ -206,6 +271,26 @@ print('11111111-1111-4111-8111-111111111111 1 B 2026-01-01 10:00 idle probe')
                     check(direct(cfg, b) == {"initialized": True, "conversations": []},
                           "Initialized-empty native worker result incorrect")
                 check(snapshot(empty_root) == {}, "Empty native listing created AGY state")
+                if service:
+                    check(b"Copied IDs: " + second.encode() in copy_from_menu(a, b, second),
+                          "Complete conflict-free copy did not finish through the installed menu")
+                    copied = snapshot(empty_root)
+                    check(set(copied) == {"conversations/" + second + ".db"},
+                          "Installed menu wrote an unexpected file during conflict-free copy")
+                    declined = copy_from_menu(a, b, other, approval=(b"Copy with the listed omissions?", b"n"))
+                    check(b"brain:" + other.encode() in declined and b"Copy canceled." in declined
+                          and snapshot(empty_root) == copied,
+                          "Installed menu failed to disclose or safely decline missing dependencies")
+                    replaced = copy_from_menu(a, b, second, approval=(b"Overwrite?", b"y"))
+                    check(b"conversations/" + second.encode() + b".db" in replaced
+                          and b"Copied IDs: " + second.encode() in replaced
+                          and b"Private overwrite backup:" in replaced,
+                          "Installed menu did not disclose the collision or publish a backup receipt")
+                    check(snapshot(root) == before and execution.lifecycle(a) == execution.lifecycle(b) == "STOPPED",
+                          "Installed copy menu changed the source or started a box")
+                    print("PASS: real installed copy menu selected a native recent-history row, copied without "
+                          "a routine prompt, disclosed omitted dependencies and requested one informed overwrite",
+                          flush=True)
             finally:
                 shutil.rmtree(Path(b.home) / ".gemini")
             check(set(rows) == expected, "Native inventory does not include every history")

@@ -39,6 +39,20 @@ REASONS = ("BUS_LIMIT", "LOCKED", "DENIED", "TIMEOUT", "UNAVAILABLE", "NETWORK",
            "OBJECT_MISSING", "CRYPTO", "NO_DIAGNOSTIC", "UNINITIALIZED")
 
 
+SOURCE_ACTIONS = {
+    "SIGN_IN_REQUIRED": "Authorize the administrator's GitHub account using native gh login.",
+    "PROVIDER_UNAVAILABLE": "Check the administrator session, native gh provider and GitHub API reachability.",
+    "IDENTITY_MISMATCH": "Restore the previously authorized administrator GitHub account before refreshing.",
+    "AUTHOR_INVALID": "Correct the administrator's Git user.name and user.email.",
+}
+
+
+class SourceError(StateError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(SOURCE_ACTIONS[reason])
+
+
 class NativeCredentialError(StateError):
     def __init__(self, reason):
         self.reason = reason if reason in REASONS else "NATIVE_ERROR"
@@ -174,6 +188,13 @@ def quiet(args, env, *, data=None, timeout=30, who=None, allowed=(0,)):
     except OSError:
         raise NativeCredentialError("UNAVAILABLE") from None
     if result.returncode not in allowed:
+        if tuple(args[:2]) in ((GH, "api"), (GH, "auth")) and (
+            result.returncode == 4
+            or re.search(rb"(?im)^(?:HTTP/\S+ 401\b|gh: .*\(HTTP 401\)\s*$)", result.stdout[:LIMIT])
+            or re.search(rb"(?im)^(?:gh: .*\(HTTP 401\)\s*$|To get started with GitHub CLI, please run:\s+gh auth login\s*$)",
+                         result.stderr[:LIMIT])
+        ):
+            raise SourceError("SIGN_IN_REQUIRED")
         raise NativeCredentialError(credentials.native_failure(result.stderr, result.returncode))
     if len(result.stdout) > LIMIT:
         raise NativeCredentialError("INVALID")
@@ -252,17 +273,23 @@ def source(config, runner=quiet):
         login, number, expiry = api_identity(raw, headers=True)
         token = token_bytes(runner([GH, "auth", "token", "--hostname", HOST], env,
                                    who=who).rstrip(b"\r\n"))
-        # Use the operator's configured author identity if present; never
-        # import an entire Git configuration or change shared remotes.
-        def author(key, default):
-            raw = runner([GIT, "config", "--global", "--get", key], env, who=who, allowed=(0, 1))
-            return author_value(raw.decode("utf-8").rstrip("\n")) if raw else default
+    except SourceError:
+        raise
+    except (StateError, UnicodeError):
+        raise SourceError("PROVIDER_UNAVAILABLE") from None
+
+    # Use only the operator's configured author identity.
+    def author(key, default):
+        raw = runner([GIT, "config", "--global", "--get", key], env, who=who, allowed=(0, 1))
+        return author_value(raw.decode("utf-8").rstrip("\n")) if raw else default
+
+    try:
         account = Account(login, author("user.name", login),
                           author("user.email", f"{number}+{login}@users.noreply.github.com"))
         if any(token in value.encode("utf-8") for value in (account.login, account.name, account.email)):
             raise StateError("Invalid credential metadata")
     except (StateError, UnicodeError):
-        raise StateError("Administrator GitHub credential or Git author unavailable; verify the existing administrator gh login") from None
+        raise SourceError("AUTHOR_INVALID") from None
     return account, token, token_kind(token), expiry
 
 
@@ -488,11 +515,14 @@ def publish_hosts(target, login):
 
 def configure_git(account, env, token, runner=quiet):
     runner([GH, "auth", "setup-git", "--hostname", HOST], env)
-    for key, value in (("user.name", account.name), ("user.email", account.email),
-                       ("url.https://github.com/.insteadOf", "git@github.com:")):
+    for key, value in (("user.name", account.name), ("user.email", account.email)):
         runner([GIT, "config", "--global", "--replace-all", key, value], env)
-    runner([GIT, "config", "--global", "--add", "url.https://github.com/.insteadOf",
-            "ssh://git@github.com/"], env)
+    key = "url.https://github.com/.insteadOf"
+    values = runner([GIT, "config", "--global", "--null", "--get-all", key],
+                    env, allowed=(0, 1)).split(b"\0")
+    for alias in ("git@github.com:", "ssh://git@github.com/"):
+        if alias.encode("ascii") not in values:
+            runner([GIT, "config", "--global", "--add", key, alias], env)
     # Test the actual native Git credential helper, not just its settings.
     raw = runner([GIT, "credential", "fill"], env,
                  data=b"protocol=https\nhost=github.com\n\n")
@@ -621,10 +651,9 @@ def provision_locked(box, config):
     from . import execution
     previous = record(box.id)
     previous_login = previous.login if previous else ""
-    save(box.id, previous_login, "INCOMPLETE")
     account, token, kind, expiry = source(config)
     if previous_login and previous_login.casefold() != account.login.casefold():
-        raise StateError("Administrator GitHub account changed; refusing to replace the authorized identity")
+        raise SourceError("IDENTITY_MISMATCH")
     save(box.id, account.login, "INCOMPLETE")
     print("GitHub source format: " + kind + "; provider expiration: " +
           (expiry if expiry else "not reported") +

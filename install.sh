@@ -303,7 +303,7 @@ def read_wireguard():
     after = before.copy()
     after[3] &= ~(termios.ECHO | termios.ECHONL)
     buf = bytearray()
-    overflow = False
+    overflow = None
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, after)
         print("Paste now (input is hidden). End with a line containing END; CANCEL or Ctrl-C cancels.", flush=True)
@@ -313,12 +313,15 @@ def read_wireguard():
                 raise Refused("WireGuard import canceled; no configuration changed")
             if line.strip() == b"END":
                 if overflow:
-                    raise Refused("WireGuard configuration exceeds the 64 KiB limit")
+                    raise Refused(overflow)
                 if not buf:
                     raise Refused("Empty WireGuard configuration")
                 return bytes(buf)
-            if not overflow and len(buf) + len(line) > WG_LIMIT:
-                overflow = True
+            # Linux canonical input can discard bytes after 4,095
+            # characters. A line at the ceiling cannot be trusted as exact.
+            if not overflow and (len(line) >= 4096 or len(buf) + len(line) > WG_LIMIT):
+                overflow = ("WireGuard paste contains a line at or beyond the terminal limit"
+                            if len(line) >= 4096 else "WireGuard configuration exceeds the 64 KiB limit")
                 buf[:] = b"\0" * len(buf)
                 buf.clear()
                 # Do not restore echo while a large paste can still be in flight.
@@ -432,8 +435,7 @@ def finish_setup():
     if guard and guard[1] != "OK" and state["initialized"]:
         root_cli("init", "--operator", user.pw_name)
         state = setup_state(check=True)
-    source = next((row for row in state["checks"] if row[0] == "GITHUB_SOURCE"), None)
-    if source and source[1] != "OK":
+    if state.get("github_source") == "SIGN_IN_REQUIRED":
         print("GitHub needs native authorization in your administrator session.")
         if confirm("Open gh's native browser login now?"):
             # Never collect the native prompt, token or OAuth/device code.

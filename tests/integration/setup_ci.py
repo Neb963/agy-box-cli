@@ -284,6 +284,11 @@ def main(bundle, previous=None):
               user, expected=3, hidden=(b"synthetic-private-excess",),
               required=(b"exceeds the 64 KiB limit",))
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Oversize import initialized identities")
+        long_line = b"# " + b"synthetic-private-excess" * 250 + b"\n"
+        drive(bundle, ["install"], [*setup_prompts, (b"Paste now", long_line + b"END\n")],
+              user, expected=3, hidden=(b"synthetic-private-excess",),
+              required=(b"line at or beyond the terminal limit",))
+        check(not Path("/etc/agy-box-cli/config.toml").exists(), "Truncated paste initialized identities")
         wireguard, private = setup_wg()
         drive(bundle, ["install"], [*setup_prompts, (b"Paste now", wireguard+b"END\n"),
                                   (b"Approve this exact executable", b"n\n")],

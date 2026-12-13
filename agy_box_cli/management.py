@@ -5,6 +5,7 @@ import grp
 import os
 import pwd
 import secrets
+import subprocess
 
 from . import audit
 from .authorization import SUDO_DIR, SUDO_NAME, install_authorization, sudoers_rule
@@ -390,8 +391,6 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         changes = {key: value for key, value in
                    (("name", name), ("color", color), ("relay", relay), ("workdir", workdir))
                    if value is not None}
-        if not changes:
-            return box
         if relay is not None:
             changes.update(relay_hostname="", relay_endpoint="")
         updated = replace(box, **changes)
@@ -409,12 +408,21 @@ def configure(reference, *, name=None, color=None, relay=None, workdir=None, con
         if updated != box:
             _write(BOX_DIR, box_id + ".toml", updated)
         from .desktop import publish
-        publish(config, updated)
-        if relay is not None and updated.relay_endpoint:
+        try:
+            publish(config, updated)
+        except (StateError, NativeError, OSError, subprocess.TimeoutExpired) as error:
+            raise StateError(f"Configuration saved. Desktop update pending for {box_id}. "
+                             f"Resolve the desktop error and repeat config {box_id}.") from error
+        if changed_relay and updated.relay_endpoint:
             from .execution import activate_locked, units, verify_processes
             owned = units(updated)
             verify_processes(updated, owned)
-            activate_locked(updated, owned)
+            verdict = activate_locked(updated, owned)
+            if verdict is not None:
+                print(f"Saved relay {updated.relay}. Network {verdict.state} ({verdict.detail}).",
+                      flush=True)
+                if verdict.state != "ONLINE":
+                    print(f"External traffic is blocked. Run doctor {box_id} and retry open.", flush=True)
         return updated
 
 
@@ -446,19 +454,29 @@ def _identity_status(box, config):
     return "OK"
 
 
+def inventory():
+    """Canonical active, creating and retiring records under the caller's lock."""
+    from . import lifecycle as retirement
+    records, pending = _all_records()
+    return records, pending, retirement.records()
+
+
+def inventory_boxes(records, creating, retired):
+    return {**creating, **records,
+            **{box_id: entry.box for box_id, entry in retired.items() if entry.phase != "done"}}
+
+
 def list_boxes(*, network=False, selection=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
-        records, pending = _all_records()
-        from . import lifecycle as retirement
+        records, pending, retired = inventory()
+        from .execution import lifecycle
         from .github import status as github_status
-        retiring = {key: entry for key, entry in retirement.records().items() if entry.phase != "done"}
         result = []
-        for box_id in sorted(records.keys() | pending.keys() | retiring.keys()):
-            box = records.get(box_id) or pending.get(box_id)
-            if box_id in retiring:
-                box = retiring[box_id].box
+        boxes = inventory_boxes(records, pending, retired)
+        for box_id, box in sorted(boxes.items()):
+            if box_id in retired and retired[box_id].phase != "done":
                 provisioning = "DELETE_PENDING"
             elif box_id in pending:
                 provisioning = ("GITHUB_INCOMPLETE" if box_id in records
@@ -472,7 +490,8 @@ def list_boxes(*, network=False, selection=False):
             if selection:
                 result.append(dict(id=box.id, name=box.name, color=box.color, relay=box.relay,
                                    provisioning=provisioning, creation_pending=box_id in pending,
-                                   runtime=_network_status(box)[0]))
+                                   runtime=("ERROR" if provisioning == "DELETE_PENDING" else lifecycle(box)
+                                            if isinstance(box, Box) else "STOPPED")))
             elif network:
                 observed = _network_status(box)
                 if provisioning in ("DELETE_PENDING", "IDENTITY_ERROR", "WORKSPACE_ERROR"):
@@ -487,14 +506,11 @@ def diagnose(reference=None, *, extra=False):
     _root()
     with mutation_lock():
         config = ensure_initialized()
-        records, pending = _all_records()
-        from . import lifecycle as retirement
+        records, pending, retired = inventory()
         from . import activation, credentials, execution, agy_binary
         from .github import status as github_status
         from .diagnostics import box_checks
-        retired = retirement.records()
-        ids = (sorted(records.keys() | pending.keys() |
-                      {key for key, entry in retired.items() if entry.phase != "done"})
+        ids = (sorted(inventory_boxes(records, pending, retired))
                if reference is None else [reference if reference in retired else _resolve(reference, records, pending)])
         fresh = {}
         problems = {}

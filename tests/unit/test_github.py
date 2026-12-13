@@ -15,6 +15,42 @@ class GitHubTests(unittest.TestCase):
                                       "synthetic@example.invalid")
         self.token = hashlib.sha256(b"P10 unit synthetic value").hexdigest().encode()
 
+    def test_refresh_preserves_git_aliases(self):
+        key = "url.https://github.com/.insteadOf"
+        with tempfile.TemporaryDirectory() as home:
+            env = github.clean_env({"HOME": home})
+            github.quiet([github.GIT, "config", "--global", "--add", key, "work-alias:"], env)
+
+            def run(args, environment, **kwargs):
+                if args[0] == github.GH:
+                    return b""
+                if args[1:3] == ["credential", "fill"]:
+                    return b"password=" + self.token + b"\n"
+                return github.quiet(args, environment, **kwargs)
+
+            for _ in range(2):
+                github.configure_git(self.account, env, self.token, run)
+            self.assertEqual(github.quiet([github.GIT, "config", "--global", "--get-all", key], env),
+                             b"work-alias:\ngit@github.com:\nssh://git@github.com/\n")
+
+    def test_refresh_source_failure_preserves_provisioning_record(self):
+        box = config.Box("0123456789abcdef", "test", "#abcdef", "se-got-wg-001",
+                         "/srv/projects", 1001, 1002, 100000, 100000)
+        prior = github.Record(box.id, self.account.login, "PROVISIONED")
+        for outcome in (github.SourceError("PROVIDER_UNAVAILABLE"),
+                        (github.Account("another", "Other", "other@example.invalid"), self.token, "test", None)):
+            with patch.object(github, "record", return_value=prior), \
+                 patch.object(github, "save") as save, patch.object(github, "source") as source, \
+                 patch.object(execution, "github_locked") as launch:
+                if isinstance(outcome, Exception):
+                    source.side_effect = outcome
+                else:
+                    source.return_value = outcome
+                with self.assertRaises(github.SourceError):
+                    github.provision_locked(box, object())
+                save.assert_not_called()
+                launch.assert_not_called()
+
     def test_private_input_and_redaction(self):
         self.assertEqual(github.read_payload(github.payload(self.account, self.token)),
                          (self.account, self.token))

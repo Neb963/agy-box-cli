@@ -291,7 +291,7 @@ def diagnose(box, *, probe=True):
     """Check only an already enabled path; never enable a disabled one."""
     record = _runtime(box.id)
     if record is None:
-        return observation(box)
+        return None
     if record.endpoint != box.relay_endpoint:
         _block(record)
         raise StateError("Runtime relay differs from canonical assignment")
@@ -299,13 +299,13 @@ def diagnose(box, *, probe=True):
         owner = gateway.verify_enforcement(load_tunnel())
         gate.verify(record)
         if not record.ready or record.gate_mode != "online":
-            return observation(box)
+            return None
         failure = _failed_layer(record, owner)
         if failure is not None:
             _block(record)
             return _save(box, "OFFLINE", failure)
         if not probe:
-            return observation(box)
+            return None
         try:
             from .execution import diagnostic_probe_locked
             result = diagnostic_probe_locked(box, record)

@@ -32,6 +32,7 @@ COOKIE = "agy_ci"
 CLI = "/usr/bin/agy-box-cli"
 INPUT = "/usr/local/bin/agy-ci-fake-input"
 BIND_PROBE = "/usr/local/bin/agy-ci-wayland-bind-probe"
+CAPTURE_PROBE = "/usr/local/bin/agy-ci-wayland-capture-probe"
 
 
 def check(ok, message):
@@ -272,15 +273,13 @@ def start_kwin(user, root, who, *, wrapped=True):
 def setup_input(root):
     # System desktop metadata authorizes precisely this disposable operator
     # executable, not the box UID, not Waypipe and not ordinary clients.
-    source = Path(__file__).with_name("desktop_input.c")
+    sources = Path(__file__).parent
     cflags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wayland-client"], text=True).split()
-    subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-o", INPUT, str(source), *cflags],
-                   check=True, timeout=30)
-    os.chmod(INPUT, 0o755)
-    subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-o", BIND_PROBE,
-                    str(source.with_name("desktop_bind.c")), *cflags],
-                   check=True, timeout=30)
-    os.chmod(BIND_PROBE, 0o755)
+    for executable, source in ((INPUT, "desktop_input.c"), (BIND_PROBE, "desktop_bind.c"),
+                               (CAPTURE_PROBE, "desktop_capture.c")):
+        subprocess.run(["gcc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", executable,
+                        str(sources / source), *cflags], check=True, timeout=30)
+        os.chmod(executable, 0o755)
     entry = Path("/usr/share/applications/agy-ci-fake-input.desktop")
     entry.write_text("[Desktop Entry]\nType=Application\nName=AGY CI input\nExec=" + INPUT +
                      "\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n")
@@ -434,7 +433,7 @@ timer.start(40)
 application.exec()
 """
     session.run(f"""
-import os, re, select, subprocess, sys, tempfile
+import os, select, subprocess, sys, tempfile
 from pathlib import Path
 from agy_box_cli import display
 names = display.verify_local()
@@ -452,22 +451,12 @@ if 'weston_capture_v1' in names:
         try:
             assert select.select([client.stdout], [], [], 8)[0] and client.stdout.readline().strip() == b'EXPOSED', (
                 'Native nested capture-control surface was not exposed')
-            env = dict(os.environ, XDG_PICTURES_DIR=directory, WAYLAND_DEBUG='client')
-            try:
-                result = subprocess.run(['/usr/bin/weston-screenshooter'], cwd=directory,
-                                        env=env, capture_output=True, timeout=10)
-            except subprocess.TimeoutExpired as error:
-                trace = error.stderr or b''
-                events = re.findall(rb'weston_capture_source_v1[@#][0-9]+[.]([a-z_]+)[(]', trace)
-                known = {{b'format', b'formats_done', b'size', b'capture', b'failed', b'complete', b'retry'}}
-                stages = {{event.decode() for event in events if event in known}}
-                if re.search(rb'weston_capture_v1[@#][0-9]+[.]create[(]', trace):
-                    stages.add('create')
-                raise AssertionError('Native screenshooter timed out at capture stages ' + str(sorted(stages))) from None
+            result = subprocess.run([{CAPTURE_PROBE!r}], cwd=directory, capture_output=True, timeout=10)
         finally:
             client.terminate()
             client.communicate(timeout=5)
-        assert b'unauthorized' in result.stderr.lower(), 'Native capture authorization not denied'
+        assert result.returncode == 0 and result.stdout.strip() == b'DENIED BUFFER_UNCHANGED', (
+            'Native capture denial and unchanged buffer not verified: ' + result.stderr.decode(errors='replace'))
         assert not list(Path(directory).iterdir()), 'Unauthorized screenshot was written'
 """)
     print("PASS: actual nested Wayland registry and native privileged bind/capture refusal", flush=True)

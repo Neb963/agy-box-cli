@@ -107,21 +107,26 @@ ssh_guest() {
 }
 
 guest_suite() {
-  local limit=$1 unit=$2 script args
+  local limit=$1 unit=$2 script log args
   shift 2
   script=/run/$unit.sh
+  log=/run/$unit.log
   printf -v args ' %q' "$@"
   # Transport the test script over SSH, then execute it independently.
   # Stock policy can refuse D-Bus descriptor passing from sshd_session_t.
   ssh_guest 30 "sudo -n /usr/bin/bash -c 'umask 077; cat > \"\$1\"' -- '$script'"
   ssh_guest "$limit" "
-    rc=0
+    sudo -n /usr/bin/install -m 0600 /dev/null '$log' || exit 1
     sudo -n /usr/bin/systemd-run --quiet --wait --collect --unit='$unit' \
-      --property=StandardInput=null --property=StandardOutput=journal \
-      --property=StandardError=journal --property=LogRateLimitIntervalSec=0 \
-      /usr/bin/bash '$script'$args || rc=\$?
-    sudo -n /usr/bin/journalctl --sync || exit 1
-    sudo -n /usr/bin/journalctl --boot --no-pager --output=cat --unit='$unit' || exit 1
+      --property=StandardInput=null --property=StandardOutput=append:'$log' \
+      --property=StandardError=inherit --property=RuntimeMaxSec=$((limit - 10)) \
+      /usr/bin/bash '$script'$args &
+    runner=\$!
+    sudo -n /usr/bin/tail --pid=\"\$runner\" -n +1 --follow=name '$log' &
+    reader=\$!
+    rc=0
+    wait \"\$runner\" || rc=\$?
+    wait \"\$reader\" || exit 1
     exit \"\$rc\""
 }
 

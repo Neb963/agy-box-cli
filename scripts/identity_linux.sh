@@ -18,10 +18,11 @@ for directory in /usr/local /usr/local/bin; do
     sudo chmod 0755 "$directory"
   fi
 done
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends acl sudo passwd nftables python3-venv python3-pip
+source scripts/runner_apt.sh
+"${runner_apt[@]}" -o APT::Update::Error-Mode=any update
+"${runner_apt[@]}" install -y --no-install-recommends acl sudo passwd nftables python3-venv python3-pip
 if ! command -v npm >/dev/null || ! command -v node >/dev/null; then
-  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends nodejs npm
+  "${runner_apt[@]}" install -y --no-install-recommends nodejs npm
 fi
 # GitHub's Ubuntu 24.04 image has shipped /etc/sudoers.d/runner with
 # non-0440 mode (run 15). Tighten only this known regular root-owned

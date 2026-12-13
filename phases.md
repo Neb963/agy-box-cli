@@ -549,6 +549,8 @@ With the native parent seat connected, KWin and Konsole passed and Weston expose
 
 The Pixman run requested a frame callback and received none. The separate software OpenGL comparison also received none. Both paths exposed their test surfaces. Use the same animated client directly against the verified native direct and wrapped KWin listeners to locate the stall before changing the deployed renderer. [Renderer comparison](https://github.com/Neb963/agy-box-cli/actions/runs/49153129272/job/151204952466)
 
+The hosted Linux identity fixture twice encountered HTTP 403 from the incidental Microsoft apt feed before testing began. Scope CI prerequisite updates and installs to the selected runner's Ubuntu sources. Keep strict failure handling for those sources, all installed checks, and the Fedora image verification and qualification gates. [First failure](https://github.com/Neb963/agy-box-cli/actions/runs/49138566707/job/151158027249) · [Second failure](https://github.com/Neb963/agy-box-cli/actions/runs/49154675898/job/151209416223)
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

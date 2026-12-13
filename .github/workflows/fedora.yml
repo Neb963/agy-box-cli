@@ -179,8 +179,9 @@ jobs:
           sha256sum -c agy-box-cli.rpm.sha256
       - name: Install disposable guest harness tools
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl gnupg curl openssh-client
+          source scripts/runner_apt.sh
+          "${runner_apt[@]}" -o APT::Update::Error-Mode=any update
+          "${runner_apt[@]}" install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl gnupg curl openssh-client
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/agy-fedora-image

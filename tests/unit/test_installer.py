@@ -53,6 +53,17 @@ class InstallerTests(unittest.TestCase):
             self.assertFalse(self.module["verify_package"]())
             self.assertEqual(self.globals["command"].call_count, 1)
 
+    def test_doctor_refuses_readiness_when_legacy_package_has_maintenance_marker(self):
+        state = {"initialized": True, "workspace": None, "checks": [], "boxes": [], "ready": True}
+        for returncode, status in ((0, 0), (3, 3)):
+            test = unittest.mock.Mock(return_value=subprocess.CompletedProcess([], returncode))
+            with self.subTest(returncode=returncode), patch.dict(
+                    self.globals, preflight=unittest.mock.Mock(), verify_package=lambda: True,
+                    package=lambda: "synthetic", setup_state=lambda check: state, command=test):
+                self.assertEqual(self.module["doctor"](), status)
+                test.assert_called_once()
+                self.assertEqual(test.call_args.kwargs["allowed"], (0, 3))
+
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40
         release = "6." + source + ".fc43"

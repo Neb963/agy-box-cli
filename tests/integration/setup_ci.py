@@ -464,6 +464,18 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
               "Installer upgrade baseline architecture differs")
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
+        # A failed DNF may leave the old RPM installed and the marker intact.
+        # Verify the bundled doctor checks that state across the old schema.
+        marker = Path("/var/lib/agy-box-cli/package-maintenance")
+        record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
+        with marker.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(("6." + record["source_commit"] + ".fc43 " + record["rpm_sha256"] + "\n").encode("ascii"))
+        try:
+            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private,),
+                  required=(b"Package maintenance: PENDING", b"NOT READY"))
+        finally:
+            marker.unlink()
         observer = upgrade_observer(old_id)
         try:
             drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),

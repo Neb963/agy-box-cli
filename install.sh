@@ -306,6 +306,26 @@ def setup_state(check=False):
         raise Refused("Installation state unavailable; inspect the native package and recovery state") from None
 
 
+def maintenance_pending(state):
+    if "package_maintenance" in state:
+        return state["package_maintenance"] is not None
+    # Historical RPMs share the lock but cannot report the marker after a
+    # failed native replacement leaves their installed implementation intact.
+    probe = '''
+from agy_box_cli.config import STATE_DIR
+from agy_box_cli.state import open_trusted_directory, read_private_file
+with open_trusted_directory(STATE_DIR) as directory:
+    try:
+        read_private_file(directory, "package-maintenance", 160)
+    except FileNotFoundError:
+        raise SystemExit(0) from None
+raise SystemExit(3)
+'''
+    result = command([SUDO, "--", "/usr/bin/python3", "-I", "-c", probe], capture=True,
+                     allowed=(0, 3), timeout=15, operation="saved package maintenance verification")
+    return result.returncode == 3
+
+
 def credential_library():
     # Check the native x86-64 package, not an installed i686 alternative.
     # RPM enforces the versioned capability in the actual package
@@ -348,9 +368,12 @@ def doctor():
     ok = verify_package()
     try:
         state = setup_state(check=True)
+        maintenance = maintenance_pending(state)
     except Refused:
         print("Installation: INCOMPLETE or older package. Use Update with the approved bundle.")
         return 3
+    if maintenance:
+        print("Package maintenance: PENDING. Repeat Install or Update with the same qualified bundle.")
     print("Initialization: " + ("READY" if state["initialized"] else "INCOMPLETE"))
     if state["workspace"]:
         print("Workspace: " + state["workspace"])
@@ -364,7 +387,7 @@ def doctor():
     if pending:
         for row in pending:
             print("Incomplete box: " + row["name"] + " (use Resume create or Refresh GitHub)")
-    ready = bool(ok and state["ready"] and not pending)
+    ready = bool(ok and state["ready"] and not pending and not maintenance)
     print("Installation: " + ("READY for box creation" if ready else "NOT READY"))
     return 0 if ready else 3
 

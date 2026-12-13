@@ -312,7 +312,9 @@ def verify_usable(config):
         version = parse_version(completed.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise StateError("Cannot run approved AGY in the unprivileged version check") from None
-    if completed.returncode or version is None:
+    if completed.returncode:
+        raise StateError(f"Approved AGY version worker refused (exit {completed.returncode})")
+    if version is None:
         raise StateError("Approved AGY did not report a supported version")
     return version
 
@@ -330,17 +332,23 @@ def update(action, expected=None, *, compatible=False):
             raise StateError("Rollback requires --compatible-state after verifying or restoring compatible data")
     with mutation_lock():
         config = management.ensure_initialized()
-        _quiescent(config)
         with open_trusted_directory(BIN_DIR, private=False) as directory, \
                 open_trusted_directory(STATE_DIR) as state:
             intent = pending()
             if action == "resume":
                 if intent is None:
                     raise StateError("No interrupted AGY update to resume")
+                _quiescent(config)
                 _finish(directory, state, intent)
                 return intent.candidate
             require_clear()
             previous = _hash(directory, BINARY, 0o755)
+            if action == "promote" and previous == expected:
+                # Legacy installations may have pending boxes and no approved
+                # receipt. Record approval only for the already installed bytes.
+                atomic_write(state, APPROVED, expected.encode("ascii"))
+                return expected
+            _quiescent(config)
             backup = _hash(state, BACKUP, 0o600)
             if action == "rollback" and (not previous or backup != expected):
                 raise StateError("Protected rollback binary does not match approved SHA-256")

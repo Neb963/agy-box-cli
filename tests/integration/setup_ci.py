@@ -122,7 +122,10 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                           b"Invalid qualified RPM source", b"Package appeared before install",
                           b"sudo: a terminal is required", b"sudo: a password is required",
                           b"sudo: ", b"Failed to resolve", b"Error:", b"Installation incomplete",
-                          b"Setup incomplete", b"Resolver SELinux policy: ERROR",
+                          b"Setup incomplete", b"Resolver SELinux policy: ERROR", b"AGY_BINARY: ERROR",
+                          b"PACKAGE_MAINTENANCE: ERROR", b"HOST_GUARD: ERROR", b"BOX_STATE: ERROR",
+                          b"INVENTORY: ERROR", b"BROWSER: ERROR", b"INITIALIZATION: ERROR",
+                          b"WORKSPACE: ERROR", b"WIREGUARD: ERROR", b"Package/dependency verification: ERROR",
                           b"Cannot authenticate qualification through GitHub",
                           b"GitHub did not confirm the pinned full qualification",
                           b"GitHub qualification does not authenticate these exact distribution bytes",
@@ -144,6 +147,29 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                        b"Management directory must have mode 0700", b"Untrusted management directory",
                        b"PermissionError", b"ModuleNotFoundError", b"AttributeError", b"ImportError")
                       if x in probe.stderr], flush=True)
+            if b"AGY_BINARY: ERROR" in output or b"manager agy-binary" in output:
+                from agy_box_cli import agy_binary, management
+                from agy_box_cli.state import StateError
+                run = subprocess.run
+
+                def version_status(argv, *args, **kwargs):
+                    if argv[0] == "/usr/bin/systemd-run":
+                        argv = (*argv[:1], "--unit=agy-ci-version-probe", *argv[1:])
+                    result = run(argv, *args, **kwargs)
+                    if argv[0] == "/usr/bin/systemd-run":
+                        print("Independent native version worker status:", result.returncode, flush=True)
+                    return result
+
+                try:
+                    with patch.object(agy_binary.subprocess, "run", version_status):
+                        version = agy_binary.verify_usable(management.load_config())
+                    print("Independent native version check:", bool(version), flush=True)
+                except StateError as error:
+                    print("Independent native version check:", str(error), flush=True)
+                journal = run(["/usr/bin/journalctl", "--no-pager", "-u", "agy-ci-version-probe",
+                               "--output=cat", "-n", "15"], capture_output=True, timeout=10).stdout
+                print("Independent native version unit statuses:", re.findall(rb"status=[0-9]+/[A-Z]+", journal),
+                      flush=True)
         check(sent == len(prompts), f"Installer {action} missed prompt {sent}/{len(prompts)} (exit={result})")
         check(result == expected, f"Installer {action} returned {result}, expected {expected}")
         check(not any(item in output for item in hidden), "Private input appeared in installer transcript")

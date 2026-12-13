@@ -391,7 +391,7 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 
 | Order | Finding | Correction and required evidence | State |
 |---|---|---|---|
-| 1 | UX-01 | Resolve an exact name and row collision explicitly. Exercise ASCII and Unicode decimal names in every picker. | Pending |
+| 1 | UX-01 | Resolve an exact name and row collision explicitly. Exercise ASCII and Unicode decimal names in every picker. | Implemented; local F 115 passed. Installed/remote verification pending. |
 | 1 | NET-01 | Resume verified owned teardown after the gate disappears. Inject each cleanup interruption; twice retry public Stop, retain the peer and refuse foreign resources. | Pending |
 | 1 | LIF-02 | Block admission and egress, stop workloads before private provider and bus, then remove remaining resources. Exercise native termination-time persistence, failures, detached work, reap and retry. | Pending |
 | 2 | AUTH-02 | Guard ordinary authenticated AGY execution with per-box native initialization/unlock. Exercise locked/uninitialized/unlocked/dead, cancellation, parallel tabs, Stop/reopen and reboot against an encrypted synthetic fixture; test real still-valid sessions separately. | Pending |
@@ -424,11 +424,11 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | 6 | GIT-04 | Distinguish fixed provider, sign-in, identity and author failures. Only offer login for an applicable result; assert no secret output. | Pending |
 | 6 | GIT-02 | Reconcile the retain/purge credential contract before changing archived data. Exercise public retain, purge and later purge-by-ID with surviving control and zero revocation. | Retention decision pending |
 | 7 | OPS-06 | Provide actionable bounded busy outcome and measure delayed operation against unrelated Stop, same-box access and package exclusion. Narrow scope only with verified ownership and intent. | Pending |
-| 7 | UX-02 | Recover from selector timeout, denial and malformed JSON without dispatch; retry successfully in a PTY. | Pending |
+| 7 | UX-02 | Recover from selector timeout, denial and malformed JSON without dispatch; retry successfully in a PTY. | Implemented; local F 115 passed. Installed/remote verification pending. |
 | 7 | UX-03 | Display existing DNS, preserve blank and offer explicit stopped-network reset; test fresh, retained, change and refusal. | Pending |
 | 7 | UX-05 | Align name/ID and stable JSON documentation, diagnostics semantics and installed examples, including missing shortcut and Unicode. | Pending |
-| 7 | UX-06 | Round-trip ordinary, Unicode, spaced and leading-hyphen names through menu and parser. | Pending |
-| 7 | UX-07 | Show fresh/retained prompt defaults and retry invalid choice. Test y/yes/n/no, blank, zero, EOF and interrupt. | Pending |
+| 7 | UX-06 | Round-trip ordinary, Unicode, spaced and leading-hyphen names through menu and parser. | Implemented; local F 115 passed. Installed/remote verification pending. |
+| 7 | UX-07 | Show fresh/retained prompt defaults and retry invalid choice. Test y/yes/n/no, blank, zero, EOF and interrupt. | Implemented; local F 115 passed. Installed/remote verification pending. |
 | 8 | QA-02 | Capture loss-checked, attributed enforcing evidence for setup, failure, success and reboot. Relevant seeded denials require disposition and unrelated denials are kept distinct. | Pending |
 | 8 | INV-01 | Run two ordinary installed Creates and same-ID resume. Compare first failure stage across relay, publication, provider and protected intent without collecting private data. | Unresolved hypothesis |
 

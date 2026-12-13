@@ -263,7 +263,8 @@ def main(bundle, previous=None):
         drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))
         # Cancel safely after the actual native dependency transaction.
         secret = b"synthetic-canceled-private-input"
-        drive(bundle, [], [(b"Choose:", b"1\n"), *install_prompt, *setup_prompts,
+        drive(bundle, [], [(b"Choose [1]:", b"typo\n"), (b"Unknown action.", b"1\n"),
+                           *install_prompt, *setup_prompts,
                            (b"Paste now", secret+b"\nCANCEL\n")], user, expected=3,
               hidden=(secret,), required=(b"import canceled",))
         check(not Path("/etc/agy-box-cli/config.toml").exists(), "Canceled import initialized identities")

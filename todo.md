@@ -4,7 +4,7 @@
 
 **Active phase:** P17 — Reconciled audit corrections, exact qualification and operator acceptance. Preserve the existing box and all data. The release-5 qualification below is historical evidence.
 
-- [ ] Prevent wrong-target selection and fix owned Stop recovery and shutdown ordering.
+- [ ] Wrong-target selection and prompt corrections implemented, 115 local fast checks passed. Owned Stop recovery and ordering pending.
 - [ ] Add native AGY readiness, honest status, and explicit clipboard capability and failure feedback.
 - [ ] Isolate inspection; correct repeated handoffs and add scoped copy review, recent selection, recovery receipt and bounded selection cost.
 - [ ] Fix workspace, account ownership, package maintenance and release provenance; preserve exact upgrade inputs.
@@ -20,4 +20,4 @@
 
 **Qualified release-5 acceptance candidate:** source `824693e6deddc1ff58cc3ba8d0ea64f1947c193f`, [full 47544879581](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581) SUCCESS (11/11 mandatory jobs plus same-bytes publication; all four ordinary F/L/U passed). [Download acceptance-only bundle 15944165440](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581/artifacts/15944165440), expires 2027-03-05. RPM SHA-256 `756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467`; installer SHA-256 `4be532769c671ef416ce5e6bb06efa21a7201dfa4d376cfb70ccd5f0c3f48d1d`; artifact ZIP SHA-256 `89ae1ecf60c70ae72b475b7cb14e74b4d494d808da1680dc70cd3a9125dcb053`. Detailed actual evidence and job links in phases.md. The final desktop independently passed 256 native metadata observations, 512 exact native secret reads, real panel transfers, actual reserved-UID reap, and reboot credential/cookie persistence. No original intermittent abort or residual-process failure recurred after the corrections; exact earlier causes remain unclassified. No owner-approved release yet.
 
-**Next action:** Implement the first corrective increment, run fast checks, push to main, and monitor exact-SHA Actions. Investigate workstation-only symptoms on supported disposable fixtures when available.
+**Next action:** Monitor the selector/installer increment, then implement owned Stop recovery and application-before-provider ordering.

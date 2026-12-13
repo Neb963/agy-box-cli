@@ -22,10 +22,24 @@ def box_rows():
     command = ["/usr/bin/agy-box-cli", "list", "--json"]
     if os.geteuid() != 0:
         command = ["/usr/bin/sudo", "--", *command]
-    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=60, check=False)
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        raise StateError("Box selection timed out. Retry the action after the current operation finishes.") from None
     if result.returncode:
-        raise StateError("Cannot list boxes; run installation doctor")
-    return json.loads(result.stdout)
+        raise StateError("Box selection failed. Check the command or sudo message above and retry.")
+    try:
+        rows = json.loads(result.stdout)
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or type(row.get("name")) is not str
+            or type(row.get("id")) is not str or validate_box_id(row["id"]) != row["id"]
+            or type(row.get("color")) is not str or type(row.get("relay")) is not str
+            for row in rows
+        ):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise StateError("Invalid box selection data. Check the installed manager and retry.") from None
+    return rows
 
 
 def local_rows():
@@ -64,17 +78,35 @@ def pick_box(read=input, *, local=False, pending=False, optional=False, label="B
     if not rows and not optional:
         raise StateError("No matching boxes; use Create or Refresh GitHub as appropriate")
     for index, row in enumerate(rows, 1):
-        print(f" {index:2}  {row['name']}  {row.get('provisioning', '')}")
-    value = _ask(label + " (number or name" + (", blank: all" if optional else "") + ")",
+        print(f" {index:2}  {row['name']}  {row.get('runtime', '')}  {row.get('provisioning', '')}")
+    value = _ask(label + " (number, name or ID" + (", blank: all" if optional else "") + ")",
                  optional=optional, read=read)
     if not value and optional:
         return None
-    if value.isdecimal() and 1 <= int(value) <= len(rows):
-        return rows[int(value)-1]["id"]
-    matches = [row["id"] for row in rows if row["id"] == value or row["name"].casefold() == value.casefold()]
+    # A bare number can also be the literal name of a different box.
+    # The explicit forms preserve both interpretations without guessing.
+    if value.startswith("name:"):
+        matches = [row for row in rows if row["name"].casefold() == value[5:].casefold()]
+    else:
+        index = value.removeprefix("#")
+        explicit_row = value.startswith("#") and index.isdecimal()
+        matches = [] if explicit_row else [
+            row for row in rows if row["id"] == value or row["name"].casefold() == value.casefold()
+        ]
+        if index.isdecimal() and len(index) <= 64 and 1 <= int(index) <= len(rows):
+            selected = rows[int(index) - 1]
+            if selected not in matches:
+                matches.append(selected)
+    if len(matches) > 1:
+        targets = ", ".join(f"{row['name']} [{row['id'][:8]}]" for row in matches)
+        raise ValueError(f"Ambiguous selection ({targets}). Retry with #row, name:NAME or the full ID.")
     if len(matches) != 1:
         raise ValueError("Select an existing box; no changes made")
-    return matches[0]
+    return matches[0]["id"]
+
+
+def _option(flag, value):
+    return [flag + "=" + value] if value.startswith("-") else [flag, value]
 
 
 def pick_relay(read=input, *, optional=False, current=None, rows=None):
@@ -123,28 +155,31 @@ def arguments(choice, read=input):
         return _ask(label, optional=optional, read=read)
 
     def yes(label):
-        answer = ask(label + " [yes/no]", True).lower()
-        if answer not in ("", "yes", "no"):
-            raise ValueError("Enter yes or no; no changes made")
-        return answer == "yes"
+        while True:
+            answer = ask(label + " [y/N]", True).lower()
+            if answer in ("", "y", "yes", "n", "no"):
+                return answer in ("y", "yes")
+            print("Enter y or n.")
 
     def options(fields):
         args = []
         for flag, label in fields:
             value = ask(label + " (blank: unchanged/default)", True)
             if value:
-                args.extend((flag, value))
+                args.extend(_option(flag, value))
         return args
 
     if choice == "1":
         return ["list"]
     if choice == "2":
         rows = box_rows()
-        name = ask("Name")
+        name = validate_name(ask("Name"))
+        if any(row["name"].casefold() == name.casefold() for row in rows):
+            raise ValueError("A box already has that name.")
         color = colors.select(read, used={row["color"] for row in rows})
         relay = pick_relay(read, rows=rows)
         print(f"Create {name}: exit {relay}, shared workspace.")
-        return ["create", "--name", name, "--color", color, "--relay", relay]
+        return ["create", *_option("--name", name), "--color", color, "--relay", relay]
     if choice == "3":
         return ["open", pick_box(read, local=True)]
     if choice == "4":
@@ -248,7 +283,7 @@ def run():
             choice = input("Select: ").strip()
             if choice == "0":
                 return 0
-            status = dispatch(arguments(choice))
+            status = dispatch(arguments(choice, input))
             if status:
                 print(f"Command exited with status {status}.")
         except (EOFError, KeyboardInterrupt):

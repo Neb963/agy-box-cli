@@ -20,6 +20,19 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn(b"install,update,uninstall,doctor", result.stdout)
 
+    def test_action_default_and_unknown_choice(self):
+        main = self.module["main"]
+        for installed, inputs, doctors in ((None, ["typo", "4"], 1), (None, ["0"], 0),
+                                           ("installed", [""], 0), ("installed", ["typo", "0"], 0)):
+            with self.subTest(installed=installed, inputs=inputs), \
+                 patch.dict(self.globals, preflight=unittest.mock.Mock(),
+                            package=unittest.mock.Mock(return_value=installed),
+                            doctor=unittest.mock.Mock(return_value=0)), \
+                 patch("sys.argv", ["install.sh"]), patch("builtins.input", side_effect=inputs) as read:
+                self.assertEqual(main(), 0)
+                self.assertEqual(read.call_count, len(inputs))
+                self.assertEqual(self.globals["doctor"].call_count, doctors)
+
     def test_credential_library_dependency_refusal(self):
         for rc, version, expected in (
             (1, b"", False), (0, b"0.21.7\n", False),

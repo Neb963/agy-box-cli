@@ -1,11 +1,51 @@
 import unittest
+from subprocess import TimeoutExpired
 from unittest.mock import patch
 
-from agy_box_cli import menu, colors
+from agy_box_cli import cli, menu, colors
 from agy_box_cli.relay import Relay, socks_hostname
 
 
 class MenuTests(unittest.TestCase):
+    def test_numeric_box_names_require_an_explicit_choice_on_collision(self):
+        first = {"id": "0123456789abcdef", "name": "Alpha", "creation_pending": True}
+        second = {"id": "fedcba9876543210", "creation_pending": True}
+        for name in ("1", "01", "١"):
+            rows = [first, dict(second, name=name)]
+            with self.subTest(name=name), patch.object(menu, "box_rows", return_value=rows), \
+                 patch.object(menu, "local_rows", return_value=rows), \
+                 patch.object(menu.os, "geteuid", return_value=1000):
+                for action in ("3", "4", "6", "7", "8", "9", "10", "11", "13", "15"):
+                    with self.assertRaisesRegex(ValueError, "Ambiguous selection"):
+                        menu.arguments(action, lambda _: name)
+                self.assertEqual(menu.pick_box(lambda _: "#1"), first["id"])
+                self.assertEqual(menu.pick_box(lambda _: f"name:{name}"), second["id"])
+                self.assertEqual(menu.pick_box(lambda _: second["id"]), second["id"])
+
+    def test_failed_inventory_can_retry_in_the_same_menu(self):
+        row = '{"id":"0123456789abcdef","name":"Alpha","color":"#000000","relay":""}'
+        with patch.object(menu.sys.stdin, "isatty", return_value=True), \
+             patch.object(menu.sys.stdout, "isatty", return_value=True), \
+             patch("builtins.input", side_effect=["9", "9", "9", "9", "1", "0"]), \
+             patch.object(menu, "dispatch", return_value=0) as dispatch, \
+             patch.object(menu.subprocess, "run") as process:
+            from subprocess import CompletedProcess
+            process.side_effect = [TimeoutExpired("list", 60), CompletedProcess([], 3, ""),
+                                   CompletedProcess([], 0, "{}"), CompletedProcess([], 0, f"[{row}]")]
+            self.assertEqual(menu.run(), 0)
+        dispatch.assert_called_once_with(["stop", "0123456789abcdef"])
+
+    def test_names_round_trip_through_public_parser(self):
+        row = {"id": "0123456789abcdef", "name": "Alpha", "color": colors.PALETTE[0][1]}
+        with patch.object(menu, "box_rows", return_value=[row]), \
+             patch.object(menu, "pick_relay", side_effect=["se-got-wg-002", None] * 4):
+            for name in ("Example", "-ops", "日本語", "Two words"):
+                with self.subTest(name=name):
+                    create = menu.arguments("2", lambda _, values=iter((name, "")): next(values))
+                    configure = menu.arguments("4", lambda _, values=iter(("1", name, "", "")): next(values))
+                    self.assertEqual(cli.parser().parse_args(create).name, name)
+                    self.assertEqual(cli.parser().parse_args(configure).name, name)
+
     def test_named_color_defaults_and_selections(self):
         self.assertEqual(colors.normalize("2"), colors.normalize("teal"))
         self.assertEqual(colors.select(lambda _: ""), colors.PALETTE[0][1])

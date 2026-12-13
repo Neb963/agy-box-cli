@@ -464,8 +464,14 @@ def main():
         else:
             print("AGY box: " + installed.replace("|", " "))
         print("1 Install / resume setup\n2 Update\n3 Uninstall (retain all data)\n4 Installation doctor\n0 Cancel")
-        action = {"1": "install", "2": "update", "3": "uninstall", "4": "doctor",
-                  "": "install" if installed is None else None, "0": None}.get(input("Choose: ").strip())
+        choices = {"1": "install", "2": "update", "3": "uninstall", "4": "doctor", "0": None}
+        default = "1" if installed is None else "0"
+        while True:
+            selected = input(f"Choose [{default}]: ").strip() or default
+            if selected in choices:
+                action = choices[selected]
+                break
+            print("Unknown action. Choose 0, 1, 2, 3 or 4.")
         if action is None:
             return 0
     if action == "doctor":

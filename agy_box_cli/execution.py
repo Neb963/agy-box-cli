@@ -547,7 +547,8 @@ def inspection_arguments(box, intent, *, diagnostic=False, credential_pids=None)
             "--property=RestrictAddressFamilies=AF_UNIX",
             "--property=RestrictNamespaces=yes",
             "--property=KillMode=control-group", "--property=Restart=no",
-            "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=45s",
+            "--property=TimeoutStartSec=8s", "--property=TimeoutStopSec=5s",
+            "--property=RuntimeMaxSec=" + ("18s" if credential_pids is not None else "45s"),
             "--property=UMask=0077", "--property=NoNewPrivileges=yes",
             "--property=LimitCORE=0", "--property=LimitFSIZE=16777216",
             "--property=ExecStartPre=+/usr/bin/python3 -I -m agy_box_cli.execution check-inspect "
@@ -581,10 +582,14 @@ def inspect_locked(box, config, *, diagnostic=False, credential_pids=None):
     try:
         runtime.prepare(box)
         args = inspection_arguments(box, intent, diagnostic=diagnostic, credential_pids=credential_pids)
+        purpose = "COLLECTION" if credential_pids is not None else "HISTORY"
+        _log("doctor" if diagnostic else "conversations", box, purpose + "_START", intent.nonce)
         result = subprocess.run(args, cwd="/", stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                close_fds=True, timeout=60,
+                                close_fds=True, timeout=30 if credential_pids is not None else 60,
                                 env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8"})
+        _log("doctor" if diagnostic else "conversations", box, purpose + "_EXIT_" + str(result.returncode),
+             intent.nonce)
         unit = unit_name(intent, "inspect")
         info = _info(unit)
         if _owned(box, unit, info) and info.get("ActiveState") not in ("inactive", "failed"):

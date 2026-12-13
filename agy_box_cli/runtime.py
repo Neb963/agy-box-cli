@@ -162,8 +162,9 @@ def mount_properties(box, *, rootless=False, offline=False):
     base = path(box)
     # Whole prepopulated /run bind, never a partial mask of a host IPC socket.
     # Both supported distro symlink targets already exist in the private tree.
-    binds = [base + "/run:/run", base + "/tmp:/tmp",
-             base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"]
+    binds = [base + "/run:/run"]
+    if not offline:
+        binds.extend((base + "/tmp:/tmp", base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"))
     readonly = [base + "/nsswitch.conf:/etc/nsswitch.conf"]
     if not offline and os.path.isdir(display.path(box.id)):
         readonly.append(display.path(box.id) + ":" + display.MOUNT)
@@ -176,13 +177,10 @@ def mount_properties(box, *, rootless=False, offline=False):
     mounts = ("--property=BindPaths=" + " ".join(binds),
               "--property=BindReadOnlyPaths=" + " ".join(readonly))
     if offline:
-        # A separate network namespace cannot hide pathname sockets.
-        # A reader needs no writable runtime shared with active workloads.
-        mounts = ("--property=TemporaryFileSystem=/run:mode=0755 /tmp:mode=1777 "
-                  "/var/tmp:mode=1777 /dev/shm:mode=1777 "
-                  f"/run/user/{box.uid}:mode=0700,uid={box.uid},gid={box.gid}",
-                  "--property=BindReadOnlyPaths=" + " ".join(
-                      [*readonly, base + "/run/systemd/resolve:/run/systemd/resolve"]))
+        # Use the known private resolver/NSS mount and cover the active
+        # user-runtime tree with empty mounts. No display socket is bound.
+        mounts += ("--property=TemporaryFileSystem=/run/user:mode=0755 /tmp:mode=1777 "
+                   "/var/tmp:mode=1777 /dev/shm:mode=1777",)
     return (*mounts,
             "--property=InaccessiblePaths=-/var/lib/sss/pipes -/var/spool -/var/lib/docker "
             "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd "

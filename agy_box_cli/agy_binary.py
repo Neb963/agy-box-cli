@@ -302,8 +302,8 @@ def verify_usable(config):
             "--uid=" + str(operator.pw_uid), "--gid=" + str(operator.pw_gid),
             "--working-directory=/", "--property=PrivateNetwork=yes", "--property=PrivateIPC=yes",
             "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
-            "--property=ProtectSystem=strict", "--property=TemporaryFileSystem=/run:mode=0755",
-            "--property=LimitFSIZE=4096", "--property=RuntimeMaxSec=8s",
+            "--property=ProtectSystem=strict", "--property=InaccessiblePaths=/run -/dev/shm",
+            "--property=LimitFSIZE=4096", "--property=TimeoutStartSec=5s", "--property=RuntimeMaxSec=8s",
             "/usr/bin/env", "-i", "HOME=/tmp", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",
             BIN_DIR + "/" + BINARY, "--version")
     try:

@@ -317,7 +317,7 @@ def dispatch(cli, args):
                 from .diagnostics import host_checks, action
                 print("HOST_COMPONENT\tSTATE\tACTION")
                 for row in host_checks():
-                    print("\t".join(row))
+                    print("\t".join(row), flush=True)
                 print("ID\tRELAY\tRUNTIME\tNETWORK\tLAST_EXIT\tCHECKED_AT_EPOCH\tOBSERVED_AT_EPOCH\tENABLED\tDISPLAY\tAGY_VERSION\tAGY_METADATA\tGITHUB\tCREDENTIAL_PROVIDER\tCOLLECTION\tDETAIL\tACTION")
                 boxes = management.diagnose(args.box, extra=True)
                 for box, status in boxes:

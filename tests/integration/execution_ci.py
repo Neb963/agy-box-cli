@@ -538,8 +538,20 @@ for directory in (os.environ['XDG_RUNTIME_DIR'], '/tmp', '/var/tmp', '/dev/shm')
         # Installed CLI exercises both independent observations and offline
         # metadata service without altering running workloads or private data.
         def report(*args):
-            result = subprocess.run(["/usr/bin/agy-box-cli", *args], cwd="/",
-                                    capture_output=True, timeout=100)
+            try:
+                result = subprocess.run(["/usr/bin/agy-box-cli", *args], cwd="/",
+                                        capture_output=True, timeout=100)
+            except subprocess.TimeoutExpired as error:
+                if args[0] == "doctor":
+                    rows = (error.stdout or b"").decode(errors="replace").splitlines()
+                    print("Doctor host checks before timeout:",
+                          [line.split("\t")[:2] for line in rows if "\t" in line], flush=True)
+                    journal = subprocess.run(["/usr/bin/journalctl", "--no-pager", "-t", "agy-box-cli",
+                                              "--output=cat", "-n", "30"], capture_output=True, timeout=10)
+                    for line in journal.stdout.decode(errors="replace").splitlines():
+                        if "operation=doctor" in line and "component=execution" in line:
+                            print(line, flush=True)
+                raise
             check(result.returncode == 0, f"Installed {args[0]} failed: {result.stderr[-400:]!r}")
             return result.stdout.decode().splitlines()
         listed = next(row.split("\t") for row in report("list") if row.startswith(a.id + "\t"))

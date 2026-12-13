@@ -77,16 +77,32 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Package maintenance: PENDING", output.getvalue())
         test.assert_called_once()
 
+    def test_preflight_refuses_unsupported_hosts_and_wrong_bundle(self):
+        for fedora, machine, bundle in (("42", "x86_64", "44"), ("44", "aarch64", "44"),
+                                        ("43", "x86_64", "44"), ("44", "x86_64", "43")):
+            with self.subTest(fedora=fedora, machine=machine, bundle=bundle), \
+                 patch("platform.freedesktop_os_release", return_value={"ID": "fedora", "VERSION_ID": fedora}), \
+                 patch("platform.machine", return_value=machine), patch.dict(self.globals, FEDORA=bundle):
+                with self.assertRaises(self.module["Refused"]):
+                    self.module["preflight"]()
+
     def test_pinned_bundle_and_downgrade(self):
+        for fedora in ("43", "44"):
+            with self.subTest(fedora=fedora):
+                self.check_bundle(fedora)
+
+    def check_bundle(self, fedora):
         source = "a" * 40
-        release = "7." + source + ".fc44"
+        release = "8." + source + ".fc" + fedora
         data = b"synthetic immutable artifact bytes"
         digest = hashlib.sha256(data).hexdigest()
-        suites = self.module["SUITES"]
+        suites = self.module["suite_record"](fedora)
         installer = hashlib.sha256(self.path.read_bytes()).hexdigest()
         ci_evidence = "13/2,14/1"
         manifest = {"status": "operator-acceptance-only", "suites": suites, "rpm_sha256": digest,
-                    "installer_sha256": installer, "ci_evidence": ci_evidence}
+                    "installer_sha256": installer, "ci_evidence": ci_evidence, "fedora": fedora,
+                    "architecture": "x86_64", "rpm_release": release, "source_commit": source,
+                    "qualification_run": "12", "qualification_attempt": "1"}
         evidence = self.module["acceptance_digest"](manifest)
         responses = {}
 
@@ -103,32 +119,43 @@ class InstallerTests(unittest.TestCase):
             return run, jobs
 
         guest, guest_jobs = proof(12, 1, "fedora.yml", "workflow_dispatch",
-                                  self.module["GUEST_JOBS"] | {"Acceptance evidence " + evidence})
-        build, build_jobs = proof(13, 2, "ci.yml", "push", self.module["BUILD_JOBS"])
+                                  self.module["guest_jobs"](fedora) | {f"Fedora {fedora} acceptance evidence " + evidence})
+        build, build_jobs = proof(13, 2, "ci.yml", "push", self.module["build_jobs"](fedora))
         linux, linux_jobs = proof(14, 1, "ci.yml", "workflow_dispatch",
-                                  self.module["CI_JOBS"] - self.module["BUILD_JOBS"])
+                                  self.module["ci_jobs"](fedora) - self.module["build_jobs"](fedora))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch.dict(self.globals, ROOT=root, SOURCE=source, DIGEST=digest,
+            native_rpm = unittest.mock.Mock(return_value=subprocess.CompletedProcess(
+                [], 0, f"agy-box-cli|0.1.0|{release}|x86_64".encode("ascii")))
+            with patch.dict(self.globals, ROOT=root, SOURCE=source, DIGEST=digest, FEDORA=fedora,
                             RELEASE=release, RUN="12", ATTEMPT="1", CI_EVIDENCE=ci_evidence,
-                            _qualification_json=responses.__getitem__):
-                check = self.module["inspect_bundle"]
+                            _qualification_json=responses.__getitem__, command=native_rpm):
+                def check():
+                    return self.module["inspect_bundle"](fedora)
+
                 plan = self.module["candidate_action"]
                 refused = self.module["Refused"]
                 with self.assertRaises(refused):
                     check()
                 (root / "qualification.txt").write_text(
-                    f"source_commit={source}\nqualification_run=12\n"
-                    "qualification_attempt=1\n" +
                     "".join(f"{key}={value}\n" for key, value in manifest.items()))
                 (root / "agy-box-cli.rpm").write_bytes(data)
                 stream, provenance = check()
                 with stream:
                     self.assertEqual(stream.read(), data)
                 self.assertEqual(provenance, "operator-acceptance-only")
-                with patch.dict(self.globals, RELEASE=release.replace(".fc44", ".fc43")):
+                other = "43" if fedora == "44" else "44"
+                with self.assertRaisesRegex(refused, f"Obtain the Fedora {other}"):
+                    self.module["inspect_bundle"](other)
+                with patch.dict(self.globals, RELEASE=release.removesuffix(fedora) + other):
                     with self.assertRaises(refused):
                         check()
+                for output in (f"agy-box-cli|0.1.0|{release}|aarch64",
+                               f"agy-box-cli|0.1.0|{release.removesuffix(fedora) + other}|x86_64"):
+                    wrong = subprocess.CompletedProcess([], 0, output.encode())
+                    with patch.dict(self.globals, command=unittest.mock.Mock(return_value=wrong)):
+                        with self.assertRaisesRegex(refused, "package identity mismatch"):
+                            check()
                 for payload, changes in (
                     (guest, {"head_branch": "foreign"}),
                     (build, {"run_attempt": 1}),
@@ -137,6 +164,7 @@ class InstallerTests(unittest.TestCase):
                     (linux, {"path": ".github/workflows/unrelated.yml"}),
                     (linux, {"head_sha": "b" * 40}),
                     (guest_jobs["jobs"][0], {"conclusion": "skipped"}),
+                    (guest_jobs["jobs"][0], {"name": guest_jobs["jobs"][0]["name"].replace(f"Fedora {fedora}", f"Fedora {other}")}),
                     (build_jobs["jobs"][0], {"conclusion": "skipped"}),
                     (linux_jobs["jobs"][0], {"conclusion": "skipped"}),
                 ):
@@ -146,7 +174,10 @@ class InstallerTests(unittest.TestCase):
                 approved = record.read_text()
                 for changed in (approved.replace(suites, "F,L,U,V(setup)"),
                                 approved.replace("operator-acceptance-only", "released"),
-                                approved.replace(ci_evidence, "13/1,14/1")):
+                                approved.replace(ci_evidence, "13/1,14/1"),
+                                approved.replace(f"fedora={fedora}", f"fedora={other}"),
+                                approved.replace("architecture=x86_64", "architecture=aarch64"),
+                                approved.replace(f"source_commit={source}", "source_commit=" + "b" * 40)):
                     record.write_text(changed)
                     with self.assertRaises(refused):
                         check()
@@ -157,8 +188,16 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(plan("0.1.0|" + release + "|x86_64", "install"), "same")
                 self.assertEqual(plan("0.1.0|4." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|6." + "b"*40 + ".fc43|x86_64", "update"), "upgrade")
-                for installed in ("0.1.0|7." + "b"*40 + ".fc44|x86_64",
-                                  "0.1.0|8." + "b"*40 + ".fc44|x86_64",
+                if fedora == "44":
+                    self.assertEqual(plan("0.1.0|7." + "b"*40 + ".fc44|x86_64", "update"), "upgrade")
+                    self.assertEqual(plan("0.1.0|8." + source + ".fc43|x86_64", "update"), "upgrade")
+                    with self.assertRaises(refused):
+                        plan("0.1.0|8." + source + ".fc43|noarch", "update")
+                else:
+                    with self.assertRaises(refused):
+                        plan("0.1.0|7." + "b"*40 + ".fc44|x86_64", "update")
+                for installed in ("0.1.0|8." + "b"*40 + ".fc" + fedora + "|x86_64",
+                                  "0.1.0|9." + "b"*40 + ".fc" + fedora + "|x86_64",
                                   "0.1.0|" + release + "|noarch"):
                     with self.assertRaises(refused):
                         plan(installed, "update")

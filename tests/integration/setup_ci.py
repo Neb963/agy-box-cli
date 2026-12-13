@@ -232,13 +232,13 @@ def qualification_fixture(bundle, directory):
         }
 
     proof(record["qualification_run"], record["qualification_attempt"], "fedora.yml",
-          installer["GUEST_JOBS"] | {"Acceptance evidence " + evidence})
+          installer["guest_jobs"](record["fedora"]) | {f"Fedora {record['fedora']} acceptance evidence " + evidence})
     refs = installer["ci_references"](record["ci_evidence"])
     for index, (run, attempt) in enumerate(refs):
         if len(refs) == 1:
-            names = installer["CI_JOBS"]
+            names = installer["ci_jobs"](record["fedora"])
         else:
-            names = installer["BUILD_JOBS"] if index == 0 else installer["CI_JOBS"] - installer["BUILD_JOBS"]
+            names = installer["build_jobs"](record["fedora"]) if index == 0 else installer["ci_jobs"](record["fedora"]) - installer["build_jobs"](record["fedora"])
         proof(run, attempt, "ci.yml", names)
     server = None
     anchor = Path("/etc/pki/ca-trust/source/anchors/agy-setup-ci.crt")
@@ -369,8 +369,8 @@ for action in (['open', box], ['copy', box, 'deadbeefdeadbeef', '11111111-1111-4
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def legacy_shell_fixture(receipt):
-    """Run the exact installed release-5 manager in a separate process."""
+def live_shell_fixture(receipt, legacy):
+    """Run the exact installed baseline manager in a separate process."""
     from agy_box_cli import execution, management, relay
     from agy_box_cli.state import mutation_lock
     cfg = management.ensure_initialized()
@@ -384,45 +384,46 @@ def legacy_shell_fixture(receipt):
         # The incomplete-creation verification still uses the first identity.
         # This second synthetic box exercises live retained work like P05.
         management._remove(management.STATE_DIR, management._pending_name(box.id))
-    first = shells["Session"](box, cfg, expect="OFFLINE")
-    try:
-        unit, = shells["shell_units"](box)
-        bash_pid = int(execution._info(unit)["MainPID"])
-        check(os.path.samefile(Path("/proc") / str(bash_pid) / "exe", "/usr/bin/bash"),
-              "Historical managed PTY did not run the installed Bash")
-        policy_args = ("/usr/bin/systemctl", "show", unit,
-                       "--property=TimeoutStopFailureMode,TimeoutStopUSec")
-        observed = command(*policy_args).splitlines()
-        check(b"TimeoutStopUSec=5s" in observed, "Legacy service STOP duration differed")
-        override = None
-        if b"TimeoutStopFailureMode=abort" not in observed:
-            override = Path("/run/systemd/system") / (unit + ".d") / "90-agy-ci-fedora43-abort.conf"
-            override.parent.mkdir(mode=0o755)
-            override.write_text("[Service]\nTimeoutStopFailureMode=abort\n")
-            command("/usr/bin/systemctl", "daemon-reload")
+    if legacy:
+        first = shells["Session"](box, cfg, expect="OFFLINE")
         try:
-            check(b"TimeoutStopFailureMode=abort" in command(*policy_args).splitlines(),
-                  "Legacy fixture could not verify the workstation timeout mode")
-            result = subprocess.run(["/usr/bin/agy-box-cli", "stop", box.id],
-                                    capture_output=True, timeout=60)
-            check(result.returncode in (0, 3), "Legacy Stop failed outside the manager result codes")
-            shells["wait_for"](lambda: b"status=6/abrt" in shells["shell_stop_journal"](unit),
-                               "PID 1 did not terminate exact release-5 interactive Bash with SIGABRT", timeout=25)
-            journal = shells["shell_stop_journal"](unit)
-            check(b"code=dumped" in journal and b"timeout" in journal
-                  and (b"sigabrt" in journal or b"signal abrt" in journal),
-                  "Legacy PID 1 evidence omitted deliberate ABRT, dump or timeout classification")
-            command("/usr/bin/agy-box-cli", "stop", box.id)
-            print("PASS: release-5 native Bash reproduced shutdown timeout and PID 1 SIGABRT",
-                  "with stock timeout mode" if override is None else "with scoped Fedora 43 timeout mode", flush=True)
-            print("Legacy first Stop exit category:", "SUCCESS" if result.returncode == 0 else "ERROR", flush=True)
-        finally:
-            if override is not None:
-                override.unlink()
-                override.parent.rmdir()
+            unit, = shells["shell_units"](box)
+            bash_pid = int(execution._info(unit)["MainPID"])
+            check(os.path.samefile(Path("/proc") / str(bash_pid) / "exe", "/usr/bin/bash"),
+                  "Historical managed PTY did not run the installed Bash")
+            policy_args = ("/usr/bin/systemctl", "show", unit,
+                           "--property=TimeoutStopFailureMode,TimeoutStopUSec")
+            observed = command(*policy_args).splitlines()
+            check(b"TimeoutStopUSec=5s" in observed, "Legacy service STOP duration differed")
+            override = None
+            if b"TimeoutStopFailureMode=abort" not in observed:
+                override = Path("/run/systemd/system") / (unit + ".d") / "90-agy-ci-fedora43-abort.conf"
+                override.parent.mkdir(mode=0o755)
+                override.write_text("[Service]\nTimeoutStopFailureMode=abort\n")
                 command("/usr/bin/systemctl", "daemon-reload")
-    finally:
-        first.close()
+            try:
+                check(b"TimeoutStopFailureMode=abort" in command(*policy_args).splitlines(),
+                      "Legacy fixture could not verify the workstation timeout mode")
+                result = subprocess.run(["/usr/bin/agy-box-cli", "stop", box.id],
+                                        capture_output=True, timeout=60)
+                check(result.returncode in (0, 3), "Legacy Stop failed outside the manager result codes")
+                shells["wait_for"](lambda: b"status=6/abrt" in shells["shell_stop_journal"](unit),
+                                   "PID 1 did not terminate exact release-5 interactive Bash with SIGABRT", timeout=25)
+                journal = shells["shell_stop_journal"](unit)
+                check(b"code=dumped" in journal and b"timeout" in journal
+                      and (b"sigabrt" in journal or b"signal abrt" in journal),
+                      "Legacy PID 1 evidence omitted deliberate ABRT, dump or timeout classification")
+                command("/usr/bin/agy-box-cli", "stop", box.id)
+                print("PASS: release-5 native Bash reproduced shutdown timeout and PID 1 SIGABRT",
+                      "with stock timeout mode" if override is None else "with scoped Fedora 43 timeout mode", flush=True)
+                print("Legacy first Stop exit category:", "SUCCESS" if result.returncode == 0 else "ERROR", flush=True)
+            finally:
+                if override is not None:
+                    override.unlink()
+                    override.parent.rmdir()
+                    command("/usr/bin/systemctl", "daemon-reload")
+        finally:
+            first.close()
     credential["pam_fixture"]()
     try:
         live = shells["Session"](box, cfg, expect="OFFLINE")
@@ -447,10 +448,10 @@ assert_encrypted()
 
 
 @contextmanager
-def live_legacy_shell():
+def live_upgrade_shell(legacy):
     with tempfile.TemporaryDirectory() as directory:
         receipt = Path(directory) / "ready"
-        fixture = subprocess.Popen([sys.executable, "-I", __file__, "--legacy-live", str(receipt)],
+        fixture = subprocess.Popen([sys.executable, "-I", __file__, "--upgrade-live", str(receipt), "legacy" if legacy else "current"],
                                    stdin=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 180
@@ -467,7 +468,7 @@ def live_legacy_shell():
                 fixture.wait(timeout=10)
 
 
-def verify_live_upgrade(box_id, old_unit, before):
+def verify_live_upgrade(box_id, old_unit, before, legacy):
     from agy_box_cli import execution, management
     cfg = management.ensure_initialized()
     box = management.load_box(box_id)
@@ -478,12 +479,15 @@ def verify_live_upgrade(box_id, old_unit, before):
     fixtures = Path(__file__).parent
     shells = runpy.run_path(str(fixtures / "execution_ci.py"))
     credential = runpy.run_path(str(fixtures / "credential_ci.py"))
-    legacy = shells["shell_stop_journal"](old_unit)
-    check((b"sigkill" in legacy or b"status=9/kill" in legacy) and b"sigabrt" not in legacy
-          and b"status=6/abrt" not in legacy and b"dumped" not in legacy,
-          "Live historical Update did not use bounded legacy SIGKILL without ABRT")
-    for path in Path("/run/systemd/system").glob("*.service.d/95-agy-box-cli-legacy-stop.conf"):
-        check(box_id not in path.parent.name, "Historical Update left its runtime override")
+    if legacy:
+        journal = shells["shell_stop_journal"](old_unit)
+        check((b"sigkill" in journal or b"status=9/kill" in journal) and b"sigabrt" not in journal
+              and b"status=6/abrt" not in journal and b"dumped" not in journal,
+              "Live historical Update did not use bounded legacy SIGKILL without ABRT")
+        for path in Path("/run/systemd/system").glob("*.service.d/95-agy-box-cli-legacy-stop.conf"):
+            check(box_id not in path.parent.name, "Historical Update left its runtime override")
+    else:
+        shells["check_graceful_stop"]([old_unit])
     for _ in range(2):
         opened = shells["Session"](box, cfg, expect="OFFLINE")
         try:
@@ -499,11 +503,11 @@ assert (Path.home() / '.p17-retained-live').read_text() == 'private saved worklo
             shells["check_graceful_stop"](names)
         finally:
             opened.close()
-    print("PASS: exact release-5 live Update, scoped legacy escalation, retained encrypted credential and two normal reopens",
+    print("PASS: live native Update, retained encrypted credential and two normal reopens",
           flush=True)
 
 
-def main(bundle, previous, token):
+def main(bundle, previous, token, suite):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
           "Disposable setup guest only")
     user = pwd.getpwnam("fedora")
@@ -532,6 +536,14 @@ print('agy 1.5.24')
                      (b"Approve collaboration permissions", b"y\n"),
                      (b"Authorize reuse", b"y\n")]
     old_release = None
+    record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
+    maintenance = Path("/var/lib/agy-box-cli/package-maintenance")
+
+    def record_interruption():
+        with maintenance.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write((record["rpm_release"] + " " + record["rpm_sha256"] + "\n").encode("ascii"))
+
     if previous is None:
         drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",))
         # Cancel safely after the actual native dependency transaction.
@@ -605,50 +617,68 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
         old_config = Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes()
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
-        historical = {b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43": b"noarch",
-                      b"5.824693e6deddc1ff58cc3ba8d0ea64f1947c193f.fc43": b"x86_64"}
-        check(old_release in historical, "Wrong exact historical P17 acceptance RPM")
-        check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == historical[old_release],
+        expected = {
+            "setup-upgrade": (b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43", b"noarch"),
+            "setup-upgrade-current": (b"5.824693e6deddc1ff58cc3ba8d0ea64f1947c193f.fc43", b"x86_64"),
+            "setup-upgrade-fedora44": (b"7.260f27a88a6cace3ece1cb33f3b65708650e13f5.fc44", b"x86_64"),
+            "migration": (record["rpm_release"].replace(".fc44", ".fc43").encode("ascii"), b"x86_64"),
+        }[suite]
+        check(old_release == expected[0], "Wrong exact P17 acceptance or migration RPM")
+        check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == expected[1],
               "Installer upgrade baseline architecture differs")
+        if suite == "migration":
+            previous_evr = old_release.decode("ascii")
+            target_evr = record["rpm_release"]
+            check(command("/usr/bin/rpm", "--eval",
+                          '%{lua:print(rpm.vercmp("' + previous_evr + '","' + target_evr + '"))}').strip() == b"-1",
+                  "Native RPM did not order the matching Fedora 44 build after Fedora 43")
+            print("PASS: native RPM ordering of the same-source Fedora 43 and Fedora 44 drafts", flush=True)
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
-        # A failed DNF may leave the old RPM installed and the marker intact.
-        # Verify the bundled doctor checks that state across the old schema.
-        marker = Path("/var/lib/agy-box-cli/package-maintenance")
-        record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
-        with marker.open("xb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(("7." + record["source_commit"] + ".fc44 " + record["rpm_sha256"] + "\n").encode("ascii"))
-        try:
-            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private,),
-                  required=(b"Package maintenance: PENDING", b"NOT READY"))
-        finally:
-            marker.unlink()
-        with live_legacy_shell() if old_release.startswith(b"5.") else nullcontext() as live:
+        record_interruption()
+        drive(bundle, ["doctor"], [], user, expected=3, hidden=(private,),
+              required=(b"Package maintenance: PENDING", b"NOT READY"))
+        maintenance.unlink()
+        legacy = suite == "setup-upgrade-current"
+        live_update = legacy or suite in ("setup-upgrade-fedora44", "migration")
+        with live_upgrade_shell(legacy) if live_update else nullcontext() as live:
             required = (b"NOT READY",)
             if live is not None:
                 box_id, old_unit = live
                 before = Path("/etc/agy-box-cli/boxes", box_id + ".toml").read_bytes()
-                required += (b"Legacy interactive shells can require forced termination during Update.",)
-            observer = upgrade_observer(old_id)
+                if legacy:
+                    required += (b"Legacy interactive shells can require forced termination during Update.",)
+            # Exercise the durable old-RPM checkpoint after establishing the
+            # live workload. Historical cases observe a newly acquired lock.
+            if suite == "migration":
+                record_interruption()
+                observer = None
+            else:
+                observer = upgrade_observer(old_id)
             try:
                 drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
                                          (b"Approve this exact executable", b"y\n"),
                                          (b"Open gh's native browser login now", b"n\n")],
                       user, expected=3, hidden=(private,), required=required,
                       forbidden=(b"Paste now", b"Shared workspace"))
-                check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
+                if observer is not None:
+                    check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
                 if live is not None:
-                    verify_live_upgrade(box_id, old_unit, before)
+                    verify_live_upgrade(box_id, old_unit, before, legacy)
             finally:
-                if observer.poll() is None:
+                if observer is not None and observer.poll() is None:
                     observer.terminate()
                     observer.wait(timeout=10)
-        print("PASS: native installer Update lock rejects late Open and Copy while replacing the historical RPM",
-              flush=True)
+        check(not maintenance.exists(), "Native Update left its maintenance marker")
+        if suite == "migration":
+            print("PASS: native same-source DNF Fedora 43 to 44 RPM transition and saved intent recovery on Fedora 44",
+                  flush=True)
+        else:
+            print("PASS: native installer Update lock rejects late Open and Copy during historical replacement",
+                  flush=True)
         check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
               "Installer upgrade replaced existing box")
-        check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") != old_release,
+        check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") == record["rpm_release"].encode("ascii"),
               "Installer did not upgrade actual previous P17 package")
         print("PASS: actual installer update from exact previous P17 RPM with preserved incomplete box and setup", flush=True)
 
@@ -688,6 +718,13 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             os.chown(marker, box.uid, box.gid)
             drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token), wayland_display=wayland,
                   required=(b"KDE_WAYLAND: OK", b"GITHUB_SOURCE: OK", b"Incomplete box:", b"NOT READY"))
+            record_interruption()
+            drive(bundle, ["update"], [(b"Resume or repair the installed package", b"y\n")],
+                  user, expected=3, hidden=(private, token), wayland_display=wayland,
+                  required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace"))
+            check(not maintenance.exists() and management.load_box(box.id) == box,
+                  "Same-RPM interrupted maintenance did not resume and retain the identity")
+            print("PASS: exact native DNF reinstall recovered an interrupted installed-package checkpoint", flush=True)
             drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
                   hidden=(private, token), required=(b"Manager removed",), wayland_display=wayland)
             drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",), wayland_display=wayland)
@@ -711,16 +748,17 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--legacy-live":
+    if len(sys.argv) == 4 and sys.argv[1] == "--upgrade-live":
         check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable setup guest only")
-        legacy_shell_fixture(Path(sys.argv[2]))
+        live_shell_fixture(Path(sys.argv[2]), sys.argv[3] == "legacy")
         raise SystemExit(0)
     bundle = Path(sys.argv[1])
-    previous = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    previous = Path(sys.argv[2]) if len(sys.argv) == 4 else None
+    suite = sys.argv[3] if previous is not None else "setup"
     with tempfile.TemporaryDirectory() as directory:
         fixture = qualification_fixture(bundle, Path(directory))
         token = next(fixture)
         try:
-            main(bundle, previous, token)
+            main(bundle, previous, token, suite)
         finally:
             fixture.close()

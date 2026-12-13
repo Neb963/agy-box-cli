@@ -34,10 +34,11 @@ def main():
             "Only run in a disposable CI environment as root")
     require(sys.flags.isolated, "Use isolated Python for installed-package checks")
     commit = sys.argv[1]
-    require(len(sys.argv) in (2, 4), "Expected commit and optional RPM release and Fedora version")
-    release_number, fedora = sys.argv[2:] or ("7", "44")
+    require(len(sys.argv) == 4, "Expected commit, RPM release and Fedora version")
+    release_number, fedora = sys.argv[2:]
     require((fedora == "43" and release_number in ("1", "2", "3", "4", "5", "6"))
-            or (fedora == "44" and release_number == "7"), "Invalid expected RPM release")
+            or (fedora == "44" and release_number == "7")
+            or (fedora in ("43", "44") and release_number == "8"), "Invalid expected RPM release")
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit),
             "Invalid candidate commit")
     release = subprocess.check_output(

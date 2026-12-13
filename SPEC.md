@@ -1,6 +1,7 @@
 # agy-box-cli — Technical specification
 
-**Target:** Fedora Linux, KDE Plasma (Wayland), SELinux enforcing, single operator  
+**Target:** Fedora 43 and Fedora 44 x86_64, KDE Plasma (Wayland), SELinux enforcing, single operator
+
 **Purpose:** Implementation and acceptance requirements for the repository.
 
 ## 1. Purpose and scope

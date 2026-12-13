@@ -658,7 +658,7 @@ def prepare_upgrade_state(fixture, Session, credential, github):
           "retained/purged numeric reservations and shared/private state", flush=True)
 
 
-def upgrade(rpm_path, candidate_sha, candidate_digest):
+def upgrade(rpm_path, candidate_sha, candidate_digest, fedora):
     """Actual upgrade from the original P16 acceptance RPM with protected data and live workloads.
 
     The baseline is the identical previously qualified P16 artifact.
@@ -670,7 +670,8 @@ def upgrade(rpm_path, candidate_sha, candidate_digest):
           and len(candidate_digest) == 64 and digest(rpm_path) == candidate_digest,
           "Upgrade candidate identity or bytes mismatch")
     old_release = "2." + baseline_sha + ".fc43"
-    new_release = "7." + candidate_sha + ".fc44"
+    check(fedora in ("43", "44"), "Unexpected Fedora guest release")
+    new_release = f"8.{candidate_sha}.fc{fedora}"
     check(command(RPM, "-q", "--qf", "%{RELEASE}", "agy-box-cli").stdout == old_release,
           "Upgrade did not start with the actual P16 RPM")
     check(command(RPM, "-qp", "--qf", "%{RELEASE}", str(rpm_path)).stdout == new_release,
@@ -833,7 +834,7 @@ if __name__ == "__main__":
         prepare_reboot()
     elif len(sys.argv) == 3 and sys.argv[1] == "--reboot":
         reboot(Path(sys.argv[2]))
-    elif len(sys.argv) == 5 and sys.argv[1] == "--upgrade":
-        upgrade(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+    elif len(sys.argv) == 6 and sys.argv[1] == "--upgrade":
+        upgrade(Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5])
     else:
         raise SystemExit("Select prepare-reboot, reboot or upgrade with exact candidate")

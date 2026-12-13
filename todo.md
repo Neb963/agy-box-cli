@@ -2,7 +2,13 @@
 
 **Last completed phase:** P16 — Candidate qualification (historical).
 
-**Active phase:** P17 — Exact Fedora 44 candidate qualified for operator acceptance. Preserve the existing box and all data.
+**Active phase:** P17 — Qualify Fedora 43 and Fedora 44 independently on one source revision. Preserve existing boxes and data.
+
+- [x] Recover the historical Fedora 43 build, image and upgrade inputs from Git history and verify the current Fedora 44 checkpoint.
+- [x] Implement native Fedora 43 and 44 release-8 packages, host-matched installer authentication, scoped Fedora 43 archive dependencies and same-source Fedora 44 RPM transition.
+- [ ] Verify ordinary F/L/U on both targets and focused Fedora 43 desktop and Fedora 44 RPM migration checks.
+- [ ] Complete both full enforcing qualifications on the final implementation revision and authenticate both published bundles.
+- [ ] Record separate native evidence and remaining workstation checks for all 21 SPEC §11 rows.
 
 - [x] Reconcile all 40 audit findings plus EXEC-03 and the 21 SPEC §11 verification rows in phases.md. [Qualification evidence](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489)
 - [x] Verify managed native Stop, delayed credential access, scoped escalation, interrupted convergence and isolation of a surviving peer. [Coexistence](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609394) · [Desktop](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609343) · [Lifecycle](https://github.com/Neb963/agy-box-cli/actions/runs/49161279489/job/151230609336)

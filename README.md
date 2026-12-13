@@ -2,7 +2,7 @@
 
 A small, native Fedora CLI for managing persistent Antigravity CLI development identities: separate Linux users and private application state, one shared Mullvad WireGuard connection with distinct exit relays, native desktop launchers, a shared workspace, and explicit conversation transfer.
 
-The qualification target is Fedora 44 x86_64 with KDE Plasma Wayland and SELinux enforcing. The exact Fedora 43 packages are preserved as historical upgrade inputs. Production deployment awaits exact qualification and workstation acceptance. [Specification](SPEC.md) · [Fedora lifecycle](https://bodhi.fedoraproject.org/releases/F44)
+AGY Box CLI supports Fedora 43 and Fedora 44 x86_64 with KDE Plasma Wayland and SELinux enforcing. Each version has its own native RPM and acceptance bundle. Fedora 43 reached Fedora end of life on December 2, 2026. Its installer uses Fedora's official archive and verifies package signatures. Fedora 44 is still within Fedora's support lifecycle. Production release remains subject to workstation acceptance and owner authorization. [Specification](SPEC.md) · [Fedora 43 lifecycle](https://bodhi.fedoraproject.org/releases/F43) · [Fedora 44 lifecycle](https://bodhi.fedoraproject.org/releases/F44)
 
 ## Status and installation
 

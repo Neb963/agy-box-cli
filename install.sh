@@ -27,6 +27,7 @@ import urllib.request
 SOURCE = "@SOURCE_COMMIT@"
 DIGEST = "@RPM_SHA256@"
 RELEASE = "@RPM_RELEASE@"
+FEDORA = "@FEDORA_TARGET@"
 RUN = "@QUALIFICATION_RUN@"
 ATTEMPT = "@QUALIFICATION_ATTEMPT@"
 CI_EVIDENCE = "@CI_EVIDENCE@"
@@ -39,15 +40,65 @@ CLI = "/usr/bin/agy-box-cli"
 DNF = "/usr/bin/dnf"
 GOOGLE = "https://antigravity.google/cli/install.sh"
 REPOSITORY = "Neb963/agy-box-cli"
-GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup", "setup-upgrade", "setup-upgrade-current")
-SUITES = "F,L,U,V(" + ",".join(GUEST_SUITES) + ")"
-CI_JOBS = {
-    "Fast checks (F)", "Real Linux identities, ACLs and sudo (L)",
-    "Real Linux network, DNS and PTY execution (L)", "Fedora 44 RPM build and installed checks (U)",
-}
-BUILD_JOBS = {"Fast checks (F)", "Fedora 44 RPM build and installed checks (U)"}
-GUEST_JOBS = {f"Fedora 44 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES}
 ACCEPTANCE = "operator-acceptance-only"
+SUPPORTED_FEDORA = ("43", "44")
+RPM_GENERATION = "8"
+ARCHIVE_REPOS = """[agy-fedora-archive]
+name=Fedora 43 Everything archive
+baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/43/Everything/x86_64/os/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-43-x86_64
+sslverify=1
+skip_if_unavailable=0
+
+[agy-fedora-updates-archive]
+name=Fedora 43 final updates archive
+baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/updates/43/Everything/x86_64/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-43-x86_64
+sslverify=1
+skip_if_unavailable=0
+"""
+
+
+def build_jobs(fedora):
+    return {"Fast checks (F)", f"Fedora {fedora} RPM build and installed checks (U)"}
+
+
+def ci_jobs(fedora):
+    return build_jobs(fedora) | {"Real Linux identities, ACLs and sudo (L)",
+                                 "Real Linux network, DNS and PTY execution (L)"}
+
+
+def guest_suites(fedora):
+    suites = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup",
+              "setup-upgrade", "setup-upgrade-current")
+    return suites + ("setup-upgrade-fedora44", "migration") if fedora == "44" else suites
+
+
+def guest_jobs(fedora):
+    return {f"Fedora {fedora} boot, installed RPM and selected enforcing suite (V) ({suite})"
+            for suite in guest_suites(fedora)}
+
+
+def suite_record(fedora):
+    return "F,L,U,V(" + ",".join(guest_suites(fedora)) + ")"
+
+
+# Shared by the unprivileged action planner and the privileged recheck.
+UPGRADE_RULE = """
+def upgrade_allowed(current_release, current_arch, target_release):
+    current_generation, current_source, current_dist = current_release.split(".")
+    target_generation, target_source, target_dist = target_release.split(".")
+    if current_dist == "fc44" and target_dist == "fc43":
+        return False
+    return (int(current_generation) < int(target_generation)
+            or (current_generation == target_generation and current_source == target_source
+                and current_dist == "fc43" and target_dist == "fc44" and current_arch == "x86_64"))
+"""
+exec(UPGRADE_RULE)
 
 
 class Refused(RuntimeError):
@@ -86,9 +137,11 @@ def package():
 
 def preflight():
     os_release = platform.freedesktop_os_release()
-    if (os_release.get("ID") != "fedora" or os_release.get("VERSION_ID") != "44"
+    if (os_release.get("ID") != "fedora" or os_release.get("VERSION_ID") not in SUPPORTED_FEDORA
             or platform.machine() != "x86_64"):
-        raise Refused("This qualified installer targets Fedora 44 x86_64")
+        raise Refused("This installer supports Fedora 43 and Fedora 44 x86_64")
+    if FEDORA in SUPPORTED_FEDORA and os_release["VERSION_ID"] != FEDORA:
+        raise Refused(f"This bundle targets Fedora {FEDORA} x86_64. Obtain the Fedora {os_release['VERSION_ID']} x86_64 bundle.")
     if os.getuid() == 0 or os.getuid() != os.geteuid():
         raise Refused("Run bash ./install.sh as your ordinary KDE administrator, not with sudo")
     if (not Path("/run/systemd/system").is_dir()
@@ -98,6 +151,7 @@ def preflight():
     for path in (RPM, SUDO, DNF, "/usr/bin/python3"):
         if not os.access(path, os.X_OK):
             raise Refused("Missing native installation prerequisite: " + path)
+    return os_release["VERSION_ID"]
 
 
 def _qualification_json(url):
@@ -140,33 +194,36 @@ def qualified_jobs(run_id, attempt, workflow, events):
 
 
 def acceptance_digest(record):
-    fields = ("status", "suites", "rpm_sha256", "installer_sha256", "ci_evidence")
+    fields = ("status", "fedora", "architecture", "rpm_release", "suites", "source_commit",
+              "qualification_run", "qualification_attempt", "rpm_sha256", "installer_sha256", "ci_evidence")
     return hashlib.sha256(("\n".join(record[key] for key in fields) + "\n").encode()).hexdigest()
 
 
 def verify_qualification(record):
     """Verify native qualification, exact bundle bytes and separate CI evidence."""
     guests = qualified_jobs(RUN, ATTEMPT, ".github/workflows/fedora.yml", {"workflow_dispatch"})
-    if not GUEST_JOBS | {"Acceptance evidence " + acceptance_digest(record)} <= guests:
+    if not guest_jobs(FEDORA) | {f"Fedora {FEDORA} acceptance evidence " + acceptance_digest(record)} <= guests:
         raise Refused("GitHub qualification does not authenticate these exact distribution bytes")
     checked = set()
     for index, (run, attempt) in enumerate(ci_references(record["ci_evidence"])):
         jobs = qualified_jobs(run, attempt, ".github/workflows/ci.yml", {"push", "workflow_dispatch"})
-        if index == 0 and not BUILD_JOBS <= jobs:
+        if index == 0 and not build_jobs(FEDORA) <= jobs:
             raise Refused("GitHub did not confirm the tested RPM build")
         checked.update(jobs)
-    if not CI_JOBS <= checked:
+    if not ci_jobs(FEDORA) <= checked:
         raise Refused("Required installed checks did not pass on this source revision")
 
 
-def inspect_bundle():
+def inspect_bundle(host_fedora):
     # A raw source checkout cannot install arbitrary RPMs. The exact
     # distributed script comes from the same trusted qualification artifact.
-    if (not re.fullmatch(r"[a-f0-9]{40}", SOURCE)
+    if (FEDORA not in SUPPORTED_FEDORA or not re.fullmatch(r"[a-f0-9]{40}", SOURCE)
             or not re.fullmatch(r"[a-f0-9]{64}", DIGEST)
-            or not re.fullmatch(r"[0-9]+\." + SOURCE + r"\.fc44", RELEASE)
+            or RELEASE != f"{RPM_GENERATION}.{SOURCE}.fc{FEDORA}"
             or not re.fullmatch(r"[1-9][0-9]{0,17}", RUN) or not re.fullmatch(r"[1-9][0-9]{0,5}", ATTEMPT)):
         raise Refused("Use the official qualified distribution bundle, not a source checkout")
+    if host_fedora != FEDORA:
+        raise Refused(f"This bundle targets Fedora {FEDORA} x86_64. Obtain the Fedora {host_fedora} x86_64 bundle.")
     ci_references(CI_EVIDENCE)
     path = ROOT / "qualification.txt"
     if not path.is_file() or path.stat().st_size > 8192:
@@ -177,11 +234,11 @@ def inspect_bundle():
     record = dict(pairs)
     expected = {"source_commit": SOURCE, "rpm_sha256": DIGEST,
                 "qualification_run": RUN, "qualification_attempt": ATTEMPT,
-                "ci_evidence": CI_EVIDENCE,
+                "ci_evidence": CI_EVIDENCE, "fedora": FEDORA, "architecture": "x86_64", "rpm_release": RELEASE,
                 "installer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     if (set(record) != {*expected, "suites", "status"}
             or any(record.get(key) != value for key, value in expected.items())
-            or record["status"] != ACCEPTANCE or record["suites"] != SUITES):
+            or record["status"] != ACCEPTANCE or record["suites"] != suite_record(FEDORA)):
         raise Refused("Bundle does not match the pinned qualification")
     fd = os.open(ROOT / "agy-box-cli.rpm", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     stream = os.fdopen(fd, "rb")
@@ -191,6 +248,10 @@ def inspect_bundle():
             raise Refused("Invalid qualified RPM file")
         if hashlib.file_digest(stream, "sha256").hexdigest() != DIGEST:
             raise Refused("RPM checksum does not match the pinned qualification")
+        meta = command([RPM, "-qp", "--qf", "%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}",
+                        str(ROOT / "agy-box-cli.rpm")], capture=True, operation="qualified RPM identity")
+        if meta.stdout != f"agy-box-cli|0.1.0|{RELEASE}|x86_64".encode("ascii"):
+            raise Refused("Qualified RPM package identity mismatch")
         verify_qualification(record)
         stream.seek(0)
         return stream, record["status"]
@@ -207,8 +268,8 @@ def candidate_action(installed, action):
         return "install"
     if installed == target:
         return "same"
-    current = installed.split("|")[1]
-    if int(current.split(".")[0]) >= int(RELEASE.split(".")[0]):
+    _, current, arch = installed.split("|")
+    if not upgrade_allowed(current, arch, RELEASE):
         raise Refused("Refusing downgrade or different build with the same RPM release")
     return "upgrade"
 
@@ -216,11 +277,14 @@ def candidate_action(installed, action):
 # The privileged helper reopens the nonsecret RPM, copies and rehashes its
 # bytes into root-private staging, and invokes native DNF on that exact copy.
 # Never relay binary RPM contents through sudo's terminal I/O.
-TRANSACTION = '''
-import hashlib, os, re, stat, subprocess, sys, tempfile
+TRANSACTION = "ARCHIVE_REPOS = " + repr(ARCHIVE_REPOS) + "\n" + UPGRADE_RULE + '''
+import hashlib, os, platform, re, stat, subprocess, sys, tempfile
 digest, release, mode, source_path = sys.argv[1:]
+host = platform.freedesktop_os_release()
+fedora = host.get("VERSION_ID")
 if (os.geteuid() != 0 or not re.fullmatch(r"[a-f0-9]{64}", digest)
-        or not re.fullmatch(r"[0-9]+\\.[a-f0-9]{40}\\.fc44", release)
+        or host.get("ID") != "fedora" or fedora not in ("43", "44") or platform.machine() != "x86_64"
+        or not re.fullmatch(r"[0-9]+\\.[a-f0-9]{40}\\.fc" + fedora, release)
         or mode not in ("install", "upgrade", "reinstall")):
     raise SystemExit(3)
 os.umask(0o077)
@@ -253,12 +317,21 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
     else:
         if current.returncode != 0 or not re.fullmatch(rb"0\\.1\\.0\\|[0-9]+\\.[a-f0-9]{40}\\.fc(?:43|44)\\|(?:noarch|x86_64)", current.stdout):
             raise SystemExit(3)
-        if mode == "upgrade" and int(current.stdout.split(b"|")[1].split(b".")[0]) >= int(release.split(".")[0]):
-            raise SystemExit(3)
+        if mode == "upgrade":
+            _, current_release, current_arch = current.stdout.decode("ascii").split("|")
+            if not upgrade_allowed(current_release, current_arch, release):
+                raise SystemExit(3)
         if mode == "reinstall" and current.stdout != target:
             raise SystemExit(3)
     def install_exact():
-        subprocess.run(["/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", mode, path],
+        repos = []
+        if fedora == "43":
+            repo_dir = os.path.join(tmp, "repos")
+            os.mkdir(repo_dir, mode=0o700)
+            with open(os.path.join(repo_dir, "fedora-archive.repo"), "x", encoding="ascii") as repo:
+                repo.write(ARCHIVE_REPOS)
+            repos.append("--setopt=reposdir=" + repo_dir)
+        subprocess.run(["/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", *repos, mode, path],
                        stdin=subprocess.DEVNULL, check=True, timeout=900)
         installed = subprocess.check_output(
             ["/usr/bin/rpm", "-q", "--qf", "%{VERSION}|%{RELEASE}|%{ARCH}", "agy-box-cli"])
@@ -659,7 +732,7 @@ def main():
     parser.add_argument("action", choices=("install", "update", "uninstall", "doctor"), nargs="?")
     action = parser.parse_args().action
     os.umask(0o077)
-    preflight()
+    host_fedora = preflight()
     installed = package()
     if action is None:
         if installed is None:
@@ -691,7 +764,7 @@ def main():
             raise Refused("Native uninstall incomplete; run Installation doctor")
         print("Manager removed. Private homes, configuration and workspace retained.")
         return 0
-    stream, provenance = inspect_bundle()  # verify before any elevation
+    stream, provenance = inspect_bundle(host_fedora)  # verify before any elevation
     with stream:
         mode = candidate_action(installed, action)
         print("Verified qualified package: " + RELEASE + " (" + provenance + ")")
@@ -704,11 +777,17 @@ def main():
             # may require a password even when the requested command is NOPASSWD.
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode,
                      str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
-        elif setup_state().get("package_maintenance") or not verify_package():
-            if not confirm("Resume or repair the installed package using these exact qualified bytes?"):
+        else:
+            state = setup_state()
+            repair = state.get("package_maintenance") or not verify_package()
+            reinstall = action == "install" and state.get("initialized") and state.get("agy") == "valid"
+            label = ("Resume or repair the installed package using these exact qualified bytes?"
+                     if repair else "Reinstall this exact package and retain all box data?")
+            if (repair or reinstall) and confirm(label):
+                command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall",
+                         str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
+            elif repair:
                 raise Refused("Package repair not approved")
-            command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall",
-                     str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
     return finish_setup()
 
 

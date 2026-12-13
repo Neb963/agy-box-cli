@@ -49,11 +49,17 @@ jobs:
           echo "Commit: $GITHUB_SHA"
           python3 -m scripts.fast_checks
   userspace:
-    name: Fedora 44 RPM build and installed checks (U)
+    name: Fedora ${{ matrix.fedora }} RPM build and installed checks (U)
     needs: [scope, fast]
     if: needs.scope.outputs.package == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['43', '44']
+    env:
+      FEDORA_TARGET: ${{ matrix.fedora }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -66,7 +72,7 @@ jobs:
           echo "Userspace-tested RPM: commit=$GITHUB_SHA rpm_sha256=$digest"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: development-rpm-${{ github.sha }}-${{ github.run_attempt }}
+          name: development-rpm-fc${{ matrix.fedora }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/agy-box-candidate/*
           if-no-files-found: error
           retention-days: 2

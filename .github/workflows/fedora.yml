@@ -2,6 +2,12 @@ name: Fedora guest
 on:
   workflow_dispatch:
     inputs:
+      fedora:
+        description: Native Fedora x86_64 target
+        required: true
+        default: '44'
+        type: choice
+        options: ['43', '44']
       suite:
         description: Implemented guest verification group
         required: true
@@ -20,6 +26,8 @@ on:
           - setup
           - setup-upgrade
           - setup-upgrade-current
+          - setup-upgrade-fedora44
+          - migration
           - p17
           - full
       ci_run:
@@ -34,8 +42,10 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: fedora-guest-${{ github.repository }}
+  group: fedora-guest-${{ github.repository }}-fc${{ inputs.fedora }}
   cancel-in-progress: false
+env:
+  FEDORA_TARGET: ${{ inputs.fedora }}
 jobs:
   candidate:
     name: Verify and prepare the installed candidate
@@ -46,6 +56,8 @@ jobs:
       installer_sha256: ${{ steps.reuse.outputs.installer_sha256 }}
       qualification_sha256: ${{ steps.reuse.outputs.qualification_sha256 }}
       acceptance_digest: ${{ steps.reuse.outputs.acceptance_digest }}
+      migration_sha256: ${{ steps.reuse.outputs.migration_sha256 }}
+      suites: ${{ steps.reuse.outputs.suites }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -62,18 +74,18 @@ jobs:
           python3 -m scripts.fedora_candidate "$RUNNER_TEMP/agy-box-candidate"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: guest-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          name: guest-candidate-fc${{ inputs.fedora }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/agy-box-candidate/*
           if-no-files-found: error
           retention-days: 2
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/agy-fedora-image
-          key: agy-fedora-image-${{ hashFiles('scripts/fedora_image.sh') }}
+          key: agy-fedora-image-fc${{ inputs.fedora }}-${{ hashFiles('scripts/fedora_image.sh') }}
       - name: Prepare and verify immutable Fedora inputs
         run: bash scripts/fedora_image.sh "$RUNNER_TEMP/agy-fedora-image"
   package:
-    name: Fedora 44 boot, installed RPM and selected enforcing suite (V)
+    name: Fedora ${{ inputs.fedora }} boot, installed RPM and selected enforcing suite (V) (${{ matrix.suite }})
     needs: candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 65
@@ -81,9 +93,10 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated","setup","setup-upgrade","setup-upgrade-current"]' || inputs.suite == 'p17' && '["network","network-updated","setup","setup-upgrade","setup-upgrade-current"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(needs.candidate.outputs.suites) }}
     env:
       SUITE: ${{ matrix.suite }}
+      MIGRATION_SHA256: ${{ needs.candidate.outputs.migration_sha256 }}
       RPM_SHA256: ${{ needs.candidate.outputs.rpm_sha256 }}
       INSTALLER_SHA256: ${{ needs.candidate.outputs.installer_sha256 }}
       QUALIFICATION_SHA256: ${{ needs.candidate.outputs.qualification_sha256 }}
@@ -93,13 +106,13 @@ jobs:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade || $SUITE == setup || $SUITE == setup-upgrade || $SUITE == setup-upgrade-current ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade || $SUITE == setup || $SUITE == setup-upgrade || $SUITE == setup-upgrade-current || $SUITE == setup-upgrade-fedora44 || $SUITE == migration ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ && $INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]]
-          echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"
+          echo "Guest checkpoint: fedora=$FEDORA_TARGET commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: guest-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          name: guest-candidate-fc${{ inputs.fedora }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/agy-box-candidate
       - name: Verify the shared userspace-tested RPM
         run: |
@@ -139,12 +152,21 @@ jobs:
           run-id: 47544879581
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/agy-box-baseline
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: matrix.suite == 'setup-upgrade-fedora44'
+        continue-on-error: true
+        with:
+          name: acceptance-candidate-260f27a88a6cace3ece1cb33f3b65708650e13f5
+          run-id: 49161279489
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/agy-box-baseline
       - name: Verify pinned historical upgrade input before guest setup
         if: matrix.suite == 'upgrade' || startsWith(matrix.suite, 'setup-upgrade')
         env:
           ESCROW_P16: ${{ vars.AGY_P16_BASELINE_ARCHIVE }}
           ESCROW_P17: ${{ vars.AGY_RELEASE4_BASELINE_ARCHIVE }}
           ESCROW_CURRENT: ${{ vars.AGY_RELEASE5_BASELINE_ARCHIVE }}
+          ESCROW_FEDORA44: ${{ vars.AGY_FEDORA44_BASELINE_ARCHIVE }}
         run: |
           baseline="$RUNNER_TEMP/agy-box-baseline"
           mkdir -p "$baseline"
@@ -162,6 +184,10 @@ jobs:
               rpm=756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467
               archive=89ae1ecf60c70ae72b475b7cb14e74b4d494d808da1680dc70cd3a9125dcb053
               escrow="$ESCROW_CURRENT" ;;
+            setup-upgrade-fedora44)
+              rpm=595b02a4d6538800ef02e57b0247aa74be65a8aa0eaed5594aceb95480e416d2
+              archive=d6fde40994f70aeaf5ee59072c38ecdced223ab74c331e5b6933c5eeda5511f2
+              escrow="$ESCROW_FEDORA44" ;;
             *) exit 2 ;;
           esac
           if [[ ! -f agy-box-cli.rpm ]]; then
@@ -185,18 +211,25 @@ jobs:
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/agy-fedora-image
-          key: agy-fedora-image-${{ hashFiles('scripts/fedora_image.sh') }}
+          key: agy-fedora-image-fc${{ inputs.fedora }}-${{ hashFiles('scripts/fedora_image.sh') }}
       - name: Verify signed image, boot disposable guest and test installed RPM
         env:
           AGY_FEDORA_IMAGE_CACHE: ${{ runner.temp }}/agy-fedora-image
         run: |
-          if [[ $SUITE == upgrade || $SUITE == setup-upgrade || $SUITE == setup-upgrade-current ]]; then
+          if [[ $SUITE == migration ]]; then
+            [[ $MIGRATION_SHA256 =~ ^[0-9a-f]{64}$ ]]
+            baseline="$RUNNER_TEMP/agy-box-baseline"
+            mkdir "$baseline"
+            install -m 0644 "$RUNNER_TEMP/agy-box-candidate/migration-fc43.rpm" "$baseline/agy-box-cli.rpm"
+            printf '%s  %s\n' "$MIGRATION_SHA256" agy-box-cli.rpm > "$baseline/agy-box-cli.rpm.sha256"
+            bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE" "$baseline"
+          elif [[ $SUITE == upgrade || $SUITE == setup-upgrade* ]]; then
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE" "$RUNNER_TEMP/agy-box-baseline"
           else
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
           fi
   acceptance:
-    name: Acceptance evidence ${{ needs.candidate.outputs.acceptance_digest }}
+    name: Fedora ${{ inputs.fedora }} acceptance evidence ${{ needs.candidate.outputs.acceptance_digest }}
     if: inputs.suite == 'full'
     needs: [candidate, package]
     runs-on: ubuntu-24.04
@@ -208,7 +241,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: guest-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          name: guest-candidate-fc${{ inputs.fedora }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/agy-box-candidate
       - name: Verify bytes and record qualification provenance
         run: |
@@ -220,12 +253,19 @@ jobs:
           printf '%s  %s\n' "$INSTALLER_SHA256" install.sh | sha256sum -c
           printf '%s  %s\n' "$QUALIFICATION_SHA256" qualification.txt | sha256sum -c
           grep -Fx "source_commit=$GITHUB_SHA" qualification.txt
+          grep -Fx "fedora=$FEDORA_TARGET" qualification.txt
+          grep -Fx "architecture=x86_64" qualification.txt
           grep -Fx "qualification_run=$GITHUB_RUN_ID" qualification.txt
           grep -Fx "qualification_attempt=$GITHUB_RUN_ATTEMPT" qualification.txt
           grep -Fx 'status=operator-acceptance-only' qualification.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: acceptance-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/agy-box-candidate/*
+          name: acceptance-candidate-fc${{ inputs.fedora }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/agy-box-candidate/agy-box-cli.rpm
+            ${{ runner.temp }}/agy-box-candidate/agy-box-cli.rpm.sha256
+            ${{ runner.temp }}/agy-box-candidate/install.sh
+            ${{ runner.temp }}/agy-box-candidate/install.sh.sha256
+            ${{ runner.temp }}/agy-box-candidate/qualification.txt
           if-no-files-found: error
           retention-days: 90

@@ -607,6 +607,14 @@ The matrix used synthetic credentials, histories and provider endpoints with rea
 | SETUP-01 | V fresh and installer upgrades on supported Fedora 44 exercised the exact installer and RPM, native dependencies, verified version isolation, private paste, missing authorization, safe resume and retaining uninstall and reinstall. | Exercise the qualified installer with the actual KDE session, dedicated key and manually authorized provider accounts. |
 | HOST-01 | Every V suite used the verified Fedora 44 guest image and SELinux enforcing. Ten audited operation windows including reboot and upgrades verified a native sentinel and zero lost records. | Record the supported target platform and native component versions, enforcing policy, relevant domains and disposition of observed AVCs. |
 
+### Dual Fedora qualification
+
+P17 remains active. Fedora 43 and Fedora 44 x86_64 are both application targets. Fedora 43's Fedora lifecycle ended on December 2, 2026. Its native dependencies come from Fedora's HTTPS archives and retain package signature verification. Earlier Fedora 43 and Fedora 44 qualification records above remain historical evidence.
+
+Both targets now build release 8 from the same commit, with separate RPMs, image caches, native job identities and authenticated artifacts. The Fedora 44 gate also requires a retained update from the exact release-7 Fedora 44 artifact and a native DNF transition from the same-source Fedora 43 package in an enforcing Fedora 44 guest. The latter exercises the package state found after an OS upgrade. Complete OS upgrade testing remains separate.
+
+Local system Python passed 140 fast tests. Hosted installed and enforcing checks remain open for this increment.
+
 ## Phase closure
 
 Mark major tasks complete only after implementation and the prescribed checks pass. Record the actual tested code SHA and run links, plus explicitly permitted operator residuals. The next phase begins only on the next operator instruction. P16 reconciles every SPEC §11 acceptance ID against automated evidence and operator residuals; P17 records operator results and releases the exact qualified artifact. No mandatory assertion is waived by deferral.

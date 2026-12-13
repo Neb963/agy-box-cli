@@ -10,6 +10,11 @@ import sys
 def main():
     source, output = (Path(arg) for arg in sys.argv[1:])
     commit = os.environ["GITHUB_SHA"]
+    fedora = os.environ["FEDORA_TARGET"]
+    template = runpy.run_path(str(source))
+    if fedora not in template["SUPPORTED_FEDORA"]:
+        raise SystemExit("Unsupported Fedora target")
+    release = f'{template["RPM_GENERATION"]}.{commit}.fc{fedora}'
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not run.isdecimal() or not attempt.isdecimal():
@@ -18,7 +23,8 @@ def main():
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     text = source.read_text(encoding="utf-8")
     for key, value in {
-        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": "7." + commit + ".fc44",
+        "SOURCE_COMMIT": commit, "RPM_SHA256": digest, "RPM_RELEASE": release,
+        "FEDORA_TARGET": fedora,
         "QUALIFICATION_RUN": run, "QUALIFICATION_ATTEMPT": attempt,
         "CI_EVIDENCE": os.environ["AGY_CI_EVIDENCE"],
     }.items():
@@ -36,7 +42,8 @@ def main():
     installer["ci_references"](os.environ["AGY_CI_EVIDENCE"])
     record = {"source_commit": commit, "rpm_sha256": digest, "qualification_run": run,
               "qualification_attempt": attempt, "installer_sha256": installer_digest,
-              "ci_evidence": os.environ["AGY_CI_EVIDENCE"], "suites": installer["SUITES"],
+              "ci_evidence": os.environ["AGY_CI_EVIDENCE"], "suites": installer["suite_record"](fedora),
+              "fedora": fedora, "architecture": "x86_64", "rpm_release": release,
               "status": installer["ACCEPTANCE"]}
     manifest = "".join(f"{key}={value}\n" for key, value in record.items()).encode("ascii")
     (output / "qualification.txt").write_bytes(manifest)

@@ -77,6 +77,16 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(set(fixed) - set(workload), {"--property=ProtectKernelTunables=yes"})
         self.assertFalse(set(workload) - set(fixed))
 
+    def test_offline_mounts_are_independent_of_active_runtime(self):
+        base = runtime.path(self.box)
+        with patch("agy_box_cli.runtime.os.path.isdir", return_value=True), \
+             patch("agy_box_cli.runtime.os.path.realpath", return_value="/etc/resolv.conf"):
+            properties = runtime.mount_properties(self.box, offline=True)
+        self.assertIn(base + "/inspect/run:/run", properties[1].split())
+        self.assertIn(base + "/inspect/var-tmp:/var/tmp", properties[0].split())
+        for item in (base + "/run:/run", runtime.display.MOUNT, "TemporaryFileSystem"):
+            self.assertNotIn(item, " ".join(properties))
+
     def test_stop_waits_only_for_kernel_exit_completion(self):
         for state in ("EXITING", "GONE"):
             with patch.object(execution, "units", return_value=[]), \

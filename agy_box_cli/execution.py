@@ -580,7 +580,7 @@ def inspect_locked(box, config, *, diagnostic=False, credential_pids=None):
     intent = Intent(box.id, secrets.token_hex(8))
     _save(intent, "inspect")
     try:
-        runtime.prepare(box)
+        runtime.prepare(box, offline=credential_pids is None)
         args = inspection_arguments(box, intent, diagnostic=diagnostic, credential_pids=credential_pids)
         purpose = "COLLECTION" if credential_pids is not None else "HISTORY"
         _log("doctor" if diagnostic else "conversations", box, purpose + "_START", intent.nonce)

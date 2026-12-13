@@ -12,6 +12,7 @@ on:
       - agy_box_cli/credentials.py
       - tests/unit/test_credentials.py
       - agy_box_cli/execution.py
+      - agy_box_cli/runtime.py
       - tests/unit/test_execution.py
       - packaging/weston.ini
       - packaging/agy-box-cli.spec

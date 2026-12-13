@@ -87,7 +87,57 @@ def _fixed_file(fd, filename, content):
             raise StateError("Unexpected private runtime configuration")
 
 
-def prepare(box):
+def _prepare_resolver(run):
+    systemd = _directory(run, "systemd", 0o755)
+    try:
+        resolved = _directory(systemd, "resolve", 0o755)
+        try:
+            for filename in ("stub-resolv.conf", "resolv.conf"):
+                _fixed_file(resolved, filename, RESOLV)
+                fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=resolved)
+                try:
+                    info = os.fstat(fd)
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o644)):
+                        raise StateError("Unsafe private resolver file")
+                    _label_mount_source(fd, "/run/systemd/resolve/" + filename)
+                finally:
+                    os.close(fd)
+            if set(os.listdir(resolved)) != {"stub-resolv.conf", "resolv.conf"}:
+                raise StateError("Unexpected socket or file in private resolver directory")
+        finally:
+            os.close(resolved)
+    finally:
+        os.close(systemd)
+
+
+def _prepare_temp(root):
+    for filename, destination in (("tmp", "/tmp"), ("var-tmp", "/var/tmp"), ("shm", "/dev/shm")):
+        fd = _directory(root, filename, 0o1777)
+        try:
+            _label_mount_source(fd, destination)
+        finally:
+            os.close(fd)
+
+
+def _prepare_inspection(root):
+    inspect = _directory(root, "inspect", 0o700)
+    try:
+        run = _directory(inspect, "run", 0o755)
+        try:
+            _prepare_resolver(run)
+            if set(os.listdir(run)) != {"systemd"}:
+                raise StateError("Unexpected offline /run contents")
+        finally:
+            os.close(run)
+        _prepare_temp(inspect)
+        if set(os.listdir(inspect)) != {"run", "tmp", "var-tmp", "shm"}:
+            raise StateError("Unexpected offline mount sources")
+    finally:
+        os.close(inspect)
+
+
+def prepare(box, *, offline=False):
     with open_trusted_directory(RUNTIME_DIR) as parent:
         root = _directory(parent, name(box), 0o700)
         try:
@@ -98,28 +148,7 @@ def prepare(box):
                     os.close(_directory(user, str(box.uid), 0o700, box.uid, box.gid))
                 finally:
                     os.close(user)
-                systemd = _directory(run, "systemd", 0o755)
-                try:
-                    resolved = _directory(systemd, "resolve", 0o755)
-                    try:
-                        for filename in ("stub-resolv.conf", "resolv.conf"):
-                            _fixed_file(resolved, filename, RESOLV)
-                            fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                         dir_fd=resolved)
-                            try:
-                                info = os.fstat(fd)
-                                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                                        or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o644)):
-                                    raise StateError("Unsafe private resolver file")
-                                _label_mount_source(fd, "/run/systemd/resolve/" + filename)
-                            finally:
-                                os.close(fd)
-                        if set(os.listdir(resolved)) != {"stub-resolv.conf", "resolv.conf"}:
-                            raise StateError("Unexpected socket or file in private resolver directory")
-                    finally:
-                        os.close(resolved)
-                finally:
-                    os.close(systemd)
+                _prepare_resolver(run)
                 os.close(_directory(run, "lock", 0o1777))
                 os.close(_directory(run, "agy-box-display", 0o755))
                 private_bus = _directory(run, credentials.DIRECTORY, 0o755)
@@ -144,15 +173,11 @@ def prepare(box):
                     raise StateError("Unexpected private /run contents")
             finally:
                 os.close(run)
-            for filename, destination in (("tmp", "/tmp"), ("var-tmp", "/var/tmp"),
-                                          ("shm", "/dev/shm")):
-                fd = _directory(root, filename, 0o1777)
-                try:
-                    _label_mount_source(fd, destination)
-                finally:
-                    os.close(fd)
+            _prepare_temp(root)
+            if offline:
+                _prepare_inspection(root)
             _fixed_file(root, "nsswitch.conf", NSS)
-            if set(os.listdir(root)) != {"run", "tmp", "var-tmp", "shm", "nsswitch.conf"}:
+            if set(os.listdir(root)) - {"run", "tmp", "var-tmp", "shm", "inspect", "nsswitch.conf"}:
                 raise StateError("Unexpected private runtime resources")
         finally:
             os.close(root)
@@ -160,12 +185,15 @@ def prepare(box):
 
 def mount_properties(box, *, rootless=False, offline=False):
     base = path(box)
-    # Whole prepopulated /run bind, never a partial mask of a host IPC socket.
-    # Both supported distro symlink targets already exist in the private tree.
-    binds = [base + "/run:/run"]
-    if not offline:
-        binds.extend((base + "/tmp:/tmp", base + "/var-tmp:/var/tmp", base + "/shm:/dev/shm"))
+    source = base + "/inspect" if offline else base
+    binds = [source + "/tmp:/tmp", source + "/var-tmp:/var/tmp", source + "/shm:/dev/shm"]
     readonly = [base + "/nsswitch.conf:/etc/nsswitch.conf"]
+    # Bind an entire manager-owned /run. The offline source has only resolver
+    # configuration, so its view never depends on nested mount ordering.
+    if offline:
+        readonly.append(source + "/run:/run")
+    else:
+        binds.append(source + "/run:/run")
     if not offline and os.path.isdir(display.path(box.id)):
         readonly.append(display.path(box.id) + ":" + display.MOUNT)
     target = os.path.realpath("/etc/resolv.conf")
@@ -173,14 +201,9 @@ def mount_properties(box, *, rootless=False, offline=False):
         if target.startswith("/run/"):
             # Other distro resolv.conf symlinks must be handled explicitly.
             raise StateError("Unsupported host resolver configuration symlink")
-        readonly.append(base + "/run/systemd/resolve/stub-resolv.conf:/etc/resolv.conf")
+        readonly.append(source + "/run/systemd/resolve/stub-resolv.conf:/etc/resolv.conf")
     mounts = ("--property=BindPaths=" + " ".join(binds),
               "--property=BindReadOnlyPaths=" + " ".join(readonly))
-    if offline:
-        # Use the known private resolver/NSS mount and cover the active
-        # user-runtime tree with empty mounts. No display socket is bound.
-        mounts += ("--property=TemporaryFileSystem=/run/user:mode=0755 /tmp:mode=1777 "
-                   "/var/tmp:mode=1777 /dev/shm:mode=1777",)
     return (*mounts,
             "--property=InaccessiblePaths=-/var/lib/sss/pipes -/var/spool -/var/lib/docker "
             "-/var/lib/containers -/var/lib/libvirt -/var/lib/snapd "

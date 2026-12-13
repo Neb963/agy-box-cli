@@ -404,11 +404,19 @@ def native_konsole(cfg, box, user, who):
 def verify_nested_permissions(session, user, who):
     # Exercise actual native authorization as the box UID, not just the
     # compositor's socket ownership or an operator-side registry listing.
-    native_fullscreen(session.box, user, who, enabled=True)
+    x, y, width, height, _, _ = focus_panel(session.box, user, who)
+    driver = subprocess.Popen([INPUT], stdin=subprocess.PIPE, stderr=subprocess.PIPE, **who)
     try:
+        driver.stdin.write(f"move {int(x + width / 2)} {int(y + height / 2)}\n".encode())
+        driver.stdin.flush()
         verify_nested_protocols(session)
     finally:
-        native_fullscreen(session.box, user, who, enabled=False)
+        driver.stdin.close()
+        try:
+            driver.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            terminate(driver)
+        driver.stderr.close()
 
 
 def verify_nested_protocols(session):
@@ -458,7 +466,7 @@ if 'weston_capture_v1' in names:
             pending = set()
             done = 0
             for line in os.pread(trace.fileno(), 2 * 1024 * 1024, 0).splitlines():
-                frame = re.search(rb'wl_surface[@#][0-9]+[.]frame\(new id wl_callback[@#]([0-9]+)\)', line)
+                frame = re.search(rb'wl_surface[@#][0-9]+[.]frame[(]new id wl_callback[@#]([0-9]+)[)]', line)
                 reply = re.search(rb'wl_callback[@#]([0-9]+)[.]done[(]', line)
                 if frame:
                     pending.add(frame[1])
@@ -622,11 +630,11 @@ def native_fullscreen(box, user, who, *, enabled):
     g = focus_panel(box, user, who)
     if bool(g[5]) != enabled:
         # Weston backend requires an entered pointer/output. Move the
-        # actual parent seat into the intended outer window before sending
-        # its native Ctrl+Alt+F binding; KWin activation alone is not enough.
+        # actual parent seat into the intended outer window and give its
+        # surface native click focus before sending Ctrl+Alt+F.
         x = max(1, min(1438, int(g[0] + g[2] / 2)))
         y = max(1, min(998, int(g[1] + g[3] / 2)))
-        send_input(who, f"move {x} {y}\nkey 29 1\nkey 56 1\ntap 33\nkey 56 0\nkey 29 0\n")
+        send_input(who, f"click {x} {y}\nkey 29 1\nkey 56 1\ntap 33\nkey 56 0\nkey 29 0\n")
         time.sleep(1)
         g = focus_panel(box, user, who)
     check(bool(g[5]) == enabled, "Native Weston fullscreen binding did not change actual window state")

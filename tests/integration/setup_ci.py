@@ -24,6 +24,8 @@ import tempfile
 import termios
 import threading
 import time
+import tomllib
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -498,7 +500,9 @@ def upgrade_snapshot(box_id):
         info = path.stat()
         fingerprints[path] = (hashlib.sha256(path.read_bytes()).digest(),
                               info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
-    return box, fingerprints
+    # The parent runs this in a fresh process before and after the
+    # replacement, so its native identity code comes from the installed RPM.
+    print(hashlib.sha256(repr((box, fingerprints)).encode()).hexdigest())
 
 
 def verify_live_upgrade(box_id, old_unit, before, legacy):
@@ -673,8 +677,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
               required=(b"Package maintenance: PENDING", b"NOT READY"))
         maintenance.unlink()
         legacy = suite == "setup-upgrade-current"
-        live_update = legacy or suite in ("setup-upgrade-fedora44", "migration")
-        with live_upgrade_shell(legacy) if live_update else nullcontext() as live:
+        modern = suite in ("setup-upgrade-fedora44", "migration")
+        with live_upgrade_shell(legacy) if legacy or modern else nullcontext() as live:
             required = (b"NOT READY",)
             if live is not None:
                 box_id, old_unit = live
@@ -682,7 +686,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
                 if legacy:
                     required += (b"Legacy interactive shells can require forced termination during Update.",)
                 else:
-                    retained = upgrade_snapshot(box_id)
+                    snapshot = (sys.executable, "-I", __file__, "--upgrade-snapshot", box_id)
+                    retained = command(*snapshot)
             # Exercise the durable old-RPM checkpoint after establishing the
             # live workload. Historical cases observe a newly acquired lock.
             if suite == "migration":
@@ -691,17 +696,26 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
             else:
                 observer = upgrade_observer(old_id)
             try:
-                drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
-                                         (b"Approve this exact executable", b"y\n"),
-                                         (b"Open gh's native browser login now", b"n\n")],
-                      user, expected=3, hidden=(private,), required=required,
-                      forbidden=(b"Paste now", b"Shared workspace"))
+                prompts = [(b"Upgrade to this package", b"y\n")]
+                forbidden = (b"Paste now", b"Shared workspace")
+                if modern:
+                    saved_config = Path("/etc/agy-box-cli/config.toml").read_text()
+                    session = readiness_fixture(user, SimpleNamespace(**tomllib.loads(saved_config)), token)
+                    required += (b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"Incomplete box:")
+                    forbidden += (b"Approve this exact executable", b"Open gh's native browser login now")
+                else:
+                    session = nullcontext("wayland-0")
+                    prompts.extend([(b"Approve this exact executable", b"y\n"),
+                                    (b"Open gh's native browser login now", b"n\n")])
+                with session as wayland:
+                    drive(bundle, ["update"], prompts, user, expected=3, hidden=(private, token),
+                          required=required, forbidden=forbidden, wayland_display=wayland)
                 if observer is not None:
                     check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
                 if live is not None:
                     verify_live_upgrade(box_id, old_unit, before, legacy)
                     if not legacy:
-                        check(upgrade_snapshot(box_id) == retained, "Native Update changed protected state")
+                        check(command(*snapshot) == retained, "Native Update changed protected state")
                         print("PASS: Update retained numeric identity, histories, profile, launchers, "
                               "native authorization, VPN configuration and shared workspace", flush=True)
             finally:
@@ -787,9 +801,12 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
 
 
 if __name__ == "__main__":
+    check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable setup guest only")
     if len(sys.argv) == 4 and sys.argv[1] == "--upgrade-live":
-        check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable setup guest only")
         live_shell_fixture(Path(sys.argv[2]), sys.argv[3] == "legacy")
+        raise SystemExit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--upgrade-snapshot":
+        upgrade_snapshot(sys.argv[2])
         raise SystemExit(0)
     bundle = Path(sys.argv[1])
     previous = Path(sys.argv[2]) if len(sys.argv) == 4 else None

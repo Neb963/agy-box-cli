@@ -585,6 +585,11 @@ management.stop(sys.argv[1])
               "Controller interruption did not leave the original native Stop job active")
         refused = Session(box, cfg, reject="Interrupted execution operation; run stop before opening")
         refused.close()
+        copy = subprocess.run([CLI, "copy", box.id, other.box.id, "11111111-1111-4111-8111-111111111111"],
+                              capture_output=True, timeout=8)
+        check(copy.returncode == 3 and b"Interrupted execution operation; run stop before copying" in copy.stderr
+              and b"copy --recover" not in copy.stderr,
+              "Public Copy did not preserve the interrupted shutdown exclusion")
         result = public_stop()
         elapsed = time.monotonic() - before
         check(result.returncode == 0 and b"Systemd forced workload termination." in result.stdout

@@ -730,12 +730,16 @@ def _stop_units(box, owned, deadline, *, quiescent=()):
 @contextmanager
 def _keep_stop_results(owned, deadline):
     """Hold systemd references on a private host bus until we read the results."""
-    bus = None
     if not owned:
         yield
         return
     try:
         import dbus
+    except ImportError:
+        yield
+        return
+    bus = None
+    try:
         try:
             bus = dbus.bus.BusConnection("unix:path=/run/dbus/system_bus_socket")
             manager = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
@@ -751,7 +755,10 @@ def _keep_stop_results(owned, deadline):
         yield
     finally:
         if bus is not None:
-            bus.close()
+            try:
+                bus.close()
+            except dbus.DBusException:
+                pass
 
 
 def _stop_quality(workloads, results, recovering):
@@ -781,9 +788,9 @@ def stop_locked(box):
         raise StateError("Conversation transfer incomplete; run copy --recover")
     previous = _intent(box.id, "stop")
     intent = previous or Intent(box.id, secrets.token_hex(8))
-    _save(intent, "stop")
     stage, remaining, quality = "EXCLUSION", "RUNTIME", "UNKNOWN"
     try:
+        _save(intent, "stop")
         for kind in ("start", "auth", "inspect"):
             _clear(box.id, kind)
         if host_guard.running_systemd():

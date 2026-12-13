@@ -94,7 +94,7 @@ def stop_observed(box):
                 print("Native stop residual:", error.exit_state, category, place, network, flush=True)
             raise
     with patch.object(execution, "verify_processes", side_effect=observe):
-        management.stop(box.id)
+        return management.stop(box.id)
 
 
 def reaping_regression(box):
@@ -992,8 +992,36 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
                 raise
         print("PASS: both native browsers returned the issued cookie and committed encrypted data before Stop",
               flush=True)
-        stop_observed(a)
-        stop_observed(b)
+        credential_fixture = runpy.run_path(str(Path(__file__).with_name("credential_ci.py")))
+        stop_fixture = runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))
+        peer_pids = credential_fixture["actual_pids"](b)
+        peer_display = display._info(b, user)["MainPID"]
+        peer_socket = Path(display.path(b.id)) / display.SOCKET
+        peer_socket_identity = (peer_socket.stat().st_dev, peer_socket.stat().st_ino)
+        peer_clipboard = b"second isolated desktop clipboard remains in place"
+        focus_panel(b, user, who)
+        sb.run(credential_fixture["code"](f"""
+store()
+lookup()
+subprocess.run(['/usr/bin/wl-copy','--type','text/plain;charset=utf-8'],
+               input={peer_clipboard!r},check=True,timeout=10)
+"""))
+        first_units = stop_fixture["shell_units"](a)
+        check(stop_observed(a) == "GRACEFUL", "Native browser workload on A did not stop gracefully")
+        stop_fixture["check_graceful_stop"](first_units)
+        check(credential_fixture["actual_pids"](b) == peer_pids and display._info(b, user)["MainPID"] == peer_display
+              and (peer_socket.stat().st_dev, peer_socket.stat().st_ino) == peer_socket_identity,
+              "Stopping A changed B's credential or display resources")
+        check_shell(sb, cfg, fixture.EXIT_B, fixture.TARGET, fixture.PORT)
+        sb.run(credential_fixture["code"](f"""
+lookup()
+assert subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newline'],
+                               timeout=10) == {peer_clipboard!r}
+"""))
+        second_units = stop_fixture["shell_units"](b)
+        check(stop_observed(b) == "GRACEFUL", "Native browser workload on B did not stop gracefully")
+        stop_fixture["check_graceful_stop"](second_units)
+        print("PASS: native desktop Stop preserved peer clipboard, credentials, display and assigned exit", flush=True)
         reaping_regression(a)
         check(check_cookie_storage(a) and check_cookie_storage(b),
               "Native encrypted cookies missing after stop")

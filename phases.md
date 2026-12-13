@@ -527,6 +527,8 @@ The Linux scale job ran 20 samples per case. The three measurements in each cell
 
 **First EXEC-03 Linux checkpoint:** Fast, native identity and Fedora installed package checks passed. Linux execution measured successful idle Stop, six-second foreground cleanup with a final native credential write, subordinate-UID refusal, detached cleanup and repeated recovery. The test sent Ctrl-Z after a printed marker that preceded foreground job setup and did not observe a stopped pipeline. Send the terminal signal after the workload verifies its native foreground process group. The forced case still needs verification. [Ordinary CI](https://github.com/Neb963/agy-box-cli/actions/runs/49138099628) · [Linux execution](https://github.com/Neb963/agy-box-cli/actions/runs/49138099628/job/151156549286)
 
+**Desktop EXEC-03 coverage:** Take real peer provider PIDs, compositor PID and socket identity before Stop, and compare them afterward. Read back the live peer clipboard and native libsecret data and recheck its assigned network exit. Inspect PID 1 metadata for completed browser workloads. This extends the existing panel, cookie and reboot assertions.
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

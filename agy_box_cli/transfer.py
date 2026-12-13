@@ -257,8 +257,7 @@ def check_identity(box, config):
 
 def stopped(box):
     """Verify kernel process exclusion, not a native AGY idle flag."""
-    if execution.excluded(box.id):
-        raise StateError("Box operation incomplete; recover it before transfer")
+    execution.require_admission(box.id, "copying")
     if (execution.units(box) or activation._runtime(box.id) is not None
             or os.path.lexists(runtime.path(box)) or os.path.lexists(display.path(box.id))):
         raise StateError("Both boxes must be stopped; explicitly stop running boxes before copying")

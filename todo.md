@@ -6,6 +6,7 @@
 
 - [ ] EXEC-03 uses the managed Bash init, scoped native escalation and one bounded Stop convergence window. Verify idle and delayed foreground Stop, forced nested Stop, unchanged peer and real recovery. The live release-5 installer suite now reproduces legacy ABRT, exercises the authorized Update with a fresh live PTY, and verifies retained credentials and reopens.
 - [ ] First Linux execution run verified idle and delayed credential-aware Stop. Synchronize terminal signals with the native foreground process group and verify the stopped-pipeline case.
+- [ ] Enforcing desktop must verify the live second box's clipboard bytes, credentials, display identity and assigned exit across Stop of the first box. Verify public Copy identifies an interrupted Stop and keeps exclusion.
 - [ ] Selector and prompt fixes, interrupted Stop recovery and ordered workload shutdown implemented. Local F 115 passed; monitor installed regressions.
 - [ ] Managed AGY native readiness and separate provider/collection diagnostics implemented. Corrected the installed Linux PATH harness after two failed checkpoints. Fixed clipboard capability, last-result and failure diagnostics implemented. Target acceptance pending.
 - [x] Offline inspection isolation, handoff uncertainty, pre-export review, recent history selection and recovery receipt. Installed native transfer, scale, and actual PTY menu selection and consent passed.

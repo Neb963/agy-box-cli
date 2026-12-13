@@ -7,7 +7,6 @@ import re
 import selectors
 import stat
 import subprocess
-import tempfile
 import time
 
 from . import management
@@ -303,15 +302,14 @@ def verify_usable(config):
             "--working-directory=/", "--property=PrivateNetwork=yes", "--property=PrivateIPC=yes",
             "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
             "--property=ProtectSystem=strict", "--property=InaccessiblePaths=/run -/dev/shm",
-            "--property=LimitFSIZE=4096", "--property=TimeoutStartSec=5s", "--property=RuntimeMaxSec=8s",
+            "--property=LimitFSIZE=4096", "--property=TimeoutStartSec=5s", "--property=RuntimeMaxSec=12s",
             "/usr/bin/env", "-i", "HOME=/tmp", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",
-            BIN_DIR + "/" + BINARY, "--version")
+            "/usr/bin/python3", "-I", "-c",
+            "from agy_box_cli.conversations import native_version; print(native_version())")
     try:
-        with tempfile.TemporaryFile() as output:
-            completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.DEVNULL, timeout=12, check=False)
-            output.seek(0)
-            version = parse_version(output.read(257))
+        completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=18, check=False)
+        version = parse_version(completed.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise StateError("Cannot run approved AGY in the unprivileged version check") from None
     if completed.returncode or version is None:

@@ -26,6 +26,8 @@ from unittest.mock import patch
 
 from agy_box_cli import activation, clipboard, credentials, desktop, display, execution, management, runtime
 from agy_box_cli.config import SUBID_COUNT
+from agy_box_cli.native import NativeError, Tool
+from agy_box_cli.state import StateError, mutation_lock
 
 PORT = 16661
 COOKIE = "agy_ci"
@@ -419,6 +421,35 @@ def verify_nested_permissions(session, user, who):
         driver.stderr.close()
 
 
+def compare_software_renderer(box, cfg, user, who, Session):
+    """Diagnose a stalled renderer in an enforcing disposable guest."""
+    native = display.run_tool
+
+    def run_with_software_gl(tool, args, **options):
+        if tool is Tool.SYSTEMD_RUN and display.WESTON in args:
+            arguments = list(args)
+            arguments[arguments.index("--renderer=pixman")] = "--renderer=gl"
+            arguments.insert(arguments.index(display.WESTON), "LIBGL_ALWAYS_SOFTWARE=1")
+            return native(tool, arguments, **options)
+        return native(tool, args, **options)
+
+    replacement = None
+    try:
+        management.stop(box.id)
+        with mutation_lock(), patch.object(display, "run_tool", side_effect=run_with_software_gl):
+            display.ensure_locked(box, cfg, required=True)
+        replacement = Session(box, cfg)
+        verify_nested_permissions(replacement, user, who)
+    except (AssertionError, NativeError, StateError, OSError, subprocess.SubprocessError, ValueError) as error:
+        label = "NO_NATIVE_FRAMES" if "complete native frame callbacks" in str(error) else type(error).__name__
+        print("Software OpenGL diagnostic outcome", label, flush=True)
+    else:
+        print("Software OpenGL diagnostic passed native frames, capture refusal and unchanged buffer", flush=True)
+    finally:
+        if replacement is not None:
+            replacement.close(exit_shell=True)
+
+
 def verify_nested_protocols(session):
     # Weston applies capture authorization while servicing the renderer.
     # Observe actual frame callbacks from an animated nested surface.
@@ -465,28 +496,31 @@ if 'weston_capture_v1' in names:
         def rendered_frames():
             pending = set()
             done = 0
+            requests = 0
             for line in os.pread(trace.fileno(), 2 * 1024 * 1024, 0).splitlines():
                 frame = re.search(rb'wl_surface[@#][0-9]+[.]frame[(]new id wl_callback[@#]([0-9]+)[)]', line)
                 reply = re.search(rb'wl_callback[@#]([0-9]+)[.]done[(]', line)
                 if frame:
                     pending.add(frame[1])
+                    requests += 1
                 if reply and reply[1] in pending:
                     pending.remove(reply[1])
                     done += 1
-            return done
+            return requests, done
         try:
             assert select.select([client.stdout], [], [], 8)[0] and client.stdout.readline().strip() == b'EXPOSED', (
                 'Native nested capture-control surface was not exposed')
             deadline = time.monotonic() + 5
-            while rendered_frames() < 2 and time.monotonic() < deadline:
+            while rendered_frames()[1] < 2 and time.monotonic() < deadline:
                 time.sleep(0.1)
-            initial = rendered_frames()
-            assert initial >= 2, 'Weston did not complete native frame callbacks for the exposed surface'
+            requested, initial = rendered_frames()
+            assert initial >= 2, ('Weston did not complete native frame callbacks for the exposed surface. '
+                                  'Requested ' + str(requested) + ', completed ' + str(initial))
             try:
                 result = subprocess.run([{CAPTURE_PROBE!r}], cwd=directory, capture_output=True, timeout=10)
             except subprocess.TimeoutExpired:
                 raise AssertionError('Native capture did not respond during ' +
-                                     str(rendered_frames() - initial) + ' completed native frames') from None
+                                     str(rendered_frames()[1] - initial) + ' completed native frames') from None
         finally:
             client.terminate()
             client.communicate(timeout=5)
@@ -1020,7 +1054,12 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sa = Session(a,cfg)
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
-        verify_nested_permissions(sa, user, who)
+        try:
+            verify_nested_permissions(sa, user, who)
+        except AssertionError as error:
+            if "complete native frame callbacks" in str(error):
+                compare_software_renderer(a, cfg, user, who, Session)
+            raise
         native_clipboard(sa,a,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sa, a, "set", user.pw_uid, parent.name)

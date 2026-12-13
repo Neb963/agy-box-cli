@@ -4,6 +4,7 @@ One operation marker covers both identities and every worker authorization.
 Data crosses a private, anonymous root-owned spool as bytes only. All native
 filesystem/SQLite/archive operations run under the corresponding box UID.
 """
+import errno
 import json
 import os
 from pathlib import Path
@@ -562,6 +563,8 @@ def _copy_attempt(src_ref, dst_ref, identifier, *, overwrite, allow_incomplete,
                 raise StateError("Conversation transfer interrupted; run copy --recover before using either box") from None
             if receipt["committed"]:
                 raise StateError(recovery_message(receipt) + "\nInspect the destination before retrying.") from None
+            if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise StateError(CAPACITY_ERROR) from None
             if isinstance(error, (StateError, KeyboardInterrupt, OSError)):
                 raise error
             raise StateError("Conversation transfer refused; prior state restored") from None

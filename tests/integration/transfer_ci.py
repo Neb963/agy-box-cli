@@ -665,14 +665,18 @@ def exhausted_filesystem(cfg, a, b):
                     check(error.errno == errno.ENOSPC, "Fixture filesystem did not return ENOSPC")
                 else:
                     raise AssertionError("Fixture filesystem still had room to allocate")
-                env = execution.clean_environment(a)
-                env["HOME"] = str(homes[0])
-                export = subprocess.run([sys.executable, "-I", "-m", "agy_box_cli.transfer_worker",
-                                         "export", NONCE, json.dumps(ids)], cwd="/", env=env,
-                                        user=a.uid, group=a.gid, extra_groups=[cfg.project_gid],
-                                        stdin=subprocess.DEVNULL, stdout=spool, stderr=subprocess.PIPE, timeout=25)
-                check(export.returncode == 3 and worker.CAPACITY_ERROR.encode() in export.stderr,
-                      "Installed export did not report filesystem exhaustion")
+                args = ("/usr/bin/setpriv", f"--reuid={a.uid}", f"--regid={a.gid}",
+                        f"--groups={cfg.project_gid}", "/usr/bin/env", "-i", "HOME=" + str(homes[0]),
+                        "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8", sys.executable, "-I", "-m",
+                        "agy_box_cli.transfer_worker", "export", NONCE, json.dumps(ids))
+                # The worker streams through a pipe. The coordinator owns the
+                # spool and sees exhaustion directly from the kernel write.
+                try:
+                    transfer.stream_worker(args, output_file=spool)
+                except OSError as error:
+                    check(error.errno == errno.ENOSPC, "Unexpected native export spool error")
+                else:
+                    raise AssertionError("Native export did not encounter its exhausted spool")
                 call_worker(cfg, b, "stage", stage, archive, home=homes[1],
                             expected=3, contains=worker.CAPACITY_ERROR)
                 for _ in range(2):

@@ -301,7 +301,7 @@ def verify_usable(config):
             "--uid=" + str(operator.pw_uid), "--gid=" + str(operator.pw_gid),
             "--working-directory=/", "--property=PrivateNetwork=yes", "--property=PrivateIPC=yes",
             "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
-            "--property=ProtectSystem=strict", "--property=RestrictAddressFamilies=AF_UNSPEC",
+            "--property=ProtectSystem=strict", "--property=RestrictAddressFamilies=AF_INET",
             "--property=InaccessiblePaths=-/dev/shm",
             "--property=LimitFSIZE=4096", "--property=TimeoutStartSec=5s", "--property=RuntimeMaxSec=12s",
             "/usr/bin/env", "-i", "HOME=/tmp", "PATH=/usr/bin:/usr/sbin", "LANG=C.UTF-8",

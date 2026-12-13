@@ -157,9 +157,14 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                 def version_status(argv, *args, **kwargs):
                     if argv[0] == "/usr/bin/systemd-run":
                         argv = (*argv[:1], "--unit=agy-ci-version-probe", *argv[1:])
+                        kwargs["stderr"] = subprocess.PIPE
                     result = run(argv, *args, **kwargs)
                     if argv[0] == "/usr/bin/systemd-run":
                         print("Independent native version worker status:", result.returncode, flush=True)
+                        print("Independent native version failure categories:", [value.decode() for value in (
+                            b"Failed to parse", b"Invalid argument", b"Invalid address family",
+                            b"Failed to start", b"Permission denied", b"ModuleNotFoundError", b"ImportError")
+                            if value in result.stderr], flush=True)
                     return result
 
                 try:
@@ -317,20 +322,20 @@ import sys
 import time
 from agy_box_cli import state
 
-marker = Path('/var/lib/agy-box-cli/package-maintenance')
-deadline = time.monotonic() + 120
-while not marker.is_file():
-    if time.monotonic() >= deadline:
-        raise SystemExit(4)
-    time.sleep(0.02)
-
 # Exercise the old or new installed entry point against the real installer
 # lock without waiting through an entire ordinary 30-second retry budget.
 lock = state.mutation_lock
 def immediate(**options):
     return lock(**dict(options, timeout=0))
 state.mutation_lock = immediate
-from agy_box_cli import cli
+from agy_box_cli import authorization, cli, management, transfer
+
+marker = Path('/var/lib/agy-box-cli/package-maintenance')
+deadline = time.monotonic() + 120
+while not marker.is_file():
+    if time.monotonic() >= deadline:
+        raise SystemExit(4)
+    time.sleep(0.02)
 
 class Terminal(StringIO):
     def isatty(self):
@@ -358,8 +363,22 @@ def main(bundle, previous, token):
     workspace.mkdir(mode=0o750)
     shared = workspace / "existing.txt"
     shared.write_text("preserved synthetic shared state")
-    owned_file(Path(user.pw_dir) / ".local/bin/agy", b"#!/bin/sh\nprintf 'agy 1.5.24\\n'\n",
-               user, 0o700)
+    owned_file(Path(user.pw_dir) / ".local/bin/agy", b"""#!/usr/bin/python3 -I
+import os
+import socket
+if os.environ.get('HOME') == '/tmp':
+    for family in (socket.AF_UNIX, socket.AF_INET6):
+        try:
+            with socket.socket(family):
+                raise SystemExit(44)
+        except OSError:
+            pass
+    with socket.socket(socket.AF_INET) as address:
+        address.settimeout(1)
+        if address.connect_ex(('127.0.0.1', 443)) == 0:
+            raise SystemExit(45)
+print('agy 1.5.24')
+""", user, 0o700)
     install_prompt = [(b"Install this exact package", b"y\n")]
     setup_prompts = [(b"Shared workspace", str(workspace).encode()+b"\n"),
                      (b"Approve collaboration permissions", b"y\n"),

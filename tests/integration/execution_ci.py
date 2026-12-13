@@ -491,22 +491,31 @@ def exercise(directory, fixture):
                 management._remove(management.STATE_DIR, management._pending_name(box.id))
                 activation.activate(box)
     print("P05: two persistent identities and host guard provisioned", flush=True)
+    intervals_before = host_guard.ranges()[1]
     unrelated = "agy-box-deadbeefdeadbeef"
     fixture.cmd("/usr/sbin/useradd", "--system", "--no-create-home", "--no-log-init",
                 "--user-group", "--shell", "/usr/sbin/nologin", "--", unrelated)
     try:
-        uid = pwd.getpwnam(unrelated).pw_uid
+        account = pwd.getpwnam(unrelated)
+        uid = account.pw_uid
         names = (f"user@{uid}.service", f"user-runtime-dir@{uid}.service")
         before = [host_guard._unit_info(name) for name in names]
-        with mutation_lock():
-            policy = host_guard._digest(host_guard._entries())
-            host_guard.refresh()
-            accounts, intervals = host_guard.ranges()
-            check(all(user.pw_name != unrelated for user in accounts)
-                  and not any(first <= uid <= last for first, last in intervals),
-                  "Host guard adopted a matching foreign account name")
-            check(host_guard._digest(host_guard._entries()) == policy,
-                  "Foreign account changed the owned host policy")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(2)
+            for refresh in (False, True):
+                if refresh:
+                    with mutation_lock():
+                        host_guard.refresh()
+                        host_guard.verify()
+                        accounts, intervals = host_guard.ranges()
+                        check(all(user.pw_name != unrelated for user in accounts) and intervals == intervals_before,
+                              "Host guard adopted a foreign UID or changed the reserved ranges")
+                probe = subprocess.run([sys.executable, "-I", "-c",
+                                        "import socket, sys; socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=2).close()",
+                                        str(listener.getsockname()[1])], user=uid, group=account.pw_gid,
+                                       extra_groups=[], capture_output=True, timeout=5)
+                check(probe.returncode == 0, "Manager changed the matching foreign account's network access")
         check([host_guard._unit_info(name) for name in names] == before,
               "Host guard altered the matching foreign account's units")
         print("PASS: matching foreign system account stays outside real host policy and unit masks", flush=True)

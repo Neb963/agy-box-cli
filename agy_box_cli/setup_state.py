@@ -9,14 +9,15 @@ from .state import StateError, mutation_lock
 def _snapshot():
     return (management._read(CONFIG_DIR, CONFIG_NAME, Config, optional=True),
             management._read(STATE_DIR, management.INIT_PENDING, InitRequest, optional=True),
-            lifecycle.uninstall_state(), agy_binary.pending(), management.inventory())
+            lifecycle.uninstall_state(), lifecycle.package_maintenance(),
+            agy_binary.pending(), management.inventory())
 
 
 def status(*, check=False):
     management._root()
     with mutation_lock():
         snapshot = _snapshot()
-        existing, pending, removed, binary_pending, inventory = snapshot
+        existing, pending, removed, package_pending, binary_pending, inventory = snapshot
         _, creating, _ = inventory
         boxes = management.inventory_boxes(*inventory)
         selected = pending or existing
@@ -25,6 +26,7 @@ def status(*, check=False):
             "workspace": selected.workspace_root if selected else None,
             "initialized": False, "init_pending": pending is not None,
             "uninstall": removed.phase if removed else None,
+            "package_maintenance": package_pending,
             "wireguard": "missing", "agy": "missing",
             "agy_pending": binary_pending is not None,
             "boxes": [{"id": box.id, "name": box.name, "pending": box.id in creating}

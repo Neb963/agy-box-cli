@@ -23,13 +23,20 @@ class LifecycleTests(unittest.TestCase):
                 replace(self.entry, **changes)
 
     def test_exclusion(self):
-        with patch.object(lifecycle, "uninstall_state", return_value=None), patch.object(lifecycle, "record", return_value=self.entry):
+        with patch.object(lifecycle, "package_maintenance", return_value=None), \
+             patch.object(lifecycle, "uninstall_state", return_value=None), patch.object(lifecycle, "record", return_value=self.entry):
             self.assertTrue(lifecycle.excluded(self.box.id))
             with self.assertRaisesRegex(StateError, "--confirm " + self.box.id):
                 lifecycle.require_available(self.box.id)
-        with patch.object(lifecycle, "uninstall_state", return_value=lifecycle.Uninstall("complete")):
+        with patch.object(lifecycle, "package_maintenance", return_value=None), \
+             patch.object(lifecycle, "uninstall_state", return_value=lifecycle.Uninstall("complete")):
             with self.assertRaisesRegex(StateError, "original operator"):
                 lifecycle.require_available(self.box.id)
+        with patch.object(lifecycle, "package_maintenance", return_value="qualified"), \
+             patch.object(lifecycle, "uninstall_state", return_value=None):
+            with self.assertRaisesRegex(StateError, "Package maintenance pending"):
+                lifecycle.require_available(self.box.id)
+            lifecycle.require_installed(for_stop=True)
 
     def test_no_follow_walk(self):
         with tempfile.TemporaryDirectory() as directory:

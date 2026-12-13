@@ -407,8 +407,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | 4 | SET-01 | Preflight scoped recursive changes; keep ownership-verified Stop and removal usable during optional repair. Test unsupported entries and failure mid-pass with live work. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
 | 4 | LIF-01 | Restore healthy retained boxes and allow checked offline correction of an inaccessible workdir. Verify missing/moved/changed/mounted paths and no replacement allocation. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
 | 4 | OWN-01 | Match guard coverage to protected active, creating and retired reservations; refuse uncertain ownership. Check matching foreign account policy and masks stay unchanged. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
-| 4 | OPS-01 | Exclude admissions and transfers across Stop and DNF with durable recovery; handle old packages explicitly. Exercise late Open, transfer, failed transaction, restart and same-version repair. | Pending |
-| 4 | PKG-01 | Require authenticated qualification bound to repo/SHA/attempt/full suites/both digests/class before elevation. Test inert wrong authority, class, scope and digest. Production trust anchor requires an owner decision if GitHub provenance is insufficient. | Pending |
+| 4 | OPS-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
+| 4 | PKG-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
 | 4 | QA-01 | Check both original upgrade inputs and preserve permitted exact bytes. Verify early pinned hashes and both upgrades using durable owner escrow when available. | Durable storage and permission pending |
 | 5 | OPS-03 | Do not label skipped probes fresh. Preserve historical times and verify pending versus actual same-second checked results. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | OPS-04 | Include incomplete retirement after active-record removal; show saved decision and recovery and fail readiness until completion. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
@@ -434,6 +434,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 
 
 **Intermediate native CI:** [49066369481](https://github.com/Neb963/agy-box-cli/actions/runs/49066369481) on `581584437904544b23ecd1fb85ef43ec01034ba5` and [49066641047](https://github.com/Neb963/agy-box-cli/actions/runs/49066641047) on `bd14690fffec8fce21034b0d7af57df53506f9a7` passed F, L identity and U. L execution stopped at the former PATH assertion after entering the first box. The corresponding [guest workflow](https://github.com/Neb963/agy-box-cli/actions/runs/49066369476) skipped V after the L failure. The harness now installs and checks the managed AGY entry point.
+
+[49067028020](https://github.com/Neb963/agy-box-cli/actions/runs/49067028020) on `743fc7d321b8dd8077695edf0b8e8ae8d2da0dca` passed F, L identity and U. L execution stopped at a fixture expecting an already-blocked diagnosis to return fresh evidence. The fixture now checks the saved observation separately and asserts that the disabled path stays disabled. Release 6 permits a native upgrade from the earlier qualified release 5.
 
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with both historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 

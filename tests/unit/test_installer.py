@@ -55,13 +55,24 @@ class InstallerTests(unittest.TestCase):
 
     def test_pinned_bundle_and_downgrade(self):
         source = "a" * 40
-        release = "5." + source + ".fc43"
+        release = "6." + source + ".fc43"
         data = b"synthetic immutable artifact bytes"
         digest = hashlib.sha256(data).hexdigest()
+        suites = self.module["SUITES"]
+        installer = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        evidence = hashlib.sha256(f"operator-acceptance-only\n{suites}\n{digest}\n{installer}\n".encode()).hexdigest()
+        run = {"id": 12, "run_attempt": 1, "head_sha": source, "head_branch": "main",
+               "head_repository": {"full_name": "Neb963/agy-box-cli"},
+               "path": ".github/workflows/fedora.yml", "event": "workflow_dispatch",
+               "status": "completed", "conclusion": "success"}
+        names = sorted(self.module["REQUIRED_JOBS"] | {"Acceptance evidence " + evidence})
+        jobs = {"total_count": len(names), "jobs": [{"name": name, "head_sha": source,
+                "status": "completed", "conclusion": "success"} for name in names]}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch.dict(self.globals, ROOT=root, SOURCE=source, DIGEST=digest,
-                            RELEASE=release, RUN="12", ATTEMPT="1"):
+                            RELEASE=release, RUN="12", ATTEMPT="1",
+                            _qualification_json=lambda url: jobs if "/jobs?" in url else run):
                 check = self.module["inspect_bundle"]
                 plan = self.module["candidate_action"]
                 refused = self.module["Refused"]
@@ -69,20 +80,34 @@ class InstallerTests(unittest.TestCase):
                     check()
                 (root / "qualification.txt").write_text(
                     f"source_commit={source}\nrpm_sha256={digest}\nqualification_run=12\n"
-                    "qualification_attempt=1\nsuites=F,L,U,V(setup)\nstatus=operator-acceptance-only\n"
-                    f"installer_sha256={hashlib.sha256(self.path.read_bytes()).hexdigest()}\n")
+                    f"qualification_attempt=1\nsuites={suites}\nstatus=operator-acceptance-only\n"
+                    f"installer_sha256={installer}\n")
                 (root / "agy-box-cli.rpm").write_bytes(data)
                 stream, provenance = check()
                 with stream:
                     self.assertEqual(stream.read(), data)
                 self.assertEqual(provenance, "operator-acceptance-only")
+                with patch.dict(run, head_branch="foreign"):
+                    with self.assertRaises(refused):
+                        check()
+                with patch.dict(jobs["jobs"][0], conclusion="skipped"):
+                    with self.assertRaises(refused):
+                        check()
+                record = root / "qualification.txt"
+                approved = record.read_text()
+                for changed in (approved.replace(suites, "F,L,U,V(setup)"),
+                                approved.replace("operator-acceptance-only", "released")):
+                    record.write_text(changed)
+                    with self.assertRaises(refused):
+                        check()
+                record.write_text(approved)
                 self.assertEqual(plan(None, "install"), "install")
                 self.assertEqual(plan("0.1.0|2." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|3." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 self.assertEqual(plan("0.1.0|" + release + "|x86_64", "install"), "same")
                 self.assertEqual(plan("0.1.0|4." + "b"*40 + ".fc43|noarch", "update"), "upgrade")
                 for installed in ("0.1.0|6." + "b"*40 + ".fc43|noarch",
-                                  "0.1.0|5." + "b"*40 + ".fc43|noarch",
+                                  "0.1.0|7." + "b"*40 + ".fc43|noarch",
                                   "0.1.0|" + release + "|noarch",
                                   "0.1.0|6." + "b"*40 + ".fc43|x86_64"):
                     with self.assertRaises(refused):

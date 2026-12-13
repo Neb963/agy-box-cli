@@ -52,7 +52,7 @@ timeout 1200 docker run --rm --platform linux/amd64 \
     start=$SECONDS
     rpmbuild -bb --define "_topdir /tmp/rpmbuild" --define "commit $COMMIT_SHA" "$src/packaging/agy-box-cli.spec"
     echo "rpm_build_seconds=$((SECONDS-start))"
-    set -- /tmp/rpmbuild/RPMS/x86_64/agy-box-cli-0.1.0-5."$COMMIT_SHA".fc43.x86_64.rpm
+    set -- /tmp/rpmbuild/RPMS/x86_64/agy-box-cli-0.1.0-6."$COMMIT_SHA".fc43.x86_64.rpm
     test "$#" = 1 && test -f "$1"
     install -m 0644 "$1" /output/agy-box-cli.rpm
     (cd /output && sha256sum agy-box-cli.rpm > agy-box-cli.rpm.sha256)

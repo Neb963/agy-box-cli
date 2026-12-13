@@ -37,6 +37,15 @@ SUDO = "/usr/bin/sudo"
 CLI = "/usr/bin/agy-box-cli"
 DNF = "/usr/bin/dnf"
 GOOGLE = "https://antigravity.google/cli/install.sh"
+REPOSITORY = "Neb963/agy-box-cli"
+GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup", "setup-upgrade")
+SUITES = "F,L,U,V(" + ",".join(GUEST_SUITES) + ")"
+REQUIRED_JOBS = {
+    "Fast checks (F)", "Real Linux identities, ACLs and sudo (L)",
+    "Real Linux network, DNS and PTY execution (L)", "Fedora 43 RPM build and installed checks (U)",
+    *(f"Fedora 43 boot, installed RPM and selected enforcing suite (V) ({suite})" for suite in GUEST_SUITES),
+}
+ACCEPTANCE = "operator-acceptance-only"
 
 
 class Refused(RuntimeError):
@@ -89,13 +98,49 @@ def preflight():
             raise Refused("Missing native installation prerequisite: " + path)
 
 
+def _qualification_json(url):
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": "agy-box-cli-installer"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        if response.geturl() != url:
+            raise Refused("Unexpected qualification authority redirect")
+        data = response.read(262145)
+    if len(data) > 262144:
+        raise Refused("Qualification evidence exceeded the allowed size")
+    return json.loads(data)
+
+
+def verify_qualification(record):
+    """Compare local bytes with an independent, successful GitHub-hosted gate."""
+    origin = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{RUN}/attempts/{ATTEMPT}"
+    digest = hashlib.sha256(("\n".join((record["status"], record["suites"],
+                                      record["rpm_sha256"], record["installer_sha256"])) + "\n").encode()).hexdigest()
+    try:
+        run = _qualification_json(origin)
+        if (run["id"] != int(RUN) or run["run_attempt"] != int(ATTEMPT)
+                or run["head_sha"] != SOURCE or run["head_branch"] != "main"
+                or run["head_repository"]["full_name"].casefold() != REPOSITORY.casefold()
+                or run["path"] not in (".github/workflows/fedora.yml",
+                                       ".github/workflows/p17-desktop-checkpoint.yml")
+                or run["event"] not in ("push", "workflow_dispatch")
+                or run["status"] != "completed" or run["conclusion"] != "success"):
+            raise Refused("GitHub did not confirm the pinned full qualification attempt")
+        jobs = _qualification_json(origin + "/jobs?per_page=50")
+        passed = {job["name"].rsplit(" / ", 1)[-1] for job in jobs["jobs"]
+                  if job["head_sha"] == SOURCE and job["status"] == "completed" and job["conclusion"] == "success"}
+        if jobs["total_count"] != len(jobs["jobs"]) or not REQUIRED_JOBS | {"Acceptance evidence " + digest} <= passed:
+            raise Refused("GitHub qualification does not authenticate these exact distribution bytes")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise Refused("Cannot authenticate qualification through GitHub. Verify connectivity and retry.") from None
+
+
 def inspect_bundle():
     # A raw source checkout cannot install arbitrary RPMs. The exact
     # distributed script comes from the same trusted qualification artifact.
     if (not re.fullmatch(r"[a-f0-9]{40}", SOURCE)
             or not re.fullmatch(r"[a-f0-9]{64}", DIGEST)
             or not re.fullmatch(r"[0-9]+\." + SOURCE + r"\.fc43", RELEASE)
-            or not RUN.isdecimal() or not ATTEMPT.isdecimal()):
+            or not re.fullmatch(r"[1-9][0-9]{0,17}", RUN) or not re.fullmatch(r"[1-9][0-9]{0,5}", ATTEMPT)):
         raise Refused("Use the official qualified distribution bundle, not a source checkout")
     path = ROOT / "qualification.txt"
     if not path.is_file() or path.stat().st_size > 8192:
@@ -107,9 +152,9 @@ def inspect_bundle():
     expected = {"source_commit": SOURCE, "rpm_sha256": DIGEST,
                 "qualification_run": RUN, "qualification_attempt": ATTEMPT,
                 "installer_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
-    if (any(record.get(key) != value for key, value in expected.items())
-            or record.get("status") not in ("operator-acceptance-only", "released")
-            or not record.get("suites", "").startswith("F,L,U,V(")):
+    if (set(record) != {*expected, "suites", "status"}
+            or any(record.get(key) != value for key, value in expected.items())
+            or record["status"] != ACCEPTANCE or record["suites"] != SUITES):
         raise Refused("Bundle does not match the pinned qualification")
     fd = os.open(ROOT / "agy-box-cli.rpm", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     stream = os.fdopen(fd, "rb")
@@ -119,6 +164,7 @@ def inspect_bundle():
             raise Refused("Invalid qualified RPM file")
         if hashlib.file_digest(stream, "sha256").hexdigest() != DIGEST:
             raise Refused("RPM checksum does not match the pinned qualification")
+        verify_qualification(record)
         stream.seek(0)
         return stream, record["status"]
     except BaseException:
@@ -184,11 +230,62 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
             raise SystemExit(3)
         if mode == "reinstall" and current.stdout != target:
             raise SystemExit(3)
-    subprocess.run(["/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", mode, path],
-                   stdin=subprocess.DEVNULL, check=True, timeout=900)
-    installed = subprocess.check_output(["/usr/bin/rpm", "-q", "--qf", "%{VERSION}|%{RELEASE}|%{ARCH}", "agy-box-cli"])
-    if installed != target:
-        raise SystemExit(3)
+    def install_exact():
+        subprocess.run(["/usr/bin/dnf", "-y", "--setopt=install_weak_deps=False", mode, path],
+                       stdin=subprocess.DEVNULL, check=True, timeout=900)
+        installed = subprocess.check_output(
+            ["/usr/bin/rpm", "-q", "--qf", "%{VERSION}|%{RELEASE}|%{ARCH}", "agy-box-cli"])
+        if installed != target:
+            raise SystemExit(3)
+
+    if mode == "install":
+        install_exact()
+    else:
+        # Old packages already honor the same lock. Keep it throughout
+        # checked workload shutdown and replacement by the native RPM.
+        from agy_box_cli import agy_binary, execution, lifecycle, management, transfer
+        from agy_box_cli.config import CONFIG_DIR, CONFIG_NAME, STATE_DIR, Config
+        from agy_box_cli.state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
+                                       read_private_file, remove_private_file)
+        try:
+            with mutation_lock(), open_trusted_directory(STATE_DIR) as state:
+                marker = "package-maintenance"
+                expected = (release + " " + digest + "\\n").encode("ascii")
+                try:
+                    old = read_private_file(state, marker, 160)
+                except FileNotFoundError:
+                    old = None
+                if old is not None and old != expected:
+                    raise StateError("Use the original qualified bundle to resume package maintenance")
+                agy_binary.require_clear()
+                lifecycle.require_no_pending()
+                if transfer.pending() is not None:
+                    raise StateError("Run copy --recover before package maintenance")
+                config = management._read(CONFIG_DIR, CONFIG_NAME, Config, optional=True)
+                active, creating = management._all_records()
+                retired = lifecycle.records()
+                if config is None and (active or creating or retired):
+                    raise StateError("Cannot verify saved identities during package maintenance")
+                uninstalled = lifecycle.uninstall_state()
+                if uninstalled is not None and uninstalled.phase != "complete":
+                    raise StateError("Finish package removal before updating")
+                if config is not None:
+                    for box in active.values():
+                        lifecycle._verify_active(box, config)
+                    for entry in retired.values():
+                        lifecycle._stopped(lifecycle.verify_reservation(entry, config))
+                atomic_write(state, marker, expected)
+                for box in active.values():
+                    print("Stopping owned box " + box.name + " [" + box.id + "]", flush=True)
+                    execution.stop_locked(box)
+                    lifecycle._stopped(box)
+                install_exact()
+                for box in active.values():
+                    lifecycle._stopped(box)
+                remove_private_file(state, marker)
+        except StateError as error:
+            print(str(error), file=sys.stderr)
+            raise SystemExit(3) from None
 '''
 
 
@@ -207,26 +304,6 @@ def setup_state(check=False):
         return state
     except (ValueError, TypeError):
         raise Refused("Installation state unavailable; inspect the native package and recovery state") from None
-
-
-def stop_before_upgrade():
-    # Compatible with previous qualified CLIs. Never infer ownership
-    # from process names or stop foreign services.
-    result = root_cli("list", capture=True, allowed=(0, 3))
-    if result.returncode:
-        # The old install may not be initialized. A package upgrade itself
-        # preserves state and never performs a final erase.
-        print("Previous installation cannot list boxes. Preserving all recorded state.")
-        if not confirm("Upgrade the package to recover this incomplete installation?"):
-            raise Refused("Upgrade canceled")
-        return
-    lines = result.stdout.decode("utf-8").splitlines()
-    for line in lines[1:]:
-        fields = line.split("\t")
-        if len(fields) < 10 or not re.fullmatch(r"[0-9a-f]{16}", fields[0]):
-            raise Refused("Cannot verify old box listing")
-        if fields[3] != "STOPPED":
-            root_cli("stop", fields[0])
 
 
 def credential_library():
@@ -501,12 +578,10 @@ def main():
                 return 0
             # Elevate the actual authorized command, not sudo -v: validate-only
             # may require a password even when the requested command is NOPASSWD.
-            if mode == "upgrade":
-                stop_before_upgrade()
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, mode,
                      str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")
-        elif not verify_package():
-            if not confirm("Repair the installed package using these exact qualified bytes?"):
+        elif setup_state().get("package_maintenance") or not verify_package():
+            if not confirm("Resume or repair the installed package using these exact qualified bytes?"):
                 raise Refused("Package repair not approved")
             command([SUDO, "--", "/usr/bin/python3", "-I", "-c", TRANSACTION, DIGEST, RELEASE, "reinstall",
                      str(ROOT / "agy-box-cli.rpm")], timeout=960, operation="qualified RPM transaction")

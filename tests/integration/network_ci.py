@@ -445,7 +445,8 @@ def p04(directory, a_user, b_user):
     unavailable(b, b_user)
     client(a, a_user, EXIT_A)
     with mutation_lock():
-        check(activation.diagnose(b_box).state == "UNVERIFIED"
+        check(activation.diagnose(b_box) is None
+              and activation.observation(b_box).state == "UNVERIFIED"
               and activation._runtime(BOX_B).gate_mode == "offline", "Doctor re-enabled blocked path")
     override.unlink()
     b = activate_box(b_box)

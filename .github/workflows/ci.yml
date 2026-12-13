@@ -29,6 +29,9 @@ on:
       installer_sha256:
         description: SHA-256 of exact operator installer
         value: ${{ jobs.userspace.outputs.installer_sha256 }}
+      acceptance_digest:
+        description: Digest binding both distribution bytes and the full qualification class
+        value: ${{ jobs.userspace.outputs.acceptance_digest }}
 permissions:
   contents: read
 concurrency:
@@ -54,6 +57,7 @@ jobs:
     outputs:
       rpm_sha256: ${{ steps.build.outputs.rpm_sha256 }}
       installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
+      acceptance_digest: ${{ steps.build.outputs.acceptance_digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -68,6 +72,8 @@ jobs:
           installer_digest=$(sha256sum "$RUNNER_TEMP/agy-box-candidate/install.sh" | cut -d ' ' -f1)
           [[ $installer_digest =~ ^[0-9a-f]{64}$ ]]
           echo "installer_sha256=$installer_digest" >> "$GITHUB_OUTPUT"
+          acceptance_digest=$(printf '%s\n' operator-acceptance-only 'F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade)' "$digest" "$installer_digest" | sha256sum | cut -d ' ' -f1)
+          echo "acceptance_digest=$acceptance_digest" >> "$GITHUB_OUTPUT"
           echo "Userspace-tested RPM: commit=$GITHUB_SHA rpm_sha256=$digest"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

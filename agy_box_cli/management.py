@@ -107,7 +107,7 @@ def ensure_initialized(*, for_stop=False):
     if pending is not None and not (for_stop and repair_on_existing(pending, load_config())):
         raise StateError("Initialization incomplete; repeat the approved init command")
     from .lifecycle import require_installed
-    require_installed()
+    require_installed(for_stop=for_stop)
     config = load_config()
     _verify_operator_group(config)
     _verify_authorization(config)
@@ -131,6 +131,7 @@ def initialize(operator_name, workspace, approved, repair_existing):
         ) != (request.operator, request.operator_uid, request.workspace_root):
             raise StateError("Already initialized with a different operator or workspace")
         from . import lifecycle
+        lifecycle.require_no_package_maintenance()
         if lifecycle.uninstall_state() is not None:
             if existing is None or pending is not None or approved or repair_existing:
                 raise StateError("Resume preserved installation with original operator/workspace and no repair flags")

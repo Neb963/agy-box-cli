@@ -18,6 +18,7 @@ from .state import StateError, mutation_lock, open_trusted_directory
 
 PREFIX = "retired-"
 UNINSTALL = "uninstall.toml"
+PACKAGE_MAINTENANCE = "package-maintenance"
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 PATH = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -69,7 +70,26 @@ def uninstall_state():
     return management._read(STATE_DIR, UNINSTALL, Uninstall, optional=True)
 
 
-def require_installed():
+def package_maintenance():
+    from .state import read_private_file
+    with open_trusted_directory(STATE_DIR) as directory:
+        try:
+            data = read_private_file(directory, PACKAGE_MAINTENANCE, 160)
+        except FileNotFoundError:
+            return None
+    if not re.fullmatch(rb"[0-9]+\.[a-f0-9]{40}\.fc43 [a-f0-9]{64}\n", data):
+        raise StateError("Unknown package maintenance intent; inspect installation state")
+    return data.decode("ascii").split()[0]
+
+
+def require_no_package_maintenance():
+    if package_maintenance() is not None:
+        raise StateError("Package maintenance pending. Repeat Install or Update with the same qualified bundle.")
+
+
+def require_installed(*, for_stop=False):
+    if not for_stop:
+        require_no_package_maintenance()
     state = uninstall_state()
     if state is not None:
         if state.phase == "pending":
@@ -286,6 +306,7 @@ def delete(reference, decision, *, confirmation=None):
     with mutation_lock():
         config = management.ensure_initialized()
         require_clear()
+        require_no_package_maintenance()
         box, previous = _resolve(reference)
         if decision == "purge" and confirmation != box.id:
             raise StateError("Purge requires --confirm " + box.id + " for private home " + box.home + "; no changes made")
@@ -357,6 +378,7 @@ def uninstall():
     with mutation_lock():
         if host_guard.running_systemd():
             host_guard.require_host_namespace()
+        require_no_package_maintenance()
         require_clear()
         require_no_pending()
         if transfer_pending() is not None:

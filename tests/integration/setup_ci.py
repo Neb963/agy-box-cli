@@ -171,30 +171,32 @@ def setup_wg():
     return config, private
 
 
-def readiness_fixture(user, cfg, directory):
-    """Actual KWin session and native gh API/token reads, only server simulated."""
-    desktop = runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))
-    _, runtime, who = desktop["operator_session"](cfg)
-    bus = None
-    if not (runtime / "bus").exists():
-        bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
-                                "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, **who)
-        desktop["wait_for"](lambda: (runtime / "bus").exists(), "Operator bus failed")
-    kwin = None
+def qualification_fixture(bundle, directory):
+    """Serve controlled GitHub evidence over actual TLS in the disposable guest."""
+    record = dict(line.split("=", 1) for line in (bundle / "qualification.txt").read_text().splitlines())
+    origin = ("/repos/Neb963/agy-box-cli/actions/runs/" + record["qualification_run"]
+              + "/attempts/" + record["qualification_attempt"])
+    digest = hashlib.sha256(("\n".join(record[key] for key in
+        ("status", "suites", "rpm_sha256", "installer_sha256")) + "\n").encode()).hexdigest()
+    run = {"id": int(record["qualification_run"]), "run_attempt": int(record["qualification_attempt"]),
+           "head_sha": record["source_commit"], "head_branch": "main",
+           "head_repository": {"full_name": "Neb963/agy-box-cli"},
+           "path": ".github/workflows/fedora.yml", "event": "workflow_dispatch",
+           "status": "completed", "conclusion": "success"}
+    required = runpy.run_path(str(bundle / "install.sh"))["REQUIRED_JOBS"]
+    names = sorted(required | {"Acceptance evidence " + digest})
+    jobs = {"total_count": len(names), "jobs": [{"name": name, "head_sha": record["source_commit"],
+            "status": "completed", "conclusion": "success"} for name in names]}
     server = None
     anchor = Path("/etc/pki/ca-trust/source/anchors/agy-setup-ci.crt")
     hosts = Path("/etc/hosts")
     previous = hosts.read_bytes()
-    auth = Path(user.pw_dir) / ".config/gh/hosts.yml"
-    check(not auth.exists() and not anchor.exists(), "Unexpected preexisting synthetic fixture state")
+    check(not anchor.exists(), "Unexpected preexisting synthetic trust anchor")
     token = hashlib.sha256(b"P17 disposable operator OAuth test").hexdigest().encode()
     ca = directory / "ca.crt"
     cert = directory / "server.crt"
     key = directory / "server.key"
     try:
-        kwin, _ = desktop["start_kwin"](user, runtime, who)
         command("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                 "-subj", "/CN=Disposable setup CA", "-keyout", str(directory / "ca.key"),
                 "-out", str(ca), "-addext", "basicConstraints=critical,CA:TRUE")
@@ -208,19 +210,21 @@ def readiness_fixture(user, cfg, directory):
         anchor.write_bytes(ca.read_bytes())
         command("/usr/bin/update-ca-trust")
         hosts.write_bytes(previous + b"\n127.0.0.1 api.github.com\n")
-        owned_file(auth, b"github.com:\n    user: synthetic-ci\n    git_protocol: https\n"
-                   b"    oauth_token: " + token + b"\n    users:\n        synthetic-ci:\n"
-                   b"            oauth_token: " + token + b"\n", user)
-
         class API(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
             def do_GET(self):
-                if (self.path != "/user" or self.headers.get("Authorization", "").encode()
-                        not in (b"token " + token, b"Bearer " + token, b"bearer " + token)):
+                if self.path == origin + "/jobs?per_page=50":
+                    body = json.dumps(jobs).encode()
+                elif self.path == origin:
+                    body = json.dumps(run).encode()
+                elif self.path == "/user" and self.headers.get("Authorization", "").encode() in (
+                    b"token " + token, b"Bearer " + token, b"bearer " + token
+                ):
+                    body = b'{"login":"synthetic-ci","id":123}'
+                else:
                     self.send_error(401)
                     return
-                body = b'{"login":"synthetic-ci","id":123}'
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -236,15 +240,39 @@ def readiness_fixture(user, cfg, directory):
         if server is not None:
             server.shutdown()
             server.server_close()
-        auth.unlink(missing_ok=True)
         hosts.write_bytes(previous)
         anchor.unlink(missing_ok=True)
         command("/usr/bin/update-ca-trust")
+
+
+def readiness_fixture(user, cfg, token):
+    """Actual KWin session and native gh API/token reads, only server simulated."""
+    desktop = runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))
+    _, runtime, who = desktop["operator_session"](cfg)
+    bus = None
+    if not (runtime / "bus").exists():
+        bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                "--address=" + who["env"]["DBUS_SESSION_BUS_ADDRESS"]],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, **who)
+        desktop["wait_for"](lambda: (runtime / "bus").exists(), "Operator bus failed")
+    kwin = None
+    auth = Path(user.pw_dir) / ".config/gh/hosts.yml"
+    check(not auth.exists(), "Unexpected preexisting synthetic credential fixture")
+    try:
+        kwin, _ = desktop["start_kwin"](user, runtime, who)
+        owned_file(auth, b"github.com:\n    user: synthetic-ci\n    git_protocol: https\n"
+                   b"    oauth_token: " + token + b"\n    users:\n        synthetic-ci:\n"
+                   b"            oauth_token: " + token + b"\n", user)
+
+        yield
+    finally:
+        auth.unlink(missing_ok=True)
         desktop["terminate"](kwin)
         desktop["terminate"](bus)
 
 
-def main(bundle, previous=None):
+def main(bundle, previous, token):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
           "Disposable setup guest only")
     user = pwd.getpwnam("fedora")
@@ -366,8 +394,8 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
     check(wg.load_tunnel().private_key.encode() == private, "Incorrect WireGuard import")
     check(shared.read_text() == "preserved synthetic shared state", "Shared file lost")
     with tempfile.TemporaryDirectory() as tmp:
-        fixture = readiness_fixture(user, cfg, Path(tmp))
-        token = next(fixture)
+        fixture = readiness_fixture(user, cfg, token)
+        next(fixture)
         try:
             if previous is None:
                 drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token),
@@ -407,4 +435,12 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    bundle = Path(sys.argv[1])
+    previous = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = qualification_fixture(bundle, Path(directory))
+        token = next(fixture)
+        try:
+            main(bundle, previous, token)
+        finally:
+            fixture.close()

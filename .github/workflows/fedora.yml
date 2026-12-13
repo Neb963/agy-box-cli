@@ -118,7 +118,7 @@ jobs:
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
           fi
   acceptance:
-    name: Publish exact qualified RPM for operator acceptance only
+    name: Acceptance evidence ${{ needs.ci.outputs.acceptance_digest }}
     if: inputs.suite == 'full'
     needs: [ci, package]
     runs-on: ubuntu-24.04

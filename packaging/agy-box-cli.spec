@@ -1,7 +1,7 @@
 %{!?commit:%global commit local}
 Name:           agy-box-cli
 Version:        0.1.0
-Release:        5.%{commit}%{?dist}
+Release:        6.%{commit}%{?dist}
 Summary:        Native Antigravity CLI identity manager
 # Owner has not granted a software license. This is a development RPM only.
 License:        LicenseRef-NOASSERTION AND MIT

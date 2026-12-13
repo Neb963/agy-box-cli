@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from dataclasses import replace
 from agy_box_cli import config, execution, gate, gateway, relay, resolver, network_probe, activation, management
+from agy_box_cli.state import StateError
 
 
 class RelayTests(unittest.TestCase):
@@ -97,6 +98,19 @@ class GateTests(unittest.TestCase):
                      ("1.1.1.1,1.1.1.1","example.com"),("localhost","example.com")):
             with self.assertRaises(config.ConfigError):
                 resolver.Upstream(*args)
+
+    def test_resolver_uses_only_fixed_distribution_ca_bundles(self):
+        fedora = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+        debian = "/etc/ssl/certs/ca-certificates.crt"
+        for expected in (fedora, debian):
+            with self.subTest(bundle=expected), patch.object(resolver.os.path, "isfile", side_effect={expected}.__contains__):
+                self.assertEqual(resolver.ca_bundle(), expected)
+                self.assertIn(b"tls-cert-bundle: " + expected.encode(),
+                              resolver.configuration(resolver.Upstream(), expected))
+        with patch.object(resolver.os.path, "isfile", return_value=False), self.assertRaises(StateError):
+            resolver.ca_bundle()
+        with self.assertRaises(config.ConfigError):
+            resolver.configuration(resolver.Upstream(), "/tmp/user-ca.pem")
 
     def test_connection_check_strict(self):
         good = {"ip":"45.67.89.11", "mullvad_exit_ip":True,

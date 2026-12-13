@@ -17,6 +17,8 @@ from .state import StateError, atomic_write, open_trusted_directory, read_privat
 DNS_NAME = "dns.toml"
 RESOLV = b"nameserver 127.0.0.1\noptions timeout:8 attempts:2\n"
 SELINUX_DOMAIN = "named_t"
+CA_BUNDLES = ("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+              "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt")
 
 
 class ResolverError(StateError):
@@ -83,15 +85,16 @@ def configure(upstream):
 
 
 def ca_bundle():
-    # Distribution trust stores, not environment-controlled Python SSL paths.
-    for path in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"):
+    # Fedora's extracted TLS bundle remains available when compatibility
+    # symlinks are absent. Only use fixed distribution trust-store paths.
+    for path in CA_BUNDLES:
         if os.path.isfile(path):
             return path
     raise StateError("System CA trust bundle unavailable")
 
 
 def configuration(upstream, ca, *, discard_timeout=False):
-    if ca not in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"):
+    if ca not in CA_BUNDLES:
         raise ConfigError("Unsupported system CA trust bundle")
     lines = ["server:", ' interface: 127.0.0.1', " port: 53", " do-ip4: yes",
              " do-ip6: no", " do-udp: yes", " do-tcp: yes",

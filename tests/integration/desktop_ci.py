@@ -27,8 +27,6 @@ from unittest.mock import patch
 
 from agy_box_cli import activation, clipboard, credentials, desktop, display, execution, management, runtime
 from agy_box_cli.config import SUBID_COUNT
-from agy_box_cli.native import NativeError, Tool
-from agy_box_cli.state import StateError, mutation_lock
 
 PORT = 16661
 COOKIE = "agy_ci"
@@ -36,6 +34,7 @@ CLI = "/usr/bin/agy-box-cli"
 INPUT = "/usr/local/bin/agy-ci-fake-input"
 BIND_PROBE = "/usr/local/bin/agy-ci-wayland-bind-probe"
 CAPTURE_PROBE = "/usr/local/bin/agy-ci-wayland-capture-probe"
+GUEST_OUTPUT = "agy-ci-headless-output"
 
 
 def check(ok, message):
@@ -237,10 +236,33 @@ def operator_session(cfg):
     return user, root, who
 
 
-def start_kwin(user, root, who, *, wrapped=True):
+def start_guest_output(user, root, who):
+    """Provide a native Wayland output for KWin in the disposable VM."""
+    endpoint = root / GUEST_OUTPUT
+    check(not os.path.lexists(endpoint), "Unexpected existing guest output socket")
+    log_path = root / "guest-output-ci.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen([display.WESTON, "--backend=headless", "--renderer=pixman",
+                                 "--shell=kiosk-shell.so", "--no-config", "--socket=" + GUEST_OUTPUT,
+                                 "--width=1440", "--height=1000", "--idle-time=0"],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, **who)
+    try:
+        wait_for(lambda: endpoint.is_socket() or proc.poll() is not None, "Guest output socket unavailable")
+        check(proc.poll() is None and endpoint.is_socket(), "Headless Weston output exited")
+        peer, uid, _ = display._peer(str(endpoint))
+        check(peer == proc.pid and uid == user.pw_uid, "Unexpected native guest output peer")
+        return proc
+    except BaseException:
+        print(log_path.read_text(errors="replace")[-3000:], flush=True)
+        terminate(proc)
+        raise
+
+
+def start_kwin(user, root, who, *, wrapped=True, windowed=False):
     # Normal Plasma launches the socket-owning wrapper. Keep a direct
     # native session check as well; neither test substitutes a fake server.
-    argv = [display.KWIN_WRAPPER if wrapped else display.KWIN, "--virtual",
+    backend = "--wayland-display=" + GUEST_OUTPUT if windowed else "--virtual"
+    argv = [display.KWIN_WRAPPER if wrapped else display.KWIN, backend,
             "--width", "1440", "--height", "1000", "--no-lockscreen", "--no-global-shortcuts"]
     if not wrapped:
         argv += ["--socket", "wayland-0"]
@@ -422,35 +444,6 @@ def verify_nested_permissions(session, user, who):
         driver.stderr.close()
 
 
-def compare_software_renderer(box, cfg, user, who, Session):
-    """Diagnose a stalled renderer in an enforcing disposable guest."""
-    native = display.run_tool
-
-    def run_with_software_gl(tool, args, **options):
-        if tool is Tool.SYSTEMD_RUN and display.WESTON in args:
-            arguments = list(args)
-            arguments[arguments.index("--renderer=pixman")] = "--renderer=gl"
-            arguments.insert(arguments.index(display.WESTON), "LIBGL_ALWAYS_SOFTWARE=1")
-            return native(tool, arguments, **options)
-        return native(tool, args, **options)
-
-    replacement = None
-    try:
-        management.stop(box.id)
-        with mutation_lock(), patch.object(display, "run_tool", side_effect=run_with_software_gl):
-            display.ensure_locked(box, cfg, required=True)
-        replacement = Session(box, cfg)
-        verify_nested_permissions(replacement, user, who)
-    except (AssertionError, NativeError, StateError, OSError, subprocess.SubprocessError, ValueError) as error:
-        label = "NO_NATIVE_FRAMES" if "complete native frame callbacks" in str(error) else type(error).__name__
-        print("Software OpenGL diagnostic outcome", label, flush=True)
-    else:
-        print("Software OpenGL diagnostic passed native frames, capture refusal and unchanged buffer", flush=True)
-    finally:
-        if replacement is not None:
-            replacement.close(exit_shell=True)
-
-
 FRAME_ANIMATION = """
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QLabel
@@ -507,6 +500,7 @@ def observe_parent_frames(who, label):
             exposed = b"EXPOSED" in os.pread(output.fileno(), 128, 0).splitlines()
             print(f"KWin {label} frame observation exposed={exposed} requested={requested} completed={done}",
                   flush=True)
+            check(exposed and done >= 2, "Native KWin did not complete frames on the guest output")
         finally:
             terminate(proc)
 
@@ -891,6 +885,7 @@ root = Path(os.environ['XDG_RUNTIME_DIR'])
 assert not Path('/run/user/{operator_uid}/bus').exists()
 assert not Path('/run/user/{operator_uid}/wayland-0').exists()
 assert not (Path('/run/user/{operator_uid}') / {parent_socket!r}).exists()
+assert not (Path('/run/user/{operator_uid}') / {GUEST_OUTPUT!r}).exists()
 assert not Path('/tmp/.X11-unix').exists()
 assert not Path('/run/agy-box-cli-displays').exists()
 assert not Path.home().joinpath('.gemini').exists()
@@ -1061,7 +1056,7 @@ def check_cookie_storage(box, diagnostics=None):
 def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
     check(os.environ.get("AGY_BOX_DESKTOP_CI") == "1", "Desktop fixture guard")
     user, root, who = operator_session(cfg)
-    bus = kwin = None
+    bus = kwin = output = None
     permission = setup_input(root)
     try:
         bus = subprocess.Popen(["/usr/bin/dbus-daemon", "--session", "--nofork", "--nopidfile",
@@ -1069,12 +1064,13 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, **who)
         wait_for(lambda: (root / "bus").exists(), "Operator bus failed")
-        kwin, _ = start_kwin(user, root, who, wrapped=False)
+        output = start_guest_output(user, root, who)
+        kwin, _ = start_kwin(user, root, who, wrapped=False, windowed=True)
         observe_parent_frames(who, "direct")
         terminate(kwin)
         kwin = None
         wait_for(lambda: display.parent_session(user) is None, "Direct KWin session survived")
-        kwin, parent = start_kwin(user, root, who)
+        kwin, parent = start_kwin(user, root, who, windowed=True)
         observe_parent_frames(who, "wrapped")
         subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True, timeout=30, **who)
         verify_direct(root, who)
@@ -1082,12 +1078,7 @@ def exercise(cfg, a, b, Session, check_shell, sessions, fixture, directory):
         sa = Session(a,cfg)
         sessions.append(sa)
         check_shell(sa,cfg,fixture.EXIT_C,fixture.TARGET,fixture.PORT)
-        try:
-            verify_nested_permissions(sa, user, who)
-        except AssertionError as error:
-            if "complete native frame callbacks" in str(error):
-                compare_software_renderer(a, cfg, user, who, Session)
-            raise
+        verify_nested_permissions(sa, user, who)
         native_clipboard(sa,a,who)
         before = len((directory / "https-observed").read_text().splitlines())
         password = launch_browser(sa, a, "set", user.pw_uid, parent.name)
@@ -1200,6 +1191,7 @@ assert subprocess.check_output(['/usr/bin/wl-paste','--type','text','--no-newlin
         for box in (a,b):
             management.stop(box.id)
         terminate(kwin)
+        terminate(output)
         terminate(bus)
         permission.unlink(missing_ok=True)
         Path(INPUT).unlink(missing_ok=True)
@@ -1226,7 +1218,7 @@ def reboot():
     fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("network_ci.py"))))
     Session = runpy.run_path(str(Path(__file__).with_name("execution_ci.py")))["Session"]
     user, root, who = operator_session(cfg)
-    bus = kwin = session = server = None
+    bus = kwin = session = server = output = None
     permission = setup_input(root)
     with tempfile.TemporaryDirectory(prefix="agy-desktop-reboot-") as tmp:
         directory = Path(tmp)
@@ -1243,7 +1235,9 @@ def reboot():
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, **who)
             wait_for(lambda: (root / "bus").exists(), "Reboot operator bus failed")
-            kwin, parent = start_kwin(user, root, who)
+            output = start_guest_output(user, root, who)
+            kwin, parent = start_kwin(user, root, who, windowed=True)
+            observe_parent_frames(who, "wrapped after reboot")
             subprocess.run(["kbuildsycoca6", "--noincremental"], check=True, capture_output=True,
                            timeout=30, **who)
             session = Session(box, cfg)
@@ -1259,6 +1253,7 @@ def reboot():
             if session is not None:
                 session.close()
             terminate(kwin)
+            terminate(output)
             terminate(bus)
             terminate(server)
             permission.unlink(missing_ok=True)

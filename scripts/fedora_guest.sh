@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(id -u)" != 0
-[[ $2 == package || $2 == network || $2 == network-updated || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle || $2 == upgrade || $2 == setup || $2 == setup-upgrade ]]
+[[ $2 == package || $2 == network || $2 == network-updated || $2 == coexistence || $2 == desktop || $2 == devtools || $2 == lifecycle || $2 == upgrade || $2 == setup || $2 == setup-upgrade || $2 == setup-upgrade-current ]]
 suite=$2
 repo=$(pwd)
 candidate=$(realpath "$1")
@@ -17,9 +17,12 @@ expected_baseline=c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e9
 if [[ $suite == setup-upgrade ]]; then
   baseline_sha=588d13413d43c22e6283cf1509636dbd733a0494
   expected_baseline=e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e
+elif [[ $suite == setup-upgrade-current ]]; then
+  baseline_sha=824693e6deddc1ff58cc3ba8d0ea64f1947c193f
+  expected_baseline=756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467
 fi
 baseline_digest=-
-if [[ $suite == upgrade || $suite == setup-upgrade ]]; then
+if [[ $suite == upgrade || $suite == setup-upgrade* ]]; then
   test "$#" = 3
   baseline=$(realpath "$3")
   (cd "$baseline" && sha256sum -c agy-box-cli.rpm.sha256)
@@ -100,7 +103,7 @@ echo "guest_image_verification_seconds=$((SECONDS-start))"
 chmod 0444 "$image"
 qemu-img create -f qcow2 -F qcow2 -b "$tmp/$image" overlay.qcow2 18G
 memory=3072
-[[ $suite != desktop && $suite != setup && $suite != setup-upgrade ]] || memory=6144
+[[ $suite != desktop && $suite != setup && $suite != setup-upgrade* ]] || memory=6144
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/guest-key"
 {
   printf '#cloud-config\npreserve_hostname: true\nusers:\n  - default\nssh_pwauth: false\nssh_authorized_keys:\n'
@@ -172,17 +175,17 @@ ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci; cat > /home/fedora/a
 # for all real full-matrix jobs to complete.
 (cd "$candidate" && sha256sum -c install.sh.sha256)
 installer_digest=$(sha256sum "$candidate/install.sh" | cut -d ' ' -f1)
-if [[ $suite == setup || $suite == setup-upgrade ]]; then
+if [[ $suite == setup || $suite == setup-upgrade* ]]; then
   ssh_guest 30 'umask 077; mkdir /home/fedora/agy-box-cli-ci/bundle; ln /home/fedora/agy-box-cli-ci/candidate.rpm /home/fedora/agy-box-cli-ci/bundle/agy-box-cli.rpm'
   ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/install.sh' < "$candidate/install.sh"
-  printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade)\nstatus=operator-acceptance-only\n' \
+  printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade,setup-upgrade-current)\nstatus=operator-acceptance-only\n' \
     "$GITHUB_SHA" "$rpm_digest" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$installer_digest" |
     ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/bundle/qualification.txt'
 fi
 ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/package_smoke.py' \
   < "$repo/tests/package_smoke.py"
 
-if [[ $suite == upgrade || $suite == setup-upgrade ]]; then
+if [[ $suite == upgrade || $suite == setup-upgrade* ]]; then
   ssh_guest 30 'umask 077; cat > /home/fedora/agy-box-cli-ci/baseline.rpm' \
     < "$baseline/agy-box-cli.rpm"
 fi
@@ -201,7 +204,7 @@ if [[ $suite == coexistence ]]; then
   gpgv --keyring "$tmp/mullvad.gpg" "$mvpn.asc" "$mvpn"
   ssh_guest 120 'umask 077; cat > /home/fedora/agy-box-cli-ci/mullvad.rpm' < "$mvpn"
 fi
-if [[ $suite == network || $suite == network-updated || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle || $suite == upgrade || $suite == setup || $suite == setup-upgrade ]]; then
+if [[ $suite == network || $suite == network-updated || $suite == coexistence || $suite == desktop || $suite == devtools || $suite == lifecycle || $suite == upgrade || $suite == setup || $suite == setup-upgrade* ]]; then
   for path in "$repo"/tests/integration/*.py "$repo"/tests/integration/*.c; do
     file=$(basename "$path")
     [[ $file =~ ^[a-z0-9_]+\.(py|c)$ ]]
@@ -230,11 +233,26 @@ echo "Credential library in the pinned guest before installation:"
 rpm -q libsecret.x86_64 || :
 rpm=/home/fedora/agy-box-cli-ci/candidate.rpm
 printf '%s  %s\n' "$2" "$rpm" | sha256sum --check
-if [[ $3 == setup || $3 == setup-upgrade ]]; then
+audit_window() {
+  audit_report() {
+    rc=$?
+    trap - EXIT
+    set +e
+    python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py
+    audit_rc=$?
+    if (( rc != 0 )); then exit "$rc"; fi
+    exit "$audit_rc"
+  }
+  python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py --begin
+  trap audit_report EXIT
+}
+if [[ $3 == setup || $3 == setup-upgrade* ]]; then
   bundle=/home/fedora/agy-box-cli-ci/bundle
   printf '%s  %s\n' "$6" "$bundle/install.sh" | sha256sum --check
+  timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install audit
+  audit_window
   timeout 600 dnf -y --setopt=install_weak_deps=False --setopt=timeout=30 install kwin qt6-qtwayland mesa-dri-drivers openssl
-  if [[ $3 == setup-upgrade ]]; then
+  if [[ $3 == setup-upgrade* ]]; then
     printf '%s  %s\n' "$5" /home/fedora/agy-box-cli-ci/baseline.rpm | sha256sum --check
     AGY_BOX_CI=1 python3 -I /home/fedora/agy-box-cli-ci/setup_ci.py "$bundle" /home/fedora/agy-box-cli-ci/baseline.rpm
   else
@@ -312,23 +330,8 @@ if [[ $3 == network || $3 == network-updated || $3 == coexistence || $3 == deskt
   if [[ $3 == network-updated ]]; then
     timeout 600 dnf -y --refresh --setopt=timeout=30 upgrade selinux-policy selinux-policy-targeted
   fi
-  systemctl start auditd.service
-  /usr/sbin/auditctl -m agy_box_cli_audit_probe
-  # Only in the disposable guest, include normally suppressed denial records.
-  # This never disables enforcing mode.
-  /usr/sbin/semodule -DB
+  audit_window
   rpm -q unbound redsocks selinux-policy-targeted systemd
-  audit_report() {
-    rc=$?
-    trap - EXIT
-    set +e
-    python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py
-    audit_rc=$?
-    /usr/sbin/semodule -B
-    if (( rc != 0 )); then exit "$rc"; fi
-    exit "$audit_rc"
-  }
-  trap audit_report EXIT
   modprobe wireguard
   if [[ $3 == upgrade ]]; then
     # The upgrade fixture constructs the required genuine P16 state itself.
@@ -374,6 +377,17 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
   ssh_guest 900 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'REBOOT'
 set -euo pipefail
 test "$(getenforce)" = Enforcing
+audit_report() {
+  rc=$?
+  trap - EXIT
+  set +e
+  python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py
+  audit_rc=$?
+  if (( rc != 0 )); then exit "$rc"; fi
+  exit "$audit_rc"
+}
+python3 -I /home/fedora/agy-box-cli-ci/audit_ci.py --begin
+trap audit_report EXIT
 printf '%s  %s\n' "$2" /home/fedora/agy-box-cli-ci/candidate.rpm | sha256sum --check
 test "$(rpm -q --qf '%{RELEASE}' agy-box-cli)" = "6.$1.fc43"
 rpm -q libsecret.x86_64

@@ -360,9 +360,10 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
         old_id = command(sys.executable, "-I", "-c", script).decode().splitlines()[-1]
         old_config = Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes()
         old_release = command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli")
-        check(old_release == b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43",
-              "Wrong exact previous P17 acceptance RPM")
-        check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == b"noarch",
+        historical = {b"4.588d13413d43c22e6283cf1509636dbd733a0494.fc43": b"noarch",
+                      b"5.824693e6deddc1ff58cc3ba8d0ea64f1947c193f.fc43": b"x86_64"}
+        check(old_release in historical, "Wrong exact historical P17 acceptance RPM")
+        check(command("/usr/bin/rpm", "-q", "--qf", "%{ARCH}", "agy-box-cli") == historical[old_release],
               "Installer upgrade baseline architecture differs")
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)

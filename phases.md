@@ -409,7 +409,7 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | 4 | OWN-01 | Match guard coverage to protected active, creating and retired reservations; refuse uncertain ownership. Check matching foreign account policy and masks stay unchanged. | Implemented; local F suite 118 passed. Full installed regression and acceptance evidence pending. |
 | 4 | OPS-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
 | 4 | PKG-01 | Implemented; local F suite 118 passed. Native queue and full qualification pending. |
-| 4 | QA-01 | Check both original upgrade inputs and preserve permitted exact bytes. Verify early pinned hashes and both upgrades using durable owner escrow when available. | Durable storage and permission pending |
+| 4 | QA-01 | Three original ZIP and RPM digests verified through GitHub. Mandatory historical and release-5 upgrade inputs and digest-pinned HTTPS fallback implemented. Durable owner storage and escrow-only runs pending. |
 | 5 | OPS-03 | Do not label skipped probes fresh. Preserve historical times and verify pending versus actual same-second checked results. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | OPS-04 | Include incomplete retirement after active-record removal; show saved decision and recovery and fail readiness until completion. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
 | 5 | OPS-05 | Compare consistent inventory versions across external checks. Exercise concurrent add, removal and same-ID update. | Implemented; local F suite 117 passed. Finding-specific installed and concurrency coverage pending. |
@@ -429,8 +429,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | 7 | UX-05 | Name/ID behavior, JSON selection keys and diagnostic exits documented. Installed verification pending. |
 | 7 | UX-06 | Implemented; local parser regression passed. First push CI was canceled. |
 | 7 | UX-07 | Implemented; local prompt regression passed. First push CI was canceled; installed PTY scenario pending. |
-| 8 | QA-02 | Capture loss-checked, attributed enforcing evidence for setup, failure, success and reboot. Relevant seeded denials require disposition and unrelated denials are kept distinct. | Pending |
-| 8 | INV-01 | Run two ordinary installed Creates and same-ID resume. Compare first failure stage across relay, publication, provider and protected intent without collecting private data. | Unresolved hypothesis |
+| 8 | QA-02 | Loss-checked setup, ordinary qualifying operation, and reboot windows implemented. Relevant fixed categories require disposition. Local classifier passed; enforcing results pending. |
+| 8 | INV-01 | Original cause remains unclassified. Installed synthetic test includes creation failure, retry on the same ID and a fresh independent Create. Workstation differential pending. |
 
 
 **Intermediate native CI:** [49066369481](https://github.com/Neb963/agy-box-cli/actions/runs/49066369481) on `581584437904544b23ecd1fb85ef43ec01034ba5` and [49066641047](https://github.com/Neb963/agy-box-cli/actions/runs/49066641047) on `bd14690fffec8fce21034b0d7af57df53506f9a7` passed F, L identity and U. L execution stopped at the former PATH assertion after entering the first box. The corresponding [guest workflow](https://github.com/Neb963/agy-box-cli/actions/runs/49066369476) skipped V after the L failure. The harness now installs and checks the managed AGY entry point.
@@ -438,6 +438,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 [49067028020](https://github.com/Neb963/agy-box-cli/actions/runs/49067028020) on `743fc7d321b8dd8077695edf0b8e8ae8d2da0dca` passed F, L identity and U. L execution stopped at a fixture expecting an already-blocked diagnosis to return fresh evidence. The fixture now checks the saved observation separately and asserts that the disabled path stays disabled. Release 6 permits a native upgrade from the earlier qualified release 5.
 
 [49067412467](https://github.com/Neb963/agy-box-cli/actions/runs/49067412467) on `f07b54c8576952edbdbe470b578fb0fff0ec5523` built and installed release 6 but U failed because package smoke defaulted to release 5. The smoke gate now checks the new exact release and its managed AGY launcher.
+
+**Historical artifact continuity:** The GitHub connector supplied the original archives for P16 artifact 15880673149, release-4 artifact 15934272704, and release-5 artifact 15944165440. Their ZIP SHA-256 values matched GitHub metadata and every extracted RPM matched the workflow's preserved pin. None is expired as of this checkpoint. The two older mandatory upgrade tests remain; the full matrix now also upgrades the exact release-5 installer baseline. Owner-controlled durable storage can supply the original ZIPs using the repository variables `AGY_P16_BASELINE_ARCHIVE`, `AGY_RELEASE4_BASELINE_ARCHIVE`, and `AGY_RELEASE5_BASELINE_ARCHIVE`. This still requires the owner's permitted storage endpoint and a successful escrow-only exercise. No release or public escrow was created.
 
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with both historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 

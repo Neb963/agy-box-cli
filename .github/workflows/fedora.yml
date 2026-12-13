@@ -17,6 +17,7 @@ on:
           - diagnostics
           - setup
           - setup-upgrade
+          - setup-upgrade-current
           - p17
           - full
   workflow_call:
@@ -48,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated","setup","setup-upgrade"]' || inputs.suite == 'p17' && '["network","network-updated","setup","setup-upgrade"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || inputs.suite == 'network' && '["network","network-updated"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'full' && '["coexistence","desktop","lifecycle","upgrade","network-updated","setup","setup-upgrade","setup-upgrade-current"]' || inputs.suite == 'p17' && '["network","network-updated","setup","setup-upgrade","setup-upgrade-current"]' || inputs.suite == 'diagnostics' && '["coexistence","desktop","lifecycle"]' || inputs.suite == 'network' && '["network","network-updated"]' || format('["{0}"]', inputs.suite)) }}
     env:
       SUITE: ${{ matrix.suite }}
       RPM_SHA256: ${{ needs.ci.outputs.rpm_sha256 }}
@@ -59,7 +60,7 @@ jobs:
           persist-credentials: false
       - name: Validate selection and candidate source
         run: |
-          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade || $SUITE == setup || $SUITE == setup-upgrade ]]
+          [[ $SUITE == package || $SUITE == network || $SUITE == network-updated || $SUITE == coexistence || $SUITE == desktop || $SUITE == devtools || $SUITE == lifecycle || $SUITE == upgrade || $SUITE == setup || $SUITE == setup-upgrade || $SUITE == setup-upgrade-current ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ $RPM_SHA256 =~ ^[0-9a-f]{64}$ && $INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]]
           echo "Guest checkpoint: commit=$GITHUB_SHA suite=$SUITE rpm_sha256=$RPM_SHA256"
@@ -82,6 +83,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: matrix.suite == 'upgrade'
+        continue-on-error: true
         with:
           name: acceptance-candidate-d113ba01aded22fadbf253f8e8c74f193064546c
           run-id: 47408351965
@@ -89,22 +91,57 @@ jobs:
           path: ${{ runner.temp }}/agy-box-baseline
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: matrix.suite == 'setup-upgrade'
+        continue-on-error: true
         with:
           name: acceptance-candidate-588d13413d43c22e6283cf1509636dbd733a0494
           run-id: 47522370844
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/agy-box-baseline
-      - name: Verify original P16 acceptance RPM (never rebuild)
-        if: matrix.suite == 'upgrade'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: matrix.suite == 'setup-upgrade-current'
+        continue-on-error: true
+        with:
+          name: acceptance-candidate-824693e6deddc1ff58cc3ba8d0ea64f1947c193f
+          run-id: 47544879581
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/agy-box-baseline
+      - name: Verify pinned historical upgrade input before guest setup
+        if: matrix.suite == 'upgrade' || startsWith(matrix.suite, 'setup-upgrade')
+        env:
+          ESCROW_P16: ${{ vars.AGY_P16_BASELINE_ARCHIVE }}
+          ESCROW_P17: ${{ vars.AGY_RELEASE4_BASELINE_ARCHIVE }}
+          ESCROW_CURRENT: ${{ vars.AGY_RELEASE5_BASELINE_ARCHIVE }}
         run: |
-          cd "$RUNNER_TEMP/agy-box-baseline"
-          printf '%s  %s\n' c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905 agy-box-cli.rpm | sha256sum -c
-          sha256sum -c agy-box-cli.rpm.sha256
-      - name: Verify exact previous P17 acceptance RPM (never rebuild)
-        if: matrix.suite == 'setup-upgrade'
-        run: |
-          cd "$RUNNER_TEMP/agy-box-baseline"
-          printf '%s  %s\n' e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e agy-box-cli.rpm | sha256sum -c
+          baseline="$RUNNER_TEMP/agy-box-baseline"
+          mkdir -p "$baseline"
+          cd "$baseline"
+          case "$SUITE" in
+            upgrade)
+              rpm=c4bb63170719f0858ea9744ea3ce56512a9effcdb1471277b1e04c725c16e905
+              archive=e0d96a71b4cd51109ba2eaa59dba6d6b8a7b039fcab15e16d394f8c1b7180d08
+              escrow="$ESCROW_P16" ;;
+            setup-upgrade)
+              rpm=e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e
+              archive=12e45f9dbe805a41430e0399a211bd923a70ebd7509beceb4210773c11e1aaa9
+              escrow="$ESCROW_P17" ;;
+            setup-upgrade-current)
+              rpm=756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467
+              archive=89ae1ecf60c70ae72b475b7cb14e74b4d494d808da1680dc70cd3a9125dcb053
+              escrow="$ESCROW_CURRENT" ;;
+            *) exit 2 ;;
+          esac
+          if [[ ! -f agy-box-cli.rpm ]]; then
+            if [[ "$escrow" != https://* ]]; then
+              echo "Exact historical $SUITE baseline unavailable from Actions and no HTTPS escrow configured" >&2
+              exit 1
+            fi
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --connect-timeout 10 --max-time 60 --max-filesize 67108864 --output original.zip -- "$escrow"
+            printf '%s  %s\n' "$archive" original.zip | sha256sum --check
+            unzip -p original.zip agy-box-cli.rpm > agy-box-cli.rpm
+            unzip -p original.zip agy-box-cli.rpm.sha256 > agy-box-cli.rpm.sha256
+          fi
+          printf '%s  %s\n' "$rpm" agy-box-cli.rpm | sha256sum --check
           sha256sum -c agy-box-cli.rpm.sha256
       - name: Install disposable guest harness tools
         run: |
@@ -112,7 +149,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl gnupg curl openssh-client
       - name: Verify signed image, boot disposable guest and test installed RPM
         run: |
-          if [[ $SUITE == upgrade || $SUITE == setup-upgrade ]]; then
+          if [[ $SUITE == upgrade || $SUITE == setup-upgrade || $SUITE == setup-upgrade-current ]]; then
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE" "$RUNNER_TEMP/agy-box-baseline"
           else
             bash scripts/fedora_guest.sh "$RUNNER_TEMP/agy-box-candidate" "$SUITE"
@@ -139,7 +176,7 @@ jobs:
           printf '%s  %s\n' "$RPM_SHA256" agy-box-cli.rpm | sha256sum -c
           sha256sum -c install.sh.sha256
           printf '%s  %s\n' "$INSTALLER_SHA256" install.sh | sha256sum -c
-          printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade)\nstatus=operator-acceptance-only\n' \
+          printf 'source_commit=%s\nrpm_sha256=%s\nqualification_run=%s\nqualification_attempt=%s\ninstaller_sha256=%s\nsuites=F,L,U,V(coexistence,desktop,lifecycle,upgrade,network-updated,setup,setup-upgrade,setup-upgrade-current)\nstatus=operator-acceptance-only\n' \
             "$GITHUB_SHA" "$RPM_SHA256" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$INSTALLER_SHA256" > qualification.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

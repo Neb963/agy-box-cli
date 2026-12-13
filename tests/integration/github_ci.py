@@ -419,6 +419,19 @@ assert (target/'beta.txt').read_text()=='beta\n'
         cbox = None
         sb.run(CLIENT+"\nverify(1)",timeout=35)
         print("PASS: public retain archives the encrypted credential; purge removes it locally and preserves the peer", flush=True)
+        with patch.object(relay, "resolve_assignment", side_effect=assigned), transaction("ok", 1):
+            public("create", "--name", "P10 Independent Create", "--color", "#abcdef",
+                   "--relay", "se-got-wg-001")
+        active, pending = management._all_records()
+        cbox = next(box for box in active.values() if box.name == "P10 Independent Create")
+        check(cbox.id != retained and cbox.id not in pending
+              and github.status(cbox.id) == "PROVISIONED_UNVERIFIED",
+              "Second creation reused a retired identity or left incomplete provisioning")
+        second_create = Session(cbox, cfg)
+        sessions.append(second_create)
+        second_create.run(CLIENT + "\nverify(1)", timeout=35)
+        sb.run(CLIENT + "\nverify(1)", timeout=35)
+        print("PASS: second native Create after same-ID retry uses a distinct reservation and independent private credentials", flush=True)
     except BaseException:
         for box in (a,b,cbox):
             if box:

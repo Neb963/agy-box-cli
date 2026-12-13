@@ -1,14 +1,46 @@
 """Fixed diagnostic output and redacted correlated management events."""
 from contextlib import nullcontext
+from dataclasses import asdict, replace
 import json
 import unittest
 from unittest.mock import patch
 
-from agy_box_cli import activation, audit, config, conversations, diagnostics, execution, management, lifecycle, credentials, github, agy_binary
+from agy_box_cli import activation, audit, config, conversations, diagnostics, execution, management, lifecycle, credentials, github, agy_binary, setup_state, wireguard
 from agy_box_cli.state import StateError
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_setup_readiness_tracks_live_failures_retirement_and_inventory_change(self):
+        box = config.Box("0123456789abcdef", "test", "#abcdef", "se-got-wg-001",
+                         "/srv/projects", 1001, 1002, 100000, 100000)
+        retirement = lifecycle.Retirement(**asdict(box), decision="retain", phase="remove")
+        installed = config.Config("operator", 1001, "/srv/projects", 1003)
+        variants = (
+            (({box.id: box}, {}, {}), ("RUNNING", "UNVERIFIED", "45.67.89.11", "1", "1", "no",
+                                      "PROVISIONED_UNVERIFIED", "READY", "CHECK_FAILED"), None, False),
+            (({box.id: box}, {}, {}), ("STOPPED", "UNVERIFIED", "45.67.89.11", "1", "1", "no",
+                                      "PROVISIONED_UNVERIFIED", "STOPPED", "STOPPED"), None, True),
+            (({}, {}, {box.id: retirement}), ("ERROR", "UNVERIFIED", "-", "-", "-", "no", "-",
+                                            "UNAVAILABLE", "REPEAT_DELETE_RETAIN"), None, False),
+            (({box.id: box}, {}, {}), ("RUNNING", "ONLINE", "45.67.89.11", "1", "1", "yes",
+                                      "PROVISIONED_UNVERIFIED", "READY", "VERIFIED"),
+             ({box.id: replace(box, name="renamed")}, {}, {}), False),
+        )
+        for inventory, observation, changed, ready in variants:
+            snapshot = installed, None, None, None, None, inventory
+            with self.subTest(observation=observation, changed=changed), \
+                 patch.object(management, "_root"), patch.object(management, "ensure_initialized"), \
+                 patch.object(setup_state, "mutation_lock", return_value=nullcontext()), \
+                 patch.object(setup_state, "_snapshot", side_effect=[snapshot, (*snapshot[:-1], changed or inventory)]), \
+                 patch.object(setup_state, "host_checks", return_value=[]), \
+                 patch.object(setup_state, "operator_account"), patch.object(setup_state.display, "parent_session"), \
+                 patch.object(github, "source"), patch.object(wireguard, "load_tunnel"), \
+                 patch.object(agy_binary, "verify_installed"), patch.object(agy_binary, "verify_usable"), \
+                 patch.object(management, "diagnose", return_value=[(box, observation)]):
+                result = setup_state.status(check=True)
+                self.assertEqual(result["ready"], ready)
+                self.assertEqual(result["boxes"][0]["detail"], observation[-1])
+
     def test_strict_probe_output(self):
         for result in ("OFFLINE", "DNS", "UNVERIFIED"):
             self.assertEqual(activation.parse_probe(json.dumps({"result": result}).encode()),

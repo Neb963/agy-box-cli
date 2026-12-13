@@ -277,6 +277,24 @@ def direct_suite(cfg, a, b, *, homes=None):
         verify_copied(cfg, b, dst, src, before_dst, home=bh)
         verify_backup(dst, NONCE, manifest, before_dst)
         check(snapshot(src) == before_src, "Source changed after publication/recovery")
+        # A stale destination picker can detach an already copied child
+        # and point the root at a different workspace. The next stopped
+        # source review reports the disagreement instead of trusting it.
+        code(cfg, b, f"""
+from pathlib import Path
+import sqlite3
+path = Path.home() / ".gemini/antigravity-cli/conversation_summaries.db"
+path.unlink()
+with sqlite3.connect(path) as db:
+    db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)")
+    db.execute("INSERT INTO conversation_summaries VALUES (?,?,?,NULL)", (
+        {A!r}, "Synthetic old picker", '["file:///srv/projects/beta"]'))
+""", home=bh)
+        next_plan = call_worker(cfg, b, "plan", A, home=bh)
+        check(next_plan["workspace"] is None and f"lineage:{A}" in next_plan["unresolved"]
+              and f"workspace:{A}" in next_plan["unresolved"]
+              and (dst / "conversations" / (C + ".db")).is_file(),
+              "Repeated handoff silently trusted a conflicting workspace or lineage")
         check(not os.access(src, os.W_OK) or os.geteuid() == 0, "Unexpected test observer")
         print("PASS: real per-UID SQLite WAL snapshot, child and brain/annotation, collision and complete backup, idempotent rollback; source/unrelated state unchanged", flush=True)
     finally:
@@ -410,6 +428,9 @@ def service_suite(cfg, a, b, session_factory):
         check(not (Path(b.home)/".gemini").exists(), "Transfer initialized uninitialized destination")
         dst = make_destination(cfg, b)
         before_dst = snapshot(dst)
+        shown = cli("copy", a.id, b.id, A, "--plan")
+        check("database:" + E in shown and C + ".db-journal" in shown, "Review missed a refused artifact")
+        no_pending(a, b)
         refused(a, b, contains="Unresolved dependencies: database:"+E)
         refused(a, b, "--allow-incomplete", contains="Destination collision")
         check(snapshot(dst) == before_dst, "Unacknowledged or colliding transfer changed state")

@@ -38,7 +38,7 @@ CLI = "/usr/bin/agy-box-cli"
 DNF = "/usr/bin/dnf"
 GOOGLE = "https://antigravity.google/cli/install.sh"
 REPOSITORY = "Neb963/agy-box-cli"
-GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup", "setup-upgrade")
+GUEST_SUITES = ("coexistence", "desktop", "lifecycle", "upgrade", "network-updated", "setup", "setup-upgrade", "setup-upgrade-current")
 SUITES = "F,L,U,V(" + ",".join(GUEST_SUITES) + ")"
 REQUIRED_JOBS = {
     "Fast checks (F)", "Real Linux identities, ACLs and sudo (L)",

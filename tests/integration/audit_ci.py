@@ -1,6 +1,7 @@
 """Validate native audit collection and report fixed, nonsecret AVC categories."""
 import re
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 import time
@@ -54,7 +55,23 @@ def read(*args, allowed=(0,)):
     return result.stdout.decode("utf-8", "replace")
 
 
+def relevant(fields, resolver):
+    command, _, source, target, _ = fields
+    return (resolver or command in {"redsocks", "weston", "gnome-keyring-d", "gcr-prompter",
+                                    "chromium", "chromium-browse", "host-clipboard", "agy-box-cli"}
+            or source.startswith(("agy_box_", "redsocks_"))
+            or target.startswith("agy_box_"))
+
+
+def begin():
+    assert Path("/sys/fs/selinux/enforce").read_text().strip() == "1", "Audit window requires enforcing SELinux"
+    read("/usr/bin/systemctl", "start", "auditd.service")
+    read("/usr/sbin/semodule", "-DB")
+    read("/usr/sbin/auditctl", "-m", "agy_box_cli_audit_probe")
+
+
 def main():
+    assert Path("/sys/fs/selinux/enforce").read_text().strip() == "1", "Audit window requires enforcing SELinux"
     status = read("/usr/sbin/auditctl", "-s")
     assert re.search(r"^enabled\s+[12]\s*$", status, re.M), "Kernel audit disabled"
     assert re.search(r"^lost\s+0\s*$", status, re.M), "Kernel audit lost records"
@@ -79,17 +96,31 @@ def main():
     raw = raw.rsplit("agy_box_cli_audit_probe", 1)[1]
     records = Counter()
     resolver_denials = 0
+    required_review = Counter()
     for line in raw.splitlines():
         result = parse_avc(line)
         if result is not None:
             fields, resolver = result
             records[fields] += 1
             resolver_denials += int(resolver)
+            if relevant(fields, resolver):
+                required_review[fields] += 1
     print("AUDIT: verified sentinel and zero lost records; AVC categories", len(records), "records", sum(records.values()), flush=True)
     for fields, count in sorted(records.items())[:150]:
         print("AUDIT: AVC", count, *fields, flush=True)
     assert resolver_denials == 0, "Unexpected native resolver AVC denials"
+    for fields, count in sorted(required_review.items()):
+        print("AUDIT: REVIEW", count, *fields, flush=True)
+    assert not required_review, "Relevant native AVC categories require disposition"
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--begin"]:
+        begin()
+    elif not sys.argv[1:]:
+        try:
+            main()
+        finally:
+            read("/usr/sbin/semodule", "-B")
+    else:
+        raise SystemExit(2)

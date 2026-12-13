@@ -10,7 +10,7 @@
 - [ ] Workspace and guard recovery, stopped package transaction, release-6 upgrade identity and independent GitHub qualification checks implemented. Local F 118 passed. Durable historical inputs and installed checks pending.
 - [ ] Readiness, status freshness, configuration retry, identical relay, WireGuard line limit and GitHub source/alias changes implemented. Local F 117 passed; installed and concurrency coverage pending.
 - [ ] Added approved AGY digest/version verification, bounded busy feedback, DNS reset, stable command documentation and a public retain/purge regression. Local F 118 passed.
-- [ ] Expand native audit windows and repeat full F/L/U/V qualification at the final code SHA. Track every report ID in the P17 audit table in phases.md.
+- [ ] Added setup/reboot audit windows and a third exact native upgrade from release 5. All three archived ZIP/RPM pairs verified through the GitHub connector. Durable owner escrow and full F/L/U/V results pending.
 - [ ] Remaining SPEC §11 workstation/provider/account acceptance and owner license/release decision.
 
 **Historical upgrade baseline (not for further distribution):** release 4, `588d13413d43c22e6283cf1509636dbd733a0494`, [full 47522370844](https://github.com/Neb963/agy-box-cli/actions/runs/47522370844), RPM SHA-256 `e57afee1c2ddfd786d3c7c075702ae3874428f82a3e6becd825b76e0c9548f0e`, artifact 15934272704.
@@ -21,4 +21,4 @@
 
 **Qualified release-5 acceptance candidate:** source `824693e6deddc1ff58cc3ba8d0ea64f1947c193f`, [full 47544879581](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581) SUCCESS (11/11 mandatory jobs plus same-bytes publication; all four ordinary F/L/U passed). [Download acceptance-only bundle 15944165440](https://github.com/Neb963/agy-box-cli/actions/runs/47544879581/artifacts/15944165440), expires 2027-03-05. RPM SHA-256 `756c689b787c7f3c67b79f2cef308e2c45fe8f6c0a4cb8259f3d5f6853f2b467`; installer SHA-256 `4be532769c671ef416ce5e6bb06efa21a7201dfa4d376cfb70ccd5f0c3f48d1d`; artifact ZIP SHA-256 `89ae1ecf60c70ae72b475b7cb14e74b4d494d808da1680dc70cd3a9125dcb053`. Detailed actual evidence and job links in phases.md. The final desktop independently passed 256 native metadata observations, 512 exact native secret reads, real panel transfers, actual reserved-UID reap, and reboot credential/cookie persistence. No original intermittent abort or residual-process failure recurred after the corrections; exact earlier causes remain unclassified. No owner-approved release yet.
 
-**Next action:** Inspect the installed Linux/Fedora results, preserve the pinned baselines and add audited setup and reboot windows.
+**Next action:** Monitor ordinary and full Fedora Actions at the new code SHA. Resolve native failures before recording acceptance evidence.

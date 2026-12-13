@@ -301,6 +301,7 @@ def qualification_fixture(bundle, directory):
         command("/usr/bin/update-ca-trust")
 
 
+@contextmanager
 def readiness_fixture(user, cfg, token):
     """Actual KWin session and native gh API/token reads, only server simulated."""
     desktop = runpy.run_path(str(Path(__file__).with_name("desktop_ci.py")))
@@ -752,52 +753,47 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
     saved = hashlib.sha256(stored.read_bytes()).digest()
     check(wg.load_tunnel().private_key.encode() == private, "Incorrect WireGuard import")
     check(shared.read_text() == "preserved synthetic shared state", "Shared file lost")
-    with tempfile.TemporaryDirectory() as tmp:
-        fixture = readiness_fixture(user, cfg, token)
-        wayland = next(fixture)
-        try:
-            if previous is None:
-                drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
-                      required=(b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"READY for box creation"))
-                from agy_box_cli.relay import Assignment, socks_hostname
-                name = "se-got-wg-001"
-                with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",
-                                            return_value=Assignment(name, socks_hostname(name), "10.64.0.2")):
-                    box = management._create_identity_locked(cfg, "Pending setup", None, name)
-            else:
-                box = management.load_box(old_id)
-            marker = Path(box.home) / "retained-setup.txt"
-            marker.write_text("preserved private state")
-            os.chown(marker, box.uid, box.gid)
-            drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token), wayland_display=wayland,
-                  required=(b"KDE_WAYLAND: OK", b"GITHUB_SOURCE: OK", b"Incomplete box:", b"NOT READY"))
-            record_interruption()
-            drive(bundle, ["update"], [(b"Resume or repair the installed package", b"y\n")],
-                  user, expected=3, hidden=(private, token), wayland_display=wayland,
-                  required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace"))
-            check(not maintenance.exists() and management.load_box(box.id) == box,
-                  "Same-RPM interrupted maintenance did not resume and retain the identity")
-            print("PASS: exact native DNF reinstall recovered an interrupted installed-package checkpoint", flush=True)
-            drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
-                  hidden=(private, token), required=(b"Manager removed",), wayland_display=wayland)
-            drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",), wayland_display=wayland)
-            check(marker.read_text() == "preserved private state", "Uninstall removed private home")
-            drive(bundle, ["install"], install_prompt, user, expected=3, hidden=(private, token), wayland_display=wayland,
-                  required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace",
-                                                            b"Approve this exact executable"))
-            check(management.load_box(box.id) == box and management.pending_create(box.id) is not None,
-                  "Retained installation did not preserve the incomplete identity")
-            check(hashlib.sha256(stored.read_bytes()).digest() == saved, "Maintenance changed WireGuard key")
-            check(marker.read_text() == "preserved private state" and shared.is_file(), "Maintenance lost data")
-            lifecycle.delete(box.id, "retain")
+    with readiness_fixture(user, cfg, token) as wayland:
+        if previous is None:
             drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
-                  required=(b"READY for box creation",))
-            drive(bundle, ["update"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
-                  required=(b"READY for box creation",), forbidden=(b"Paste now", b"Shared workspace"))
-            print("PASS: real KWin and native gh source readiness, pending-box diagnosis, retaining uninstall, "
-                  "reinstall and idempotent update without repasting secrets", flush=True)
-        finally:
-            fixture.close()
+                  required=(b"GITHUB_SOURCE: OK", b"KDE_WAYLAND: OK", b"READY for box creation"))
+            from agy_box_cli.relay import Assignment, socks_hostname
+            name = "se-got-wg-001"
+            with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",
+                                        return_value=Assignment(name, socks_hostname(name), "10.64.0.2")):
+                box = management._create_identity_locked(cfg, "Pending setup", None, name)
+        else:
+            box = management.load_box(old_id)
+        marker = Path(box.home) / "retained-setup.txt"
+        marker.write_text("preserved private state")
+        os.chown(marker, box.uid, box.gid)
+        drive(bundle, ["doctor"], [], user, expected=3, hidden=(private, token), wayland_display=wayland,
+              required=(b"KDE_WAYLAND: OK", b"GITHUB_SOURCE: OK", b"Incomplete box:", b"NOT READY"))
+        record_interruption()
+        drive(bundle, ["update"], [(b"Resume or repair the installed package", b"y\n")],
+              user, expected=3, hidden=(private, token), wayland_display=wayland,
+              required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace"))
+        check(not maintenance.exists() and management.load_box(box.id) == box,
+              "Same-RPM interrupted maintenance did not resume and retain the identity")
+        print("PASS: exact native DNF reinstall recovered an interrupted installed-package checkpoint", flush=True)
+        drive(bundle, ["uninstall"], [(b"Remove the manager", b"y\n")], user, expected=0,
+              hidden=(private, token), required=(b"Manager removed",), wayland_display=wayland)
+        drive(bundle, ["doctor"], [], user, expected=3, required=(b"NOT INSTALLED",), wayland_display=wayland)
+        check(marker.read_text() == "preserved private state", "Uninstall removed private home")
+        drive(bundle, ["install"], install_prompt, user, expected=3, hidden=(private, token), wayland_display=wayland,
+              required=(b"Incomplete box:",), forbidden=(b"Paste now", b"Shared workspace",
+                                                        b"Approve this exact executable"))
+        check(management.load_box(box.id) == box and management.pending_create(box.id) is not None,
+              "Retained installation did not preserve the incomplete identity")
+        check(hashlib.sha256(stored.read_bytes()).digest() == saved, "Maintenance changed WireGuard key")
+        check(marker.read_text() == "preserved private state" and shared.is_file(), "Maintenance lost data")
+        lifecycle.delete(box.id, "retain")
+        drive(bundle, ["doctor"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
+              required=(b"READY for box creation",))
+        drive(bundle, ["update"], [], user, expected=0, hidden=(private, token), wayland_display=wayland,
+              required=(b"READY for box creation",), forbidden=(b"Paste now", b"Shared workspace"))
+        print("PASS: real KWin and native gh source readiness, pending-box diagnosis, retaining uninstall, "
+              "reinstall and idempotent update without repasting secrets", flush=True)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import pty
 import pwd
 import secrets
 import select
+import shlex
 import signal
 import socket
 import struct
@@ -479,6 +480,17 @@ def check_graceful_stop(units):
 
 
 def shutdown_regression(box, cfg, other):
+    foreground = "/usr/bin/python3 -I -c " + shlex.quote("""
+import os, sys, time
+deadline = time.monotonic() + 5
+while os.getpgrp() != os.tcgetpgrp(2):
+    if time.monotonic() >= deadline:
+        raise SystemExit('PTY foreground process group was not assigned')
+    time.sleep(0.02)
+print('PTY-' + sys.argv[1], file=sys.stderr, flush=True)
+time.sleep(120)
+""")
+
     def public_stop():
         return subprocess.run([CLI, "stop", box.id], capture_output=True, timeout=45)
 
@@ -510,9 +522,8 @@ def shutdown_regression(box, cfg, other):
         idle.send("/usr/bin/stty size")
         idle.read_until(b"31 111")
         idle.read_until(b"$ ")
-        idle.send("printf '%s%s\\n' INTERRUPT -READY; /usr/bin/sleep 120")
-        idle.read_until(b"INTERRUPT-READY")
-        time.sleep(0.1)
+        idle.send(foreground + " INTERRUPT-READY")
+        idle.read_until(b"PTY-INTERRUPT-READY")
         os.write(idle.fd, b"\x03")
         idle.read_until(b"$ ")
         idle.send("printf 'INTERRUPT-STATUS:%d\\n' \"$?\"")
@@ -548,8 +559,8 @@ def shutdown_regression(box, cfg, other):
         unit, = shell_units(box)
         nested.send("/bin/bash --noprofile --norc -i")
         nested.read_until(b"$ ")
-        nested.send("trap '' TERM; printf '%s%s\\n' PIPELINE -READY; /usr/bin/sleep 120 | /usr/bin/sleep 120")
-        nested.read_until(b"PIPELINE-READY")
+        nested.send("trap '' TERM; " + foreground + " PIPELINE-READY | /usr/bin/sleep 120")
+        nested.read_until(b"PTY-PIPELINE-READY")
         os.write(nested.fd, b"\x1a")
         nested.read_until(b"Stopped")
         nested.read_until(b"$ ")

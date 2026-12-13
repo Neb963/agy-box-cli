@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import pty
-import re
 import runpy
 import select
 import shutil
@@ -131,9 +130,14 @@ def copy_from_menu(a, b, identifier, *, approval=None):
         wait_for(b"Stopped source box (number, name or ID): ")
         os.write(master, (a.name + "\n").encode())
         rows = wait_for(b"History number or UUID (n/p page, f filter, q cancel): ")
-        row = re.search(rb"(?m)^[ \t]*([0-9]+) +[^\r\n]* " + identifier.encode() + rb' "', rows)
-        check(row is not None, "Known native history not selectable by row")
-        os.write(master, row[1] + b"\n")
+        # Match the displayed UUID and row number independently of the
+        # formatting of the intervening native date and terminal line end.
+        selected = [fields[0] for line in rows.splitlines() if (fields := line.split())
+                    and fields[0].isdigit() and identifier.encode() in fields[1:]]
+        if len(selected) != 1:
+            print("Synthetic picker output:", repr(rows[-2000:]), flush=True)
+            raise AssertionError("Known native history not selectable by a unique row")
+        os.write(master, selected[0] + b"\n")
         destinations = wait_for(b"Stopped destination box (number, name or ID): ")
         check(a.name.encode() not in destinations and b.name.encode() in destinations,
               "Installed menu did not hide the source as a destination")

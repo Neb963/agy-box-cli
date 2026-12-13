@@ -6,7 +6,7 @@
 
 - [ ] Selector and prompt fixes, interrupted Stop recovery and ordered workload shutdown implemented. Local F 115 passed; monitor installed regressions.
 - [ ] Managed AGY native readiness and separate provider/collection diagnostics implemented. Corrected the installed Linux PATH harness after two failed checkpoints. Fixed clipboard capability, last-result and failure diagnostics implemented. Target acceptance pending.
-- [ ] Offline inspection isolation, handoff uncertainty, pre-export review, recent history selection and recovery receipt implemented. Installed native transfer and scale evidence is in phases.md. The new installed PTY menu test covers routine, incomplete and colliding copy; await native results.
+- [ ] Offline inspection isolation, handoff uncertainty, pre-export review, recent history selection and recovery receipt implemented. Installed native transfer and scale evidence is in phases.md. CI 49119864708 passed F, L identity and U; L network stopped on the new PTY fixture's displayed-row parser. Rerun the corrected fixture and preserve all copy and consent assertions.
 - [ ] Workspace and guard recovery, stopped package transaction, release-6 upgrade identity and independent GitHub qualification checks implemented. Local F 118 passed. Durable historical inputs and installed checks pending.
 - [ ] Readiness, status freshness, configuration retry, identical relay, WireGuard line limit and GitHub source/alias changes implemented. Local F 117 passed; installed and concurrency coverage pending.
 - [ ] Added approved AGY digest/version verification, bounded busy feedback, DNS reset, stable command documentation and a public retain/purge regression. Local F 118 passed.

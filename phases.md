@@ -500,6 +500,8 @@ The Linux scale job ran 20 samples per case. The three measurements in each cell
 
 **Installed copy menu coverage:** The transfer fixtures already assert native preflight, exclusion, stale-consent refusal and a matching backup. Add a real PTY exercise to the existing installed vendor-history fixture. Menu action 7 selects the printed recent-history row, excludes the source as a destination, copies a complete fixture without confirmation, discloses an omitted brain before cancellation, and asks one overwrite question after displaying the collision. Check the actual backup receipt, unchanged source and stopped identities. Local F passed. Native evidence pending.
 
+**Installed copy menu fixture correction:** The Fedora 44 U build, fast and identity checks passed on the first PTY checkpoint. L reached the actual installed history prompt and the fixture failed to identify the intended row. Match its numeral and exact UUID as tokens, and report only the disposable fixture's output if either is missing. All selection, consent, data and recovery assertions remain required. [First PTY run](https://github.com/Neb963/agy-box-cli/actions/runs/49119864708/job/151098560046)
+
 After the corrective increments, run all applicable F/L/U checks and the full exact-byte Fedora matrix with all three historical upgrades. Retain the successful head SHA, test counts, guest labels and run/job references. Reconcile all 21 SPEC §11 rows with the final candidate and the operator-only outcomes. Real accounts, live provider paths, the target clipboard interaction and approved distribution are external to disposable CI. Release remains gated on owner authorization.
 
 ### Final candidate verification and workstation acceptance

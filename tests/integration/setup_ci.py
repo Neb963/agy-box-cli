@@ -90,6 +90,8 @@ def drive(bundle, action, prompts, user, *, expected, hidden=(), required=(), fo
                     break
                 output.extend(chunk)
                 check(len(output) <= 8 * 1024 * 1024, "Installer output exceeded fixture bound")
+                for marker in forbidden:
+                    check(marker not in output, "Unexpected setup prompt: " + marker.decode("ascii"))
             if sent < len(prompts):
                 marker, answer = prompts[sent]
                 index = output.find(marker, position)

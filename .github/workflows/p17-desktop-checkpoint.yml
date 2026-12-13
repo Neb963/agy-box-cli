@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - install.sh
       - agy_box_cli/display.py
       - agy_box_cli/desktop.py
       - agy_box_cli/clipboard.py
@@ -13,12 +14,17 @@ on:
       - tests/unit/test_credentials.py
       - agy_box_cli/execution.py
       - agy_box_cli/runtime.py
+      - agy_box_cli/setup_state.py
+      - agy_box_cli/transfer.py
+      - agy_box_cli/transfer_worker.py
       - tests/unit/test_execution.py
       - packaging/weston.ini
       - packaging/agy-box-cli.spec
       - tests/integration/desktop_ci.py
       - tests/integration/execution_ci.py
       - tests/integration/credential_ci.py
+      - tests/integration/setup_ci.py
+      - tests/integration/transfer_ci.py
       - scripts/fedora_guest.sh
       - tests/unit/test_clipboard.py
       - .github/workflows/p17-desktop-checkpoint.yml

@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
-from agy_box_cli import config, gate, gateway, relay, resolver, network_probe, activation, management
+from agy_box_cli import config, execution, gate, gateway, relay, resolver, network_probe, activation, management
 
 
 class RelayTests(unittest.TestCase):
@@ -45,6 +45,29 @@ class RelayTests(unittest.TestCase):
             relay.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.64.0.2", 1080))]
         ):
             self.assertEqual(relay.resolve_assignment(name, Tunnel()).endpoint, "10.64.0.2")
+
+    def test_skipped_diagnostic_cannot_reuse_same_second_as_fresh_online(self):
+        name, endpoint = "se-got-wg-001", "10.64.0.2"
+        box = config.BoxRequest("0123456789abcdef", "test", "#123456", name, "/srv/projects",
+                                relay_hostname=relay.socks_hostname(name), relay_endpoint=endpoint)
+        old = activation.Observation(box.id, name, endpoint, 123, 123, "45.67.89.11", name,
+                                     "ONLINE", "VERIFIED")
+        record = gateway.BoxNetwork(box.id, "fedcba9876543210", 0, 1000, 1000, endpoint,
+                                    device=1, inode=2, ready=True, gate_mode="online")
+        with patch.object(activation, "_runtime", return_value=record), \
+             patch.object(activation, "observation", return_value=old), \
+             patch.object(activation, "load_tunnel"), patch.object(gateway, "verify_enforcement"), \
+             patch.object(gate, "verify"), patch.object(activation, "_failed_layer", return_value=None), \
+             patch.object(execution, "diagnostic_probe_locked") as probe, \
+             patch.object(activation, "_finish", return_value=old):
+            skipped = activation.diagnose(box, probe=False)
+            probe.assert_not_called()
+            self.assertIsNone(skipped)
+            self.assertEqual(activation.status(box, fresh=skipped, check_gateway=lambda: object())[1:5],
+                             ("UNVERIFIED", "45.67.89.11", "123", "123"))
+            fresh = activation.diagnose(box)
+            probe.assert_called_once_with(box, record)
+            self.assertEqual(activation.status(box, fresh=fresh, check_gateway=lambda: object())[1], "ONLINE")
 
 
 class GateTests(unittest.TestCase):

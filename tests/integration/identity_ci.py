@@ -322,6 +322,33 @@ def main():
           (first.uid, first.gid, first.subuid, first.subgid, first.home),
           "Metadata config recreated identity")
     check(updated.name == "Renamed" and updated.color == "#abcdef", "Metadata update failed")
+    # Refuse each foreign desktop resource individually, keep the canonical
+    # new name, then repair all generated resources through the public ID.
+    from agy_box_cli import desktop, resolver
+    desktop_root = Path(operator.pw_dir) / ".local/share"
+    for index, relative in enumerate(desktop.render(updated.id, updated.name, updated.color)):
+        resource = desktop_root / relative
+        previous = resource.read_text()
+        foreign = "synthetic operator-owned non-manager resource\n"
+        resource.write_text(foreign)
+        name = f"Renamed {index + 1}"
+        command("config", updated.id, "--name", name, code=3, contains="Configuration saved. Desktop update pending")
+        updated = management.load_box(updated.id)
+        check(updated.name == name and resource.read_text() == foreign,
+              "Failed publication discarded the canonical name or changed a foreign file")
+        resource.write_text(previous)
+        command("config", updated.id)
+        for path, content in desktop.render(updated.id, updated.name, updated.color).items():
+            check((desktop_root / path).read_text() == content,
+                  "Retry left a desktop resource with a stale name")
+    print("PASS: public canonical rename recovers from each native desktop publication refusal", flush=True)
+
+    command("init", "--operator", OPERATOR, "--dns-address", "9.9.9.9", "--dns-name", "dns.quad9.net",
+            contains="Authenticated DNS dns.quad9.net via 9.9.9.9")
+    command("init", "--operator", OPERATOR, contains="Authenticated DNS dns.quad9.net via 9.9.9.9")
+    command("init", "--operator", OPERATOR, "--dns-reset", contains="Authenticated DNS one.one.one.one")
+    check(resolver.load_upstream() == resolver.Upstream(), "Explicit DNS reset retained the saved override")
+    print("PASS: public initialization preserves a saved DNS override unless explicitly reset", flush=True)
     # Unsupported entries prevent traversal before the first ACL write.
     # A later native write failure remains retryable and does not bar Stop.
     from agy_box_cli import workspace
@@ -386,7 +413,6 @@ def main():
     execute([LAUNCHER, "open", first.id], code=3, contains="not the designated operator")
     execute([LAUNCHER, "open", first.id, "extra"], code=3, contains="only open")
     command("open", first.id, code=3, contains="no changes made")
-    from agy_box_cli import desktop
     for box in (updated, second):
         for relative, content in desktop.render(box.id, box.name, box.color).items():
             resource = Path(operator.pw_dir) / ".local/share" / relative

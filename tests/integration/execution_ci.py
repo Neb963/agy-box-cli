@@ -491,6 +491,27 @@ def exercise(directory, fixture):
                 management._remove(management.STATE_DIR, management._pending_name(box.id))
                 activation.activate(box)
     print("P05: two persistent identities and host guard provisioned", flush=True)
+    unrelated = "agy-box-deadbeefdeadbeef"
+    fixture.cmd("/usr/sbin/useradd", "--system", "--no-create-home", "--no-log-init",
+                "--user-group", "--shell", "/usr/sbin/nologin", "--", unrelated)
+    try:
+        uid = pwd.getpwnam(unrelated).pw_uid
+        names = (f"user@{uid}.service", f"user-runtime-dir@{uid}.service")
+        before = [host_guard._unit_info(name) for name in names]
+        with mutation_lock():
+            policy = host_guard._digest(host_guard._entries())
+            host_guard.refresh()
+            accounts, intervals = host_guard.ranges()
+            check(all(user.pw_name != unrelated for user in accounts)
+                  and not any(first <= uid <= last for first, last in intervals),
+                  "Host guard adopted a matching foreign account name")
+            check(host_guard._digest(host_guard._entries()) == policy,
+                  "Foreign account changed the owned host policy")
+        check([host_guard._unit_info(name) for name in names] == before,
+              "Host guard altered the matching foreign account's units")
+        print("PASS: matching foreign system account stays outside real host policy and unit masks", flush=True)
+    finally:
+        fixture.cmd("/usr/sbin/userdel", "--", unrelated)
     sessions = []
     listeners = []
     try:
@@ -582,22 +603,40 @@ p=subprocess.Popen(['/usr/bin/sleep','120'],stdin=subprocess.DEVNULL,stdout=subp
         check(Path(f"/proc/{pid}").exists() and execution.cgroup(a.id) in
               Path(f"/proc/{pid}/cgroup").read_text(), "Detached work did not survive terminal close")
         second.run("assert True")
-        # Interrupt public Stop after the actual native network operation.
-        # The next ordinary invocation must finish the same owned teardown.
-        interrupted = subprocess.run([sys.executable, "-I", "-c", """
+        # Interrupt public Stop after a real cleanup step. Production has no
+        # fault switch. The next ordinary invocation must recover the intent.
+        stop_at = """
 import os
 import sys
-from agy_box_cli import gateway, management
-native_ip = gateway._ip
-def after_namespace_delete(*args):
-    result = native_ip(*args)
-    if args == ("netns", "delete", "agy-box-cli-" + sys.argv[1]):
-        os._exit(79)
-    return result
-gateway._ip = after_namespace_delete
-management.stop(sys.argv[1])
-""", a.id], timeout=120, check=False)
-        check(interrupted.returncode == 79, "Stop did not reach native namespace interruption")
+from agy_box_cli import activation, execution, gateway, management, runtime
+box, point = sys.argv[1:]
+def interrupt(target, name, reached=lambda *args: True):
+    native = getattr(target, name)
+    def wrapped(*args, **kwargs):
+        result = native(*args, **kwargs)
+        if reached(*args):
+            os._exit(79)
+        return result
+    setattr(target, name, wrapped)
+if point == "gate":
+    interrupt(activation, "block_for_stop")
+elif point == "workloads":
+    interrupt(execution, "_stop_units", lambda *args: bool(args[1]))
+elif point == "namespace":
+    interrupt(gateway, "_ip", lambda *args: args == ("netns", "delete", "agy-box-cli-" + box))
+elif point == "record":
+    interrupt(gateway, "_remove", lambda *args: args[0] == "net-box-" + box + ".toml")
+elif point == "runtime":
+    interrupt(runtime, "remove")
+management.stop(box)
+"""
+        def interrupt_stop(point):
+            interrupted = subprocess.run([sys.executable, "-I", "-c", stop_at, a.id, point],
+                                         timeout=120, check=False)
+            check(interrupted.returncode == 79, f"Stop did not reach native {point} interruption")
+            check(execution._intent(a.id, "stop") is not None, "Interrupted Stop lost its intent")
+
+        interrupt_stop("namespace")
         check(activation._runtime(a.id) is not None
               and not Path("/run/netns/agy-box-cli-" + a.id).exists(),
               "Incorrect interruption state after owned namespace removal")
@@ -609,6 +648,21 @@ management.stop(sys.argv[1])
         other.run("assert True")
         check(execution.lifecycle(b) == "RUNNING", "Stopping A affected B")
         print("PASS: detached process survives terminal close, stop removes entire owned cgroup/runtime/network, other box survives", flush=True)
+        for point in ("gate", "workloads", "record", "runtime"):
+            current = Session(a, cfg)
+            try:
+                interrupt_stop(point)
+                network = activation._runtime(a.id)
+                check(network is None or network.gate_mode == "offline", "Interrupted Stop left an enabled gate")
+                report("stop", a.id)
+                report("stop", a.id)
+                check(execution.lifecycle(a) == "STOPPED" and activation._runtime(a.id) is None
+                      and not Path(runtime.path(a)).exists(), "Repeat Stop left owned resources")
+                other.run("assert True")
+            finally:
+                current.close()
+        print("PASS: repeat public Stop after real gate, workload, namespace, record and runtime interruptions",
+              flush=True)
         # Offline open has valid default-deny gate and no provider refresh;
         # remove only the synthetic peer's per-relay rejection for recovery.
         fixture.ns(fixture.PEER, fixture.NFT, "-f", "-", data=(
@@ -637,6 +691,15 @@ else: s.close(); raise AssertionError('Offline ordinary external TCP accepted')
         # Actual relay change while tabs are active: consent and owned
         # teardown before publishing the replacement endpoint.
         with patch.object(relay, "resolve_assignment", side_effect=assigned):
+            active_network = activation._runtime(a.id)
+            active_pids = {unit: info.get("MainPID") for unit, info in execution.units(a)}
+            check(management.configure(a.id, relay=a.relay) == a,
+                  "Exact relay selection changed canonical configuration")
+            check(activation._runtime(a.id) == active_network
+                  and {unit: info.get("MainPID") for unit, info in execution.units(a)} == active_pids,
+                  "Exact relay selection restarted owned network or workloads")
+            recovered.run("assert True")
+            print("PASS: exact relay selection preserves the real runtime, provider and PTYs", flush=True)
             try:
                 management.configure(a.id, relay="se-got-wg-003")
             except Exception as error:

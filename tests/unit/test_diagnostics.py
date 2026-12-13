@@ -15,6 +15,10 @@ class DiagnosticTests(unittest.TestCase):
                          "/srv/projects", 1001, 1002, 100000, 100000)
         retirement = lifecycle.Retirement(**asdict(box), decision="retain", phase="remove")
         installed = config.Config("operator", 1001, "/srv/projects", 1003)
+        peer = replace(box, id="fedcba9876543210", name="second", uid=1004, gid=1005,
+                       subuid=200000, subgid=200000)
+        online = ("RUNNING", "ONLINE", "45.67.89.11", "1", "1", "yes",
+                  "PROVISIONED_UNVERIFIED", "READY", "VERIFIED")
         variants = (
             (({box.id: box}, {}, {}), ("RUNNING", "UNVERIFIED", "45.67.89.11", "1", "1", "no",
                                       "PROVISIONED_UNVERIFIED", "READY", "CHECK_FAILED"), None, False),
@@ -22,9 +26,11 @@ class DiagnosticTests(unittest.TestCase):
                                       "PROVISIONED_UNVERIFIED", "STOPPED", "STOPPED"), None, True),
             (({}, {}, {box.id: retirement}), ("ERROR", "UNVERIFIED", "-", "-", "-", "no", "-",
                                             "UNAVAILABLE", "REPEAT_DELETE_RETAIN"), None, False),
-            (({box.id: box}, {}, {}), ("RUNNING", "ONLINE", "45.67.89.11", "1", "1", "yes",
-                                      "PROVISIONED_UNVERIFIED", "READY", "VERIFIED"),
+            (({box.id: box}, {}, {}), online,
              ({box.id: replace(box, name="renamed")}, {}, {}), False),
+            (({box.id: box}, {}, {}), online, ({box.id: box, peer.id: peer}, {}, {}), False),
+            (({box.id: box}, {}, {}), online, ({}, {}, {}), False),
+            (({box.id: box}, {}, {}), online, None, True),
         )
         for inventory, observation, changed, ready in variants:
             snapshot = installed, None, None, None, None, inventory
@@ -40,6 +46,8 @@ class DiagnosticTests(unittest.TestCase):
                 result = setup_state.status(check=True)
                 self.assertEqual(result["ready"], ready)
                 self.assertEqual(result["boxes"][0]["detail"], observation[-1])
+                if changed is not None:
+                    self.assertIn("INVENTORY", [row[0] for row in result["checks"] if row[1] == "ERROR"])
 
     def test_strict_probe_output(self):
         for result in ("OFFLINE", "DNS", "UNVERIFIED"):

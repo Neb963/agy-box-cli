@@ -307,6 +307,49 @@ def readiness_fixture(user, cfg, token):
         desktop["terminate"](bus)
 
 
+def upgrade_observer(box_id):
+    """Try native manager entry points after DNF's persistent intent appears."""
+    probe = r"""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import sys
+import time
+from agy_box_cli import state
+
+marker = Path('/var/lib/agy-box-cli/package-maintenance')
+deadline = time.monotonic() + 120
+while not marker.is_file():
+    if time.monotonic() >= deadline:
+        raise SystemExit(4)
+    time.sleep(0.02)
+
+# Exercise the old or new installed entry point against the real installer
+# lock without waiting through an entire ordinary 30-second retry budget.
+lock = state.mutation_lock
+def immediate(**options):
+    return lock(**dict(options, timeout=0))
+state.mutation_lock = immediate
+from agy_box_cli import cli
+
+class Terminal(StringIO):
+    def isatty(self):
+        return True
+
+sys.stdin = Terminal()
+box = sys.argv[1]
+for action in (['open', box], ['copy', box, 'deadbeefdeadbeef', '11111111-1111-4111-8111-111111111111']):
+    captured = Terminal()
+    with redirect_stdout(captured), redirect_stderr(captured):
+        status = cli.main(action)
+    if status != 3 or not any(reason in captured.getvalue() for reason in (
+            'Busy with ', 'Management operation already in progress', 'Package maintenance pending')):
+        raise SystemExit(5)
+"""
+    return subprocess.Popen([sys.executable, "-I", "-c", probe, box_id], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def main(bundle, previous, token):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
           "Disposable setup guest only")
@@ -402,11 +445,20 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
               "Installer upgrade baseline architecture differs")
         print("Installer upgrade credential library before:",
               command("/usr/bin/rpm", "-q", "libsecret.x86_64").decode().strip(), flush=True)
-        drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
-                                 (b"Approve this exact executable", b"y\n"),
-                                 (b"Open gh's native browser login now", b"n\n")],
-              user, expected=3, hidden=(private,), required=(b"NOT READY",),
-              forbidden=(b"Paste now", b"Shared workspace"))
+        observer = upgrade_observer(old_id)
+        try:
+            drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
+                                     (b"Approve this exact executable", b"y\n"),
+                                     (b"Open gh's native browser login now", b"n\n")],
+                  user, expected=3, hidden=(private,), required=(b"NOT READY",),
+                  forbidden=(b"Paste now", b"Shared workspace"))
+            check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
+        finally:
+            if observer.poll() is None:
+                observer.terminate()
+                observer.wait(timeout=10)
+        print("PASS: native installer Update lock rejects late Open and Copy while replacing the historical RPM",
+              flush=True)
         check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
               "Installer upgrade replaced existing box")
         check(command("/usr/bin/rpm", "-q", "--qf", "%{RELEASE}", "agy-box-cli") != old_release,

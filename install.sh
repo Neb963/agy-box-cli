@@ -270,10 +270,75 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
     else:
         # Old packages already honor the same lock. Keep it throughout
         # checked workload shutdown and replacement by the native RPM.
-        from agy_box_cli import agy_binary, execution, lifecycle, management, transfer
+        from agy_box_cli import agy_binary, credentials, execution, host_guard, lifecycle, management, transfer
         from agy_box_cli.config import CONFIG_DIR, CONFIG_NAME, STATE_DIR, Config
+        from agy_box_cli.native import NativeError, Tool, run_tool
         from agy_box_cli.state import (StateError, atomic_write, mutation_lock, open_trusted_directory,
                                        read_private_file, remove_private_file)
+        legacy = current.stdout in (
+            b"0.1.0|4.588d13413d43c22e6283cf1509636dbd733a0494.fc43|noarch",
+            b"0.1.0|5.824693e6deddc1ff58cc3ba8d0ea64f1947c193f.fc43|x86_64",
+        )
+
+        def stop_legacy(box):
+            root = "/run/systemd/system"
+            filename = "95-agy-box-cli-legacy-stop.conf"
+            policy = (b"[Service]\\nKillMode=control-group\\nKillSignal=SIGTERM\\nSendSIGHUP=no\\n"
+                      b"TimeoutStopFailureMode=terminate\\nSendSIGKILL=yes\\nFinalKillSignal=SIGKILL\\n")
+            owned = [unit for unit, info in execution.units(box)
+                     if info.get("ActiveState") not in ("inactive", "failed")]
+            if any(unit.startswith("agy-box-cli-shell-") for unit in owned):
+                print("Legacy interactive shells can require forced termination during Update.", flush=True)
+            for unit in owned:
+                directory = unit + ".d"
+                with open_trusted_directory(root, private=False) as parent:
+                    try:
+                        os.mkdir(directory, mode=0o755, dir_fd=parent)
+                    except FileExistsError:
+                        pass
+                with open_trusted_directory(root + "/" + directory, private=False) as dropin:
+                    try:
+                        current_policy = read_private_file(dropin, filename, len(policy))
+                    except FileNotFoundError:
+                        atomic_write(dropin, filename, policy)
+                    else:
+                        if current_policy != policy:
+                            raise StateError("Unexpected legacy workload Stop policy")
+            if owned:
+                run_tool(Tool.SYSTEMCTL, ("daemon-reload",), timeout=15)
+            for unit in owned:
+                info = execution._info(unit)
+                if execution._owned(box, unit, info):
+                    observed = run_tool(Tool.SYSTEMCTL, ("show", "--property=LoadState,TimeoutStopFailureMode,FinalKillSignal",
+                                                           unit), allow_missing_unit=True).splitlines()
+                    if not (b"LoadState=not-found" in observed or
+                            (b"TimeoutStopFailureMode=terminate" in observed and
+                             (b"FinalKillSignal=9" in observed or b"FinalKillSignal=SIGKILL" in observed))):
+                        raise StateError("Cannot verify legacy workload Stop policy")
+            execution.stop_locked(box)
+            lifecycle._stopped(box)
+            # Recover exact compatibility files left by an interrupted Update.
+            credential_dirs = {credentials.unit_name(box.id, kind) + ".d" for kind in credentials.KINDS}
+            shell_dir = r"agy-box-cli-(shell|auth|inspect|transfer|diagnostic)-" + box.id + r"-[a-f0-9]{16}\\.service\\.d"
+            changed = False
+            with open_trusted_directory(root, private=False) as parent:
+                for directory in os.listdir(parent):
+                    if directory not in credential_dirs and not re.fullmatch(shell_dir, directory):
+                        continue
+                    with open_trusted_directory(root + "/" + directory, private=False) as dropin:
+                        try:
+                            if read_private_file(dropin, filename, len(policy)) != policy:
+                                raise StateError("Unexpected legacy workload Stop policy")
+                        except FileNotFoundError:
+                            continue
+                        remove_private_file(dropin, filename)
+                        empty = not os.listdir(dropin)
+                    if empty:
+                        os.rmdir(directory, dir_fd=parent)
+                    changed = True
+            if changed:
+                run_tool(Tool.SYSTEMCTL, ("daemon-reload",), timeout=15)
+
         try:
             with mutation_lock(), open_trusted_directory(STATE_DIR) as state:
                 marker = "package-maintenance"
@@ -304,13 +369,16 @@ with tempfile.TemporaryDirectory(prefix="agy-box-install-", dir="/var/tmp") as t
                 atomic_write(state, marker, expected)
                 for box in active.values():
                     print("Stopping owned box " + box.name + " [" + box.id + "]", flush=True)
-                    execution.stop_locked(box)
-                    lifecycle._stopped(box)
+                    if legacy and host_guard.running_systemd():
+                        stop_legacy(box)
+                    else:
+                        execution.stop_locked(box)
+                        lifecycle._stopped(box)
                 install_exact()
                 for box in active.values():
                     lifecycle._stopped(box)
                 remove_private_file(state, marker)
-        except StateError as error:
+        except (StateError, NativeError) as error:
             print(str(error), file=sys.stderr)
             raise SystemExit(3) from None
 '''

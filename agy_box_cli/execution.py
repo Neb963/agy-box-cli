@@ -714,7 +714,11 @@ def _stop_units(box, owned, deadline, *, quiescent=()):
         current = {unit: info for unit, info in remaining if unit in names}
         if not any(_active(info) for info in current.values()) and all(
                 _cgroup_empty(box, unit) for unit in stopped):
-            _verify_stop_processes(box, remaining, min(deadline, time.monotonic() + 5), quiescent=stopped)
+            # A previously verified cgroup can outlive its collected unit.
+            # Its verified name only accounts for an empty directory here.
+            known = {unit for unit, _ in remaining}
+            checked = remaining + [(unit, {}) for unit in stopped - known]
+            _verify_stop_processes(box, checked, min(deadline, time.monotonic() + 5), quiescent=stopped)
             return current
         if attempts < 2:
             # A request failure can race transient collection or an accepted

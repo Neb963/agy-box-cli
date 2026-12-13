@@ -4,7 +4,7 @@
 
 **Active phase:** P17 — Reconciled audit corrections, exact qualification and operator acceptance. Preserve the existing box and all data. The release-5 qualification below is historical evidence.
 
-- [ ] EXEC-03 uses the managed Bash init, scoped native escalation and one bounded Stop convergence window. Verify idle and delayed foreground Stop, forced nested Stop, unchanged peer and real recovery. Reproduce the legacy failure and exercise retained release-5 update with a live shell.
+- [ ] EXEC-03 uses the managed Bash init, scoped native escalation and one bounded Stop convergence window. Verify idle and delayed foreground Stop, forced nested Stop, unchanged peer and real recovery. The live release-5 installer suite now reproduces legacy ABRT, exercises the authorized Update with a fresh live PTY, and verifies retained credentials and reopens.
 - [ ] Selector and prompt fixes, interrupted Stop recovery and ordered workload shutdown implemented. Local F 115 passed; monitor installed regressions.
 - [ ] Managed AGY native readiness and separate provider/collection diagnostics implemented. Corrected the installed Linux PATH harness after two failed checkpoints. Fixed clipboard capability, last-result and failure diagnostics implemented. Target acceptance pending.
 - [x] Offline inspection isolation, handoff uncertainty, pre-export review, recent history selection and recovery receipt. Installed native transfer, scale, and actual PTY menu selection and consent passed.

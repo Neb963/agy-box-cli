@@ -5,6 +5,7 @@ guest's loopback, with a fixture-only CA and synthetic operator credential.
 No real provider key/token or operator filesystem is used.
 """
 import hashlib
+from contextlib import contextmanager, nullcontext
 import http.server
 import json
 import os
@@ -367,6 +368,135 @@ for action in (['open', box], ['copy', box, 'deadbeefdeadbeef', '11111111-1111-4
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def legacy_shell_fixture(receipt):
+    """Run the exact installed release-5 manager in a separate process."""
+    from agy_box_cli import execution, management, relay
+    from agy_box_cli.state import mutation_lock
+    cfg = management.ensure_initialized()
+    fixtures = Path(__file__).parent
+    shells = runpy.run_path(str(fixtures / "execution_ci.py"))
+    credential = runpy.run_path(str(fixtures / "credential_ci.py"))
+    name = "se-got-wg-002"
+    with mutation_lock(), patch.object(relay, "resolve_assignment",
+                                       return_value=relay.Assignment(name, relay.socks_hostname(name), "10.64.0.3")):
+        box = management._create_identity_locked(cfg, "Upgrade live", "#234567", name)
+        # The incomplete-creation verification still uses the first identity.
+        # This second synthetic box exercises live retained work like P05.
+        management._remove(management.STATE_DIR, management._pending_name(box.id))
+    first = shells["Session"](box, cfg, expect="OFFLINE")
+    try:
+        unit, = shells["shell_units"](box)
+        policy_args = ("/usr/bin/systemctl", "show", unit,
+                       "--property=TimeoutStopFailureMode,TimeoutStopUSec")
+        observed = command(*policy_args).splitlines()
+        check(b"TimeoutStopUSec=5s" in observed, "Legacy service STOP duration differed")
+        override = None
+        if b"TimeoutStopFailureMode=abort" not in observed:
+            override = Path("/run/systemd/system") / (unit + ".d") / "90-agy-ci-fedora43-abort.conf"
+            override.parent.mkdir(mode=0o755)
+            override.write_text("[Service]\nTimeoutStopFailureMode=abort\n")
+            command("/usr/bin/systemctl", "daemon-reload")
+        try:
+            check(b"TimeoutStopFailureMode=abort" in command(*policy_args).splitlines(),
+                  "Legacy fixture could not verify the workstation timeout mode")
+            result = subprocess.run(["/usr/bin/agy-box-cli", "stop", box.id],
+                                    capture_output=True, timeout=60)
+            check(result.returncode in (0, 3), "Legacy Stop failed outside the manager result codes")
+            shells["wait_for"](lambda: b"status=6/abrt" in shells["shell_stop_journal"](unit),
+                               "PID 1 did not terminate exact release-5 interactive Bash with SIGABRT", timeout=25)
+            journal = shells["shell_stop_journal"](unit)
+            check(b"code=dumped" in journal and b"timeout" in journal
+                  and (b"sigabrt" in journal or b"signal abrt" in journal),
+                  "Legacy PID 1 evidence omitted deliberate ABRT, dump or timeout classification")
+            command("/usr/bin/agy-box-cli", "stop", box.id)
+            print("PASS: release-5 native Bash reproduced shutdown timeout and PID 1 SIGABRT",
+                  "with stock timeout mode" if override is None else "with scoped Fedora 43 timeout mode", flush=True)
+            print("Legacy first Stop exit category:", "SUCCESS" if result.returncode == 0 else "ERROR", flush=True)
+        finally:
+            if override is not None:
+                override.unlink()
+                override.parent.rmdir()
+                command("/usr/bin/systemctl", "daemon-reload")
+    finally:
+        first.close()
+    credential["pam_fixture"]()
+    try:
+        live = shells["Session"](box, cfg, expect="OFFLINE")
+        try:
+            live.run(credential["code"]("""
+password = hashlib.sha256(b'p17 disposable update').hexdigest()
+unlock(password)
+store()
+lookup()
+assert_encrypted()
+(Path.home() / '.p17-retained-live').write_text('private saved workload')
+"""))
+            unit, = shells["shell_units"](box)
+            receipt.write_text(box.id + "\n" + unit + "\n")
+            sys.stdin.buffer.read(1)
+        finally:
+            live.close()
+    finally:
+        credential["remove_pam_fixture"]()
+
+
+@contextmanager
+def live_legacy_shell():
+    with tempfile.TemporaryDirectory() as directory:
+        receipt = Path(directory) / "ready"
+        fixture = subprocess.Popen([sys.executable, "-I", __file__, "--legacy-live", str(receipt)],
+                                   stdin=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 180
+            while not receipt.is_file() and fixture.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+            check(receipt.is_file() and fixture.poll() is None, "Historical live shell fixture failed")
+            yield receipt.read_text().splitlines()
+        finally:
+            fixture.stdin.close()
+            try:
+                fixture.wait(timeout=25)
+            except subprocess.TimeoutExpired:
+                fixture.terminate()
+                fixture.wait(timeout=10)
+
+
+def verify_live_upgrade(box_id, old_unit, before):
+    from agy_box_cli import execution, management
+    cfg = management.ensure_initialized()
+    box = management.load_box(box_id)
+    check(Path("/etc/agy-box-cli/boxes", box_id + ".toml").read_bytes() == before
+          and not execution.units(box) and not execution.excluded(box_id)
+          and not Path("/run/netns/agy-box-cli-" + box_id).exists(),
+          "Historical Update left an execution or identity change")
+    fixtures = Path(__file__).parent
+    shells = runpy.run_path(str(fixtures / "execution_ci.py"))
+    credential = runpy.run_path(str(fixtures / "credential_ci.py"))
+    legacy = shells["shell_stop_journal"](old_unit)
+    check((b"sigkill" in legacy or b"status=9/kill" in legacy) and b"sigabrt" not in legacy
+          and b"status=6/abrt" not in legacy and b"dumped" not in legacy,
+          "Live historical Update did not use bounded legacy SIGKILL without ABRT")
+    for path in Path("/run/systemd/system").glob("*.service.d/95-agy-box-cli-legacy-stop.conf"):
+        check(box_id not in path.parent.name, "Historical Update left its runtime override")
+    for _ in range(2):
+        opened = shells["Session"](box, cfg, expect="OFFLINE")
+        try:
+            opened.run(credential["code"]("""
+password = hashlib.sha256(b'p17 disposable update').hexdigest()
+unlock(password)
+lookup()
+assert_encrypted()
+assert (Path.home() / '.p17-retained-live').read_text() == 'private saved workload'
+"""))
+            names = shells["shell_units"](box)
+            check(management.stop(box.id) == "GRACEFUL", "Reopened candidate shell did not exit gracefully")
+            shells["check_graceful_stop"](names)
+        finally:
+            opened.close()
+    print("PASS: exact release-5 live Update, scoped legacy escalation, retained encrypted credential and two normal reopens",
+          flush=True)
+
+
 def main(bundle, previous, token):
     check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0,
           "Disposable setup guest only")
@@ -488,18 +618,26 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
                   required=(b"Package maintenance: PENDING", b"NOT READY"))
         finally:
             marker.unlink()
-        observer = upgrade_observer(old_id)
-        try:
-            drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
-                                     (b"Approve this exact executable", b"y\n"),
-                                     (b"Open gh's native browser login now", b"n\n")],
-                  user, expected=3, hidden=(private,), required=(b"NOT READY",),
-                  forbidden=(b"Paste now", b"Shared workspace"))
-            check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
-        finally:
-            if observer.poll() is None:
-                observer.terminate()
-                observer.wait(timeout=10)
+        with live_legacy_shell() if old_release.startswith(b"5.") else nullcontext() as live:
+            required = (b"NOT READY",)
+            if live is not None:
+                box_id, old_unit = live
+                before = Path("/etc/agy-box-cli/boxes", box_id + ".toml").read_bytes()
+                required += (b"Legacy interactive shells can require forced termination during Update.",)
+            observer = upgrade_observer(old_id)
+            try:
+                drive(bundle, ["update"], [(b"Upgrade to this package", b"y\n"),
+                                         (b"Approve this exact executable", b"y\n"),
+                                         (b"Open gh's native browser login now", b"n\n")],
+                      user, expected=3, hidden=(private,), required=required,
+                      forbidden=(b"Paste now", b"Shared workspace"))
+                check(observer.wait(timeout=10) == 0, "Late Open or Copy bypassed the native package maintenance lock")
+                if live is not None:
+                    verify_live_upgrade(box_id, old_unit, before)
+            finally:
+                if observer.poll() is None:
+                    observer.terminate()
+                    observer.wait(timeout=10)
         print("PASS: native installer Update lock rejects late Open and Copy while replacing the historical RPM",
               flush=True)
         check(Path("/etc/agy-box-cli/boxes", old_id + ".toml").read_bytes() == old_config,
@@ -567,6 +705,10 @@ with mutation_lock(), patch("agy_box_cli.relay.resolve_assignment",return_value=
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--legacy-live":
+        check(os.environ.get("AGY_BOX_CI") == "1" and os.geteuid() == 0, "Disposable setup guest only")
+        legacy_shell_fixture(Path(sys.argv[2]))
+        raise SystemExit(0)
     bundle = Path(sys.argv[1])
     previous = Path(sys.argv[2]) if len(sys.argv) > 2 else None
     with tempfile.TemporaryDirectory() as directory:

@@ -489,8 +489,15 @@ def shutdown_regression(box, cfg, other):
         execution.verify_processes(box, [])
         other.run("assert True")
 
-    idle = Session(box, cfg)
+    user_rc = Path(box.home) / ".bashrc"
+    marker = Path(box.home) / ".agy-ci-user-rc-loaded"
+    with user_rc.open("x") as stream:
+        stream.write('touch "$HOME/.agy-ci-user-rc-loaded"\n')
+    os.chown(user_rc, box.uid, box.gid)
+    idle = None
     try:
+        idle = Session(box, cfg)
+        check(not marker.exists(), "Managed Bash sourced a user-controlled startup file")
         names = shell_units(box)
         check(len(names) == 1, "Expected one idle workload")
         policy = subprocess.check_output(["/usr/bin/systemctl", "show", names[0],
@@ -499,6 +506,18 @@ def shutdown_regression(box, cfg, other):
         expected = {b"KillMode=control-group", b"KillSignal=15", b"SendSIGHUP=no", b"SendSIGKILL=yes",
                     b"TimeoutStopFailureMode=terminate", b"FinalKillSignal=9", b"TimeoutStopUSec=12s"}
         check(set(policy) == expected, "Unexpected effective native shell stop policy: " + repr(sorted(policy)))
+        fcntl.ioctl(idle.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 31, 111, 0, 0))
+        idle.send("/usr/bin/stty size")
+        idle.read_until(b"31 111")
+        idle.read_until(b"$ ")
+        idle.send("printf '%s%s\\n' INTERRUPT -READY; /usr/bin/sleep 120")
+        idle.read_until(b"INTERRUPT-READY")
+        time.sleep(0.1)
+        os.write(idle.fd, b"\x03")
+        idle.read_until(b"$ ")
+        idle.send("printf 'INTERRUPT-STATUS:%d\\n' \"$?\"")
+        idle.read_until(b"INTERRUPT-STATUS:130")
+        idle.read_until(b"$ ")
         foreign = subprocess.Popen(["/usr/bin/sleep", "60"], user=box.subuid, group=box.subgid,
                                    extra_groups=[], stdin=subprocess.DEVNULL)
         try:
@@ -518,7 +537,10 @@ def shutdown_regression(box, cfg, other):
         check_graceful_stop(names)
         assert_stopped()
     finally:
-        idle.close()
+        if idle is not None:
+            idle.close()
+        user_rc.unlink()
+        marker.unlink(missing_ok=True)
     print("PASS: native idle Bash graceful Stop; foreign subordinate UID refused with egress closed", flush=True)
 
     nested = Session(box, cfg)
@@ -531,6 +553,9 @@ def shutdown_regression(box, cfg, other):
         os.write(nested.fd, b"\x1a")
         nested.read_until(b"Stopped")
         nested.read_until(b"$ ")
+        subprocess.run(["/usr/bin/systemctl", "freeze", execution.slice_name(box.id)], check=True, timeout=5)
+        wait_for(lambda: execution._info(execution.slice_name(box.id)).get("FreezerState") == "frozen",
+                 "Native managed slice did not freeze", timeout=5)
         before = time.monotonic()
         interrupted = subprocess.run([sys.executable, "-I", "-c", """
 import os, sys
@@ -553,6 +578,11 @@ management.stop(sys.argv[1])
         elapsed = time.monotonic() - before
         check(result.returncode == 0 and b"Systemd forced workload termination." in result.stdout
               and 10 <= elapsed < 30, "Interrupted Stop did not converge with the original bounded SIGKILL")
+        entries = subprocess.check_output(["/usr/bin/journalctl", "--boot", "--no-pager", "--output=cat",
+                                           "--identifier=agy-box-cli"], timeout=10)
+        check(any(b"operation=stop" in line and b"result=STOPPED" in line and b"termination=FORCED" in line
+                  and ("correlation=" + intent.nonce).encode() in line for line in entries.splitlines()),
+              "Resumed native Stop lost the original diagnostic correlation")
         journal = shell_stop_journal(unit)
         check((b"sigkill" in journal or b"status=9/kill" in journal) and b"timeout" in journal
               and b"sigabrt" not in journal and b"dumped" not in journal,
@@ -563,7 +593,8 @@ management.stop(sys.argv[1])
               "Repeated public Stop was not idempotent")
     finally:
         nested.close()
-    print("PASS: native nested Bash, suspended pipeline, interrupted Stop job and bounded SIGKILL without abort", flush=True)
+    print("PASS: native frozen slice, nested Bash, suspended pipeline and correlated bounded SIGKILL without abort",
+          flush=True)
 
 
 def exercise(directory, fixture):

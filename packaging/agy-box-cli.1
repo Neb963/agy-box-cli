@@ -69,6 +69,8 @@ Refresh authorized GitHub provisioning.
 .TP
 .B stop BOX
 Stop owned runtime resources without deleting private data.
+Report the workload termination outcome after verified cleanup.
+If cleanup remains pending, repeat Stop on the same box to recover.
 .TP
 .B delete BOX
 Require an explicit retain/purge choice; noninteractive invocation requires
@@ -212,7 +214,8 @@ projects, the shared GitHub credential, and primary/subordinate UID and GID
 reservations. Retired IDs cannot launch. Repeat the saved decision to recover
 an interrupted deletion. A retained box may later be purged by immutable ID.
 Use Update in bash ./install.sh after saving work; it obtains approval to stop
-owned workloads before the exact qualified native package upgrade. An upgrade
+owned workloads before the exact qualified native package upgrade. Interactive
+shells from the legacy release may require forced termination during Update. An upgrade
 does not perform retirement.
 Final RPM erase preserves homes, configuration, numeric reservations and legacy
 resources, but removes owned runtime and launch authorization. After reinstall,

@@ -569,7 +569,27 @@ p=subprocess.Popen(['/usr/bin/sleep','120'],stdin=subprocess.DEVNULL,stdout=subp
         check(Path(f"/proc/{pid}").exists() and execution.cgroup(a.id) in
               Path(f"/proc/{pid}/cgroup").read_text(), "Detached work did not survive terminal close")
         second.run("assert True")
-        management.stop(a.id)
+        # Interrupt public Stop after the actual native network operation.
+        # The next ordinary invocation must finish the same owned teardown.
+        interrupted = subprocess.run([sys.executable, "-I", "-c", """
+import os
+import sys
+from agy_box_cli import gateway, management
+native_ip = gateway._ip
+def after_namespace_delete(*args):
+    result = native_ip(*args)
+    if args == ("netns", "delete", "agy-box-cli-" + sys.argv[1]):
+        os._exit(79)
+    return result
+gateway._ip = after_namespace_delete
+management.stop(sys.argv[1])
+""", a.id], timeout=120, check=False)
+        check(interrupted.returncode == 79, "Stop did not reach native namespace interruption")
+        check(activation._runtime(a.id) is not None
+              and not Path("/run/netns/agy-box-cli-" + a.id).exists(),
+              "Incorrect interruption state after owned namespace removal")
+        report("stop", a.id)
+        report("stop", a.id)
         wait_for(lambda: not Path(f"/proc/{pid}").exists(), "Stop left detached process")
         check(execution.lifecycle(a) == "STOPPED" and not Path(runtime.path(a)).exists()
               and activation._runtime(a.id) is None, "Stop leaked execution/network runtime")

@@ -639,6 +639,28 @@ def _wait_stopped(box, timeout=5):
         return remaining
 
 
+def _stop_units(box, owned):
+    if not owned:
+        return
+    names = {name for name, _ in owned}
+    try:
+        run_tool(Tool.SYSTEMCTL, ("stop", *sorted(names)), timeout=30)
+    except NativeError:
+        # A collected transient unit can disappear during the request.
+        # Refresh the owned units, but keep the caller's shutdown order.
+        for unit, info in units(box):
+            if unit in names and info.get("ActiveState") not in ("inactive", "failed"):
+                try:
+                    run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
+                except NativeError:
+                    current = _info(unit)
+                    if _owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
+                        raise
+    if any(unit in names and info.get("ActiveState") not in ("inactive", "failed")
+           for unit, info in units(box)):
+        raise StateError("Box execution services are still active")
+
+
 def stop_locked(box):
     """Persist exclusion first; block network, stop all cgroups, then teardown."""
     from .transfer import excluded as transfer_excluded
@@ -655,7 +677,7 @@ def stop_locked(box):
             block_error = None
             if record is not None:
                 try:
-                    activation._block(record)
+                    activation.block_for_stop(record)
                 except (StateError, NativeError, OSError, ValueError) as error:
                     block_error = error
             # Even if enforcement was damaged, terminate verified owned services.
@@ -664,20 +686,10 @@ def stop_locked(box):
             if owned:
                 if _info(slice_name(box.id)).get("FreezerState") != "running":
                     run_tool(Tool.SYSTEMCTL, ("thaw", slice_name(box.id)), timeout=20)
-                # A collected transient unit can disappear during stop.
-                # Revalidate ownership before retrying and retain all final
-                # process/cgroup checks; do not suppress a live unit failure.
-                try:
-                    run_tool(Tool.SYSTEMCTL, ("stop", *(unit for unit, _ in owned)), timeout=30)
-                except NativeError:
-                    for unit, info in units(box):
-                        if info.get("ActiveState") not in ("inactive", "failed"):
-                            try:
-                                run_tool(Tool.SYSTEMCTL, ("stop", unit), timeout=30)
-                            except NativeError:
-                                current = _info(unit)
-                                if _owned(box, unit, current) and current.get("ActiveState") not in ("inactive", "failed"):
-                                    raise
+                _stop_units(box, [(unit, info) for unit, info in owned
+                                  if credentials.kind_for(box, unit) is None])
+                _stop_units(box, [(unit, info) for unit, info in units(box)
+                                  if credentials.kind_for(box, unit) is not None])
             _wait_stopped(box)
             directory = Path("/sys/fs/cgroup" + cgroup(box.id))
             if directory.exists():

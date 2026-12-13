@@ -258,9 +258,38 @@ for path in ('/run/user/{a.uid}/bus',
           "Opening tabs or native unlock replaced a shared provider")
     print("PASS: actual independent private D-Bus/GNOME Keyring identities, shared tabs, restricted activation names and prompt hook, native encrypted collection and distinct synthetic secrets", flush=True)
 
-    # Stop all workloads and native helpers before deleting their private
-    # sockets. Do not copy or modify persistent files as root.
+    # A detached application uses the existing native provider on SIGTERM.
+    # Only a synthetic receipt is visible to the root test coordinator.
+    shutdown = code("""
+import signal
+def finish(*_):
+    lookup()
+    result = native([Tool.SECRET_TOOL.value, 'store', '--label=agy-ci shutdown fixture',
+                     'application', 'agy-box-cli-ci', 'purpose', 'shutdown'], b'synthetic-shutdown')
+    assert result.returncode == 0, 'Provider was unavailable during workload shutdown'
+    (Path.home() / '.agy-ci-shutdown-complete').touch()
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, finish)
+(Path(os.environ['XDG_RUNTIME_DIR']) / 'shutdown-ready').touch()
+while True:
+    signal.pause()
+""")
+    first.run(code(f"""
+import time
+subprocess.Popen(['/usr/bin/python3', '-I', '-c', {shutdown!r}], cwd='/',
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                 stderr=subprocess.DEVNULL, start_new_session=True)
+ready = Path(os.environ['XDG_RUNTIME_DIR']) / 'shutdown-ready'
+deadline = time.monotonic() + 5
+while not ready.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+assert ready.exists(), 'Shutdown fixture did not start'
+"""))
     management.stop(a.id)
+    receipt = Path(a.home) / ".agy-ci-shutdown-complete"
+    check(receipt.is_file() and receipt.stat().st_uid == a.uid,
+          "Workload could not finish native credential access before provider teardown")
+    receipt.unlink()
     check(not Path(runtime.path(a)).exists() and all(not Path(f"/proc/{pid}").exists() for pid in a_pids),
           "Credential processes or sockets survived stop")
     check(actual_pids(b) == b_pids, "Stopping A changed B's credential processes")
@@ -302,6 +331,11 @@ assert_encrypted()
     new_pids = actual_pids(a)
     check(new_pids != a_pids, "Stop did not recreate credential services")
     reopened.run(code(REOPEN), timeout=35)
+    reopened.run(code(r"""
+result = native([Tool.SECRET_TOOL.value, 'lookup',
+                 'application', 'agy-box-cli-ci', 'purpose', 'shutdown'])
+assert result.returncode == 0 and result.stdout.rstrip(b'\n') == b'synthetic-shutdown', 'Shutdown write did not persist'
+"""))
     check(actual_pids(b) == b_pids, "Stop/reopen disturbed other credential runtime")
     print("PASS: real stop and recreation, collection locked, wrong password refused, normal unlock restores exact persisted native secret; other box unaffected", flush=True)
 

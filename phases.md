@@ -392,8 +392,8 @@ The audit baseline is `66c4729be599b9df572ed42ef29bee46c9b56b5c`. Release-5 evid
 | Order | Finding | Correction and required evidence | State |
 |---|---|---|---|
 | 1 | UX-01 | Resolve an exact name and row collision explicitly. Exercise ASCII and Unicode decimal names in every picker. | Implemented; local F 115 passed. Installed/remote verification pending. |
-| 1 | NET-01 | Resume verified owned teardown after the gate disappears. Inject each cleanup interruption; twice retry public Stop, retain the peer and refuse foreign resources. | Pending |
-| 1 | LIF-02 | Block admission and egress, stop workloads before private provider and bus, then remove remaining resources. Exercise native termination-time persistence, failures, detached work, reap and retry. | Pending |
+| 1 | NET-01 | Resume verified owned teardown after the gate disappears. Inject each cleanup interruption; twice retry public Stop, retain the peer and refuse foreign resources. | Implemented; native namespace-deletion interruption and repeat Stop added under installed L/V execution. Run pending. |
+| 1 | LIF-02 | Block admission and egress, stop workloads before private provider and bus, then remove remaining resources. Exercise native termination-time persistence, failures, detached work, reap and retry. | Implemented; native SIGTERM-time libsecret write and reopen persistence added under installed L/V credentials. Run pending. |
 | 2 | AUTH-02 | Guard ordinary authenticated AGY execution with per-box native initialization/unlock. Exercise locked/uninitialized/unlocked/dead, cancellation, parallel tabs, Stop/reopen and reboot against an encrypted synthetic fixture; test real still-valid sessions separately. | Pending |
 | 2 | AUTH-01 | Report provider processes and nonsecret collection state separately. Verify absent, locked, unlocked, unavailable and replaced provider without prompt or secret access. | Pending |
 | 2 | UX-04 | Distinguish timeout, no text, oversize, endpoint change and native failure, with destination unchanged. | Pending |

@@ -317,11 +317,28 @@ def diagnose(box, *, probe=True):
         raise
 
 
+def block_for_stop(record):
+    """Block an intact runtime, or verify its already disconnected teardown state."""
+    if not record.ready:
+        owner = gateway._read(gateway.GATEWAY_RECORD, gateway.GatewayRecord)
+        if owner is None or owner.token != record.token:
+            raise StateError("Missing or mismatched gateway ownership")
+        gateway._owned_namespace(gateway.GATEWAY, owner)
+        link = record.link
+        namespace = gateway._owned_namespace(link.namespace, record, missing=True)
+        if (not gateway._owned_link(gateway.GATEWAY, link.interface, record.alias)
+                and (not namespace or set(gateway._links(link.namespace)) == {"lo"})):
+            # The normal teardown has already detached the only external link.
+            # Reapply the gateway denial before touching any remaining services.
+            gateway._block_box(owner, load_tunnel(), record)
+            return
+    _block(record)
+
+
 def stop_box(box_id):
-    """Caller holds the lock; stop owned services, not arbitrary box processes."""
+    """Caller has blocked the path and verified workload quiescence under the lock."""
     record = _runtime(box_id)
     if record is not None:
-        _block(record)
         gateway.Network(load_tunnel()).stop_box(box_id)
     elif os.path.lexists("/run/netns/agy-box-cli-" + validate_box_id(box_id)):
         raise StateError("Unrecorded box network namespace; refusing cleanup")

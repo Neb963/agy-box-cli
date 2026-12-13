@@ -106,6 +106,25 @@ ssh_guest() {
     -o ServerAliveInterval=15 -o ServerAliveCountMax=3 fedora@127.0.0.1 "$@"
 }
 
+guest_suite() {
+  local limit=$1 unit=$2 script args
+  shift 2
+  script=/run/$unit.sh
+  printf -v args ' %q' "$@"
+  # Transport the test script over SSH, then execute it independently.
+  # Stock policy can refuse D-Bus descriptor passing from sshd_session_t.
+  ssh_guest 30 "sudo -n /usr/bin/bash -c 'umask 077; cat > \"\$1\"' -- '$script'"
+  ssh_guest "$limit" "
+    rc=0
+    sudo -n /usr/bin/systemd-run --quiet --wait --collect --unit='$unit' \
+      --property=StandardInput=null --property=StandardOutput=journal \
+      --property=StandardError=journal --property=LogRateLimitIntervalSec=0 \
+      /usr/bin/bash '$script'$args || rc=\$?
+    sudo -n /usr/bin/journalctl --sync || exit 1
+    sudo -n /usr/bin/journalctl --boot --no-pager --output=cat --unit='$unit' || exit 1
+    exit \"\$rc\""
+}
+
 if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
   if sudo setfacl -m "u:$(id -u):rw" /dev/kvm; then acl_changed=1; fi
 fi
@@ -186,7 +205,7 @@ if [[ $suite == upgrade ]]; then
     ssh_guest 30 "umask 077; cat > /home/fedora/agy-box-cli-ci/baseline/$file" < "$path"
   done
 fi
-ssh_guest 2400 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite' '$baseline_sha' '$baseline_digest' '$installer_digest'" <<'GUEST'
+guest_suite 2400 agy-ci-suite "$GITHUB_SHA" "$rpm_digest" "$suite" "$baseline_sha" "$baseline_digest" "$installer_digest" <<'GUEST'
 set -euo pipefail
 . /etc/os-release
 test "$ID" = fedora && test "$VERSION_ID" = 44
@@ -346,7 +365,7 @@ if [[ $suite == desktop || $suite == lifecycle ]]; then
   done
   echo "PASS: real guest kernel reboot in the same QEMU process and persistent overlay"
   ssh_guest 300 'sudo -n cloud-init status --wait --long'
-  ssh_guest 900 "sudo -n bash -s -- '$GITHUB_SHA' '$rpm_digest' '$suite'" <<'REBOOT'
+  guest_suite 900 agy-ci-reboot "$GITHUB_SHA" "$rpm_digest" "$suite" <<'REBOOT'
 set -euo pipefail
 test "$(getenforce)" = Enforcing
 audit_report() {
